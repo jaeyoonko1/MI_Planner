@@ -189,6 +189,8 @@ export const KEY_HELP = [
   ["굵게 · 기울임 · 밑줄 · 취소선 (선택 없으면 줄 전체)", "Ctrl+B · Ctrl+I · Ctrl+U · Ctrl+-", false],
   ["글자 크기 키우기 · 줄이기", "Ctrl+Shift+. · Ctrl+Shift+,", false],
   ["서식 지우기", "Ctrl+Space · Ctrl+Shift+N", false],
+  ["현재 날짜", "Ctrl+;", false],
+  ["현재 시각", "Ctrl+Shift+;", false],
   ["블록 위·아래 이동 (하위 줄 포함)", "Alt+↑ · Alt+↓", false],
   ["새 줄 (불렛·들여쓰기 이어받기)", "Enter", true],
   ["표시 → 불렛 → 들여쓰기 차례로 해제", "줄 시작에서 Backspace", true],

@@ -4,6 +4,7 @@
 // Inline formatting (V-003) is the note editor's saved markup, written by lineeditor-format.js; the chips, shortcuts and
 // presets are the note toolbar's (note-format-core.js, mdconv.js), so the two editors never drift apart.
 import { KEY_HELP, foldInfo, keyAction, parseLine, toggleDoneRaw } from "./lineeditor-core.js";
+import { dateTimeAction, dateTimeText } from "./editor-datetime.js";
 import { formatKey, plainText, replaceRendered, run, splitLine, styleAt, styledChars, textToHtml, visibleIndex } from "./lineeditor-format.js";
 import { pasteToLines } from "./lineeditor-paste.js";
 import { BASE_PX, COLORS, HLS, SIZES } from "./mdconv.js";
@@ -87,8 +88,8 @@ function openHelp() {
     diag.addEventListener("keydown", (e) => {
       if (e.key === "Escape") return;
       if (["Control", "Alt", "Shift", "Meta"].includes(e.key)) return;
+      const act = dateTimeAction(e, true) || formatKey(e, true) || keyAction(e, true);
       e.preventDefault();
-      const act = formatKey(e, true) || keyAction(e, true);
       const combo = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Meta", e.key.length === 1 ? e.key.toUpperCase() : e.key].filter(Boolean).join("+");
       out.textContent = `${combo} → 앱이 받았습니다${act ? ` (기능: ${ACTION_LABEL[act.t || act]})` : ""}`;
     });
@@ -99,7 +100,7 @@ function openHelp() {
   }
   helpDlg.showModal();
 }
-const ACTION_LABEL = { b: "굵게", i: "기울임", u: "밑줄", s: "취소선", clear: "서식 지우기", step: "글자 크기", indent: "들여쓰기", outdent: "내어쓰기", bullet: "불렛", cycle: "표시 순환", done: "완료 전환", star: "별표", highlight: "형광펜", up: "위로 이동", down: "아래로 이동", enter: "새 줄", backspace: "표시 해제" };
+const ACTION_LABEL = { b: "굵게", i: "기울임", u: "밑줄", s: "취소선", clear: "서식 지우기", step: "글자 크기", indent: "들여쓰기", outdent: "내어쓰기", bullet: "불렛", cycle: "표시 순환", done: "완료 전환", star: "별표", highlight: "형광펜", up: "위로 이동", down: "아래로 이동", enter: "새 줄", backspace: "표시 해제", date: "현재 날짜 삽입", time: "현재 시각 삽입" };
 
 // A line linked to a task ends with " → 할일 #12" (P2B-05). The chip shows the live task info.
 const LINK_RE = /\s*→ 할일 #(\d+)\s*$/;
@@ -567,6 +568,15 @@ export function mountLineEditor(host, opts) {
   view.addEventListener("keydown", (e) => {
     if (e.target !== view || e.defaultPrevented || composition || e.isComposing || e.keyCode === 229) return;
     if (e.key === "Escape" && !opts.sheet) { e.preventDefault(); view.blur(); return; }
+    const stamp = dateTimeAction(e, editorKeys.on);
+    if (stamp) {
+      const st = stateOf();
+      if (!st) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) replaceText(st, dateTimeText(stamp));
+      return;
+    }
     const key = e.key.toLowerCase();
     if ((e.ctrlKey || e.metaKey) && !e.altKey && (key === "z" || key === "y")) {
       e.preventDefault();

@@ -4,6 +4,7 @@
 // Images: paste / drop -> upload -> <img data-file="files/…">; width auto | small | fixed px (memocore.js).
 // Folding: headings fold their section; the state is kept in settings (foldstore.js), never in the file.
 import { api } from "./api.js";
+import { dateTimeAction, dateTimeText } from "./editor-datetime.js";
 import { getFolds, setFolds } from "./foldstore.js";
 import { keyAction } from "./lineeditor-core.js";
 import { bindNoteTables } from "./note-table.js";
@@ -481,6 +482,28 @@ export function mountEditor(cfg) {
     enterFromItem = null;
     if (e.isComposing || e.keyCode === 229) return;
     if (e.key === "Escape" && !ib.hidden) { hideBar(true); return; }
+    const stamp = cfg.dateTimeShortcuts && e.target === ed && !composing && dateTimeAction(e, editorKeys.on);
+    if (stamp) {
+      const selection = getSelection();
+      if (!selection?.rangeCount || !ed.contains(selection.anchorNode) || !ed.contains(selection.focusNode)) return;
+      const range = selection.getRangeAt(0);
+      if ([...ed.querySelectorAll('[contenteditable="false"]')].some((block) => range.intersectsNode(block))) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) {
+        // Reset the native typing group while keeping the caret, selection direction and inline style.
+        const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
+        selection.removeAllRanges();
+        selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
+        if (run("insertText", dateTimeText(stamp)) && selection.isCollapsed && ed.contains(selection.anchorNode)) {
+          // End the stamp's native typing group before the next ordinary character.
+          const { anchorNode: endNode, anchorOffset: endOffset } = selection;
+          selection.removeAllRanges();
+          selection.collapse(endNode, endOffset);
+        }
+      }
+      return;
+    }
     // Ctrl+Alt+1 is already used for heading 1 in rich text. Alt+1 remains the fallback for Ctrl+1.
     const headingOne = (e.ctrlKey || e.metaKey) && e.altKey && (e.code === "Digit1" || e.key === "1");
     const action = headingOne ? null : keyAction(e, editorKeys.on);
@@ -560,6 +583,7 @@ export function renderNote(host, page) {
   const fileUrl = (rel) => `/api/pages/file?path=${qs}&name=${encodeURIComponent(rel.replace(/^files\//, ""))}`;
   const ctl = mountNoteColumns(mountEditor, {
     content: page.content || "",
+    dateTimeShortcuts: true,
     revision: page.content_revision,
     draftKey: `page:${path}`,
     loadLatest: async () => {
