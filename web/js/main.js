@@ -20,6 +20,7 @@ import { closeInspector, openInspector } from "./inspector.js";
 import { errorState, todayISO } from "./ui.js";
 import { flash, initShell, setCrumb } from "./shell.js";
 import { mountSearchPalette } from "./search-palette.js";
+import { captureLauncherFocus, mountLauncher } from "./launcher.js";
 import { mountAiRequest } from "./ai-request.js";
 import { installContextMenu } from "./contextmenu.js";
 import { toast } from "./toast.js";
@@ -321,6 +322,7 @@ document.addEventListener("keydown", (e) => {
 initShell();
 installContextMenu();
 mountAiRequest();
+const openLauncher = mountLauncher();
 const go = (path) => () => { location.hash = path; };
 const cycle = (target) => () => {
   const buttons = [...document.querySelectorAll(target + " button")];
@@ -329,6 +331,7 @@ const cycle = (target) => () => {
 };
 mountSearchPalette({
   openIssue: openInspector,
+  captureOpener: captureLauncherFocus,
   commands: [
     { title: "새 할일 페이지", detail: "Ctrl+N · Alt+N", run: newTaskPage },
     { title: "구조 보기", detail: "", run: go("#/structure") },
@@ -336,6 +339,7 @@ mountSearchPalette({
     { title: "페이지 위치 규칙", detail: "", run: go("#/structure/rules") },
     { title: "테마 바꾸기", detail: "", run: cycle("#seg-theme") },
     { title: "밀도 바꾸기", detail: "", run: cycle("#seg-density") },
+    { title: "바로가기 열기", detail: "사내 링크 · Windows 프로그램", run: openLauncher },
   ],
 });
 document.getElementById("btn-new-root").addEventListener("click", () => showAddForm(""));

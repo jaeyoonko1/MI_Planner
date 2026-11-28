@@ -18,6 +18,7 @@
   <link rel="stylesheet" href="/css/doi-package.css">
   <link rel="stylesheet" href="/css/structure.css">
   <link rel="stylesheet" href="/css/search.css">
+  <link rel="stylesheet" href="/css/launcher.css">
   <link rel="stylesheet" href="/css/ppt.css">
   <link rel="stylesheet" href="/css/contextmenu.css">
   <link rel="stylesheet" href="/css/ai-request.css">
@@ -48,6 +49,9 @@
     <symbol id="check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
     <symbol id="x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
     <symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></symbol>
+    <symbol id="launcher-app" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M4 8.5h16m-10 4-2.5 2 2.5 2m4-4 2.5 2-2.5 2"/></symbol>
+    <symbol id="launcher-link" viewBox="0 0 24 24"><path d="M13.5 4.5h6v6m0-6-9 9m8 0v4a2 2 0 0 1-2 2h-10a2 2 0 0 1-2-2v-10a2 2 0 0 1 2-2h4"/></symbol>
+    <symbol id="launcher-dock-icon" viewBox="0 0 24 24"><path d="M4 18.5h16m-12-5h8M12 10V4.5m-3 3 3-3 3 3"/></symbol>
     <symbol id="star" viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9 6.8 19.7l1-5.9-4.3-4.1 5.9-.8z"/></symbol>
     <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
     <symbol id="user" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.6"/><path d="M5 20c.8-3.6 3.6-5.4 7-5.4s6.2 1.8 7 5.4"/></symbol>
@@ -140,6 +144,7 @@
         <button class="ib" id="btn-rail" title="사이드바 접기·펼치기 ( [ )" aria-label="사이드바 접기 또는 펼치기" aria-controls="sidebar" aria-expanded="true"><svg class="i"><use href="#rail"/></svg></button>
         <nav class="crumb" id="crumb" aria-label="현재 위치"></nav>
         <button class="btn sm" id="btn-ai" type="button" aria-haspopup="dialog" aria-expanded="false" title="이 화면 정보를 AI에게 줄 요청문으로 복사"><svg class="i"><use href="#sparkle"/></svg>AI에게 요청</button>
+        <button class="btn sm" id="launcher-trigger" type="button" aria-label="바로가기" aria-haspopup="dialog" aria-controls="launcher-dialog" title="바로가기 (Ctrl+Space)"><svg class="i" aria-hidden="true"><use href="#launcher-dock-icon"/></svg><span>바로가기</span></button>
         <span class="save" id="save" role="status" aria-live="polite"><i></i><span></span></span>
         <div class="seg" id="seg-theme" role="group" aria-label="테마"></div>
         <div class="seg" id="seg-density" role="group" aria-label="화면 밀도"></div>
@@ -147,6 +152,37 @@
       <main id="view"></main>
     </div>
   </div>
+  <section class="launcher-dock" id="launcher-dock" aria-label="고정 바로가기">
+    <button class="launcher-handle" id="launcher-handle" type="button" aria-label="고정 바로가기 표시" aria-controls="launcher-pins" aria-expanded="false"><svg class="i" aria-hidden="true"><use href="#launcher-dock-icon"/></svg></button>
+    <div class="launcher-pins" id="launcher-pins" inert></div>
+  </section>
+  <dialog class="launcher-dialog" id="launcher-dialog" aria-labelledby="launcher-title">
+    <header class="launcher-header">
+      <h2 id="launcher-title">바로가기</h2>
+      <button class="launcher-close" id="launcher-close" type="button" aria-label="바로가기 닫기"><kbd>Esc</kbd></button>
+    </header>
+    <div class="launcher-search">
+      <svg class="i" aria-hidden="true"><use href="#search"/></svg>
+      <input id="launcher-query" type="search" role="combobox" aria-label="링크와 프로그램 검색" aria-autocomplete="list" aria-expanded="true" aria-controls="launcher-results" placeholder="이름 또는 별칭 검색" autocomplete="off" maxlength="120">
+    </div>
+    <div class="launcher-track" aria-hidden="true"><div id="launcher-scan"></div></div>
+    <div class="launcher-filters" id="launcher-filters" role="group" aria-label="바로가기 유형"></div>
+    <div class="launcher-result-zone">
+      <div class="launcher-results" id="launcher-results" role="listbox" aria-label="바로가기 검색 결과"></div>
+      <p class="launcher-status" id="launcher-status" role="status"></p>
+      <button class="btn sm launcher-retry" id="launcher-retry" type="button" hidden>다시 불러오기</button>
+    </div>
+    <footer class="launcher-detail" id="launcher-detail" hidden>
+      <div class="launcher-selection"><strong id="launcher-selection"></strong><small id="launcher-selection-meta"></small></div>
+      <div class="launcher-actions">
+        <button class="btn sm" id="launcher-pin" type="button" aria-pressed="false">고정</button>
+        <button class="btn sm launcher-order" id="launcher-earlier" type="button" aria-label="고정 순서 앞으로" title="고정 순서 앞으로">←</button>
+        <button class="btn sm launcher-order" id="launcher-later" type="button" aria-label="고정 순서 뒤로" title="고정 순서 뒤로">→</button>
+        <button class="btn sm" id="launcher-undo" type="button" hidden>되돌리기</button>
+        <button class="btn sm launcher-primary" id="launcher-open" type="button">열기</button>
+      </div>
+    </footer>
+  </dialog>
   <script type="module" src="/js/main.js"></script>
 </body>
 </html>

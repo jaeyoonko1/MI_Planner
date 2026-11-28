@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import db, memo, rcp_collect
+from app.launcher import LaunchTickets
 from fastapi.exceptions import RequestValidationError
 
 from app.repositories.eval_templates import TemplateError
@@ -22,6 +23,7 @@ from app.routers import doi as doi_router
 from app.routers import doi_import as doi_import_router
 from app.routers import doi_package as doi_package_router
 from app.routers import html_pages
+from app.routers import launcher
 from app.routers import plans as plans_router
 from app.routers import recipes as recipes_router
 from app.routers import search as search_router
@@ -57,6 +59,8 @@ def create_app(
     app = FastAPI(title="MI_Planner", version=APP_VERSION, lifespan=lifespan)
     app.state.db_path = db_path
     app.state.vault = Vault(vault_path)
+    app.state.launcher_tickets = LaunchTickets()
+    app.include_router(launcher.router)
     app.include_router(ppt_router.router)
     app.include_router(html_pages.router)  # before pages.router (/state vs "")
     app.include_router(pages.router)
@@ -85,6 +89,9 @@ def create_app(
         response = await call_next(request)
         if not request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-cache"
+        if request.url.path in {"/", "/index.html"}:
+            response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+            response.headers["X-Frame-Options"] = "DENY"
         return response
 
     @app.get("/api/health")

@@ -10,7 +10,7 @@ const text = (tag, cls, value) => {
 };
 const key = value => value.trim().normalize("NFC").toLowerCase();
 
-export function mountSearchPalette({ commands, openIssue }) {
+export function mountSearchPalette({ commands, openIssue, captureOpener }) {
   const trigger = document.getElementById("search-trigger");
   const modal = text("dialog", "search-palette");
   modal.id = "search-palette";
@@ -42,7 +42,7 @@ export function mountSearchPalette({ commands, openIssue }) {
   modal.append(field, status, list);
   document.body.append(modal);
 
-  let rows = [], flat = [], selected = 0, timer, generation = 0, previousFocus;
+  let rows = [], flat = [], selected = 0, timer, generation = 0, previousFocus, handoffFocus;
 
   function select(index, scroll = false) {
     selected = index;
@@ -58,7 +58,7 @@ export function mountSearchPalette({ commands, openIssue }) {
     const result = flat[index];
     if (!result) return;
     modal.close();
-    result.run();
+    result.run(handoffFocus);
   }
 
   function render(groups, message = "") {
@@ -126,6 +126,7 @@ export function mountSearchPalette({ commands, openIssue }) {
   function open() {
     if (document.querySelector("dialog[open]")) return false;
     previousFocus = document.activeElement;
+    handoffFocus = captureOpener?.(previousFocus);
     modal.showModal();
     input.value = "";
     update();
