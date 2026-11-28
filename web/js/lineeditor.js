@@ -1,14 +1,16 @@
 // Shared line editor (P2B-02, D-21): used by the today screen and the monthly journal cells.
-// View mode renders lines (bullets, marks, inline formatting, fold); one click switches to a plain-text editor
-// whose keys follow lineeditor-core.js. Double click opens the whole text in a side sheet.
+// The rendered rows are also the editing surface. Line operations work on the stored Markdown offsets.
+// Double-click opens the linked issue or the day in a side sheet.
 // Inline formatting (V-003) is the note editor's saved markup, written by lineeditor-format.js; the chips, shortcuts and
 // presets are the note toolbar's (note-format-core.js, mdconv.js), so the two editors never drift apart.
 import { KEY_HELP, foldInfo, keyAction, parseLine, toggleDoneRaw } from "./lineeditor-core.js";
-import { formatKey, rawOffset, run, splitLine, styleAt, textToHtml } from "./lineeditor-format.js";
+import { formatKey, plainText, replaceRendered, run, splitLine, styleAt, styledChars, textToHtml, visibleIndex } from "./lineeditor-format.js";
 import { pasteToLines } from "./lineeditor-paste.js";
 import { BASE_PX, COLORS, HLS, SIZES } from "./mdconv.js";
 import { KEYS, tip } from "./note-format-core.js";
+import { readJournalSelection, placeJournalSelection } from "./lineeditor-selection.js";
 import { isMenuOpen, registerContext, textGroup } from "./contextmenu.js";
+import { toast } from "./toast.js";
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -58,26 +60,6 @@ export const editorKeys = {
 let folded = new Set();
 try { folded = new Set(JSON.parse(store.get("mi.folds", "[]"))); } catch { /* ignore */ }
 const saveFolds = () => store.set("mi.folds", JSON.stringify([...folded].slice(-500)));
-
-// ---- applying a text change while keeping the browser's undo stack ------------------
-function applyState(ta, next) {
-  const old = ta.value;
-  if (old !== next.v) {
-    let p = 0;
-    const max = Math.min(old.length, next.v.length);
-    while (p < max && old[p] === next.v[p]) p++;
-    let q = 0;
-    while (q < max - p && old[old.length - 1 - q] === next.v[next.v.length - 1 - q]) q++;
-    const repl = next.v.slice(p, next.v.length - q);
-    ta.setSelectionRange(p, old.length - q);
-    let ok = false;
-    try { ok = repl ? document.execCommand("insertText", false, repl) : document.execCommand("delete"); } catch { ok = false; }
-    if (!ok || ta.value !== next.v) ta.value = next.v;
-  }
-  ta.setSelectionRange(next.s, next.e);
-}
-
-const fit = (ta) => { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + 2 + "px"; };
 
 // ---- help dialog (shortcut list + live key check) ------------------------------------
 let helpDlg = null;
@@ -150,77 +132,120 @@ const HL_NAMES = ["노랑", "연두", "하늘", "분홍", "살구"];
 //         onState(kind: "saving"|"saved"|"error", message), sheet }
 export function mountLineEditor(host, opts) {
   let value = opts.value || "";
-  let editing = null; // textarea while editing
+  let editing = false;
+  let saved = value;
+  let queued = null;
+  let normalized = null;
+  const undo = [], redo = [];
+  let undoGroup = null;
   let timer = null;
-  let dirty = false;
   let chain = Promise.resolve();
   const ctl = {};
-  let sheetHook = null; // status text of the open side sheet
+  let closeSheet = null;
   const cleanups = [];
-  let composing = false; // Korean IME composition: rich paste stays out of the way
-  let fmt = null; // inline formatting chips of this editor (the full bar's, or the strip under a cell's textarea)
-  const emit = (kind, msg) => { opts.onState?.(kind, msg); sheetHook?.(kind, msg); };
+  let composition = null;
+  let fmt = null; // inline formatting chips of the full bar or of the strip under a day cell
+  const emit = (kind, msg) => { if (!closeSheet) opts.onState?.(kind, msg); };
 
   host.classList.add("le");
   const bar = opts.toolbar ? buildBar() : null;
   const body = el("div", "le-body");
+  const view = el("div", "le-view");
+  view.contentEditable = "true";
+  view.spellcheck = false;
+  view.setAttribute("role", "textbox");
+  view.setAttribute("aria-multiline", "true");
+  view.setAttribute("aria-label", "일지 본문");
+  view.tabIndex = 0;
+  body.append(view);
   host.replaceChildren(...(bar ? [bar, body] : [body]));
 
   // -- persistence (saves run one after another so an older PUT never overwrites a newer one)
   let pending = 0;
+  const hasDraft = () => value !== saved && normalized === null;
   function persist(text) {
-    value = text;
+    if (value !== text) {
+      value = text;
+      normalized = null;
+    }
+    if (text === queued) return chain;
+    if (!pending && !hasDraft()) return Promise.resolve();
+    queued = text;
     pending++;
     emit("saving", "저장 중…");
     chain = chain
       .then(() => opts.save(text))
-      .then((normalized) => {
-        pending--;
-        if (value !== text) return;
-        if (typeof normalized === "string" && normalized !== text && !editing) { value = normalized; paintView(); }
-        emit("saved", "저장됨");
+      .then((result) => {
+        saved = typeof result === "string" ? result : text;
+        if (pending === 1 && value === text) {
+          if (saved !== text) {
+            normalized = saved;
+            if (!editing && !composition) applyNormalized();
+          }
+          emit("saved", "저장됨");
+        }
       })
-      .catch((e) => { pending--; emit("error", `저장 실패: ${e.message}`); });
+      .catch((e) => { emit("error", `저장 실패: ${e.message}`); return e; })
+      .finally(() => { if (--pending === 0) queued = null; });
     return chain;
   }
-  ctl.persist = persist;
-  ctl.isBusy = () => pending > 0 || !!editing || dirty;
+  function applyNormalized() {
+    if (normalized === null) return;
+    value = normalized;
+    normalized = null;
+    paintView();
+  }
+  ctl.isBusy = () => pending > 0 || hasDraft() || !!composition || !!closeSheet;
 
   async function flush() {
     clearTimeout(timer);
-    if (editing && dirty) { dirty = false; await persist(editing.value); }
-    else await chain;
+    if (composition) return false;
+    await persist(value);
+    return !composition && !pending && !hasDraft();
   }
-  ctl.flush = flush;
-  ctl.getValue = () => (editing ? editing.value : value);
-  ctl.setValue = (t) => { value = t; if (!editing) paintView(); };
-  ctl.isEditing = () => !!editing;
-  ctl.expand = () => { if (opts.expand) openSheet(editing ? editing.selectionStart : value.length); };
+  ctl.flush = () => closeSheet ? closeSheet() : flush();
+  ctl.getValue = () => value;
+  ctl.setValue = (t) => {
+    const st = stateOf();
+    value = saved = t;
+    normalized = null;
+    undo.length = redo.length = 0;
+    undoGroup = null;
+    paintView(st && { ...st, v: t, s: Math.min(st.s, t.length), e: Math.min(st.e, t.length) });
+  };
+  ctl.isEditing = () => editing;
+  ctl.expand = () => { if (opts.expand) openSheet(stateOf()?.s ?? value.length); };
 
   // -- view mode
-  function paintView() {
+  function paintView(st, reuse = false) {
     const lines = value.split("\n");
     const kids = foldInfo(lines);
-    const view = el("div", "le-view");
-    view.tabIndex = 0;
-    view.setAttribute("role", "textbox");
-    view.setAttribute("aria-label", "줄 편집 영역 — 클릭하거나 Enter로 편집");
+    const rows = [];
+    view.classList.toggle("empty", !value.trim());
     if (!value.trim()) {
-      view.classList.add("empty");
-      view.append(el("span", "le-ph", opts.placeholder ?? "눌러서 쓰기 — 불렛으로 쭉 쓰고 Ctrl+1로 ☐"));
-    }
+      view.dataset.placeholder = opts.placeholder ?? "눌러서 쓰기 — 불렛으로 쭉 쓰고 Ctrl+1로 ☐";
+    } else delete view.dataset.placeholder;
     const fkey = (raw) => `${opts.foldKey || ""}|${raw.trim()}`;
-    for (let i = 0; value.trim() && i < lines.length; i++) {
+    const previous = reuse ? new Map(Array.from(view.children, (row) => [+row.dataset.idx, row])) : null;
+    for (let i = 0; i < lines.length; i++) {
       const raw = lines[i];
+      const isFolded = kids[i] > 0 && folded.has(fkey(raw));
+      const key = `${kids[i]}:${isFolded}:${raw}`;
+      const existing = previous?.get(i);
+      if (existing?.renderKey === key) {
+        rows.push(existing);
+        if (isFolded) i += kids[i];
+        continue;
+      }
       const p = parseLine(raw);
       const row = el("div", "le-line");
+      row.renderKey = key;
       row.dataset.idx = String(i);
       const link = p.text.match(LINK_RE);
       if (link) { row.dataset.tid = link[1]; row.classList.add("linked"); }
       row.style.setProperty("--d", String(Math.floor(p.ind / 2)));
       if (p.ind >= 2) row.classList.add("nested");
-      if (!raw.trim()) { row.classList.add("blank"); view.append(row); continue; }
-      const isFolded = kids[i] > 0 && folded.has(fkey(raw));
+      if (!raw.trim()) row.classList.add("blank");
       const gutter = el("span", "le-gut");
       if (kids[i] > 0) {
         const f = el("button", "le-fold");
@@ -232,6 +257,7 @@ export function mountLineEditor(host, opts) {
         f.classList.toggle("closed", isFolded);
         gutter.append(f);
       }
+      gutter.contentEditable = "false";
       row.append(gutter);
       // one fixed marker column for every kind (bullet, box, star, urgent) and every level: levels differ by indent only
       const mk = el("span", "le-mk");
@@ -245,9 +271,14 @@ export function mountLineEditor(host, opts) {
         else if (p.mark === "!") m.textContent = "!";
         mk.append(m);
       } else if (p.bullet) mk.append(el("span", "le-dot"));
+      if (/^\d/.test(p.list) && !p.mark) {
+        mk.replaceChildren(el("span", "le-number", p.list.trim()));
+        mk.classList.add("numbered");
+      }
+      mk.contentEditable = "false";
       if (p.mark || p.bullet) row.append(mk);
       const t = el("span", "le-text");
-      t.innerHTML = textToHtml(link ? p.text.slice(0, link.index) : p.text) || "";
+      t.innerHTML = textToHtml(link ? p.text.slice(0, link.index) : p.text) || "<br>";
       if (p.mark === "x") t.classList.add("done");
       row.append(t);
       if (isFolded) row.append(el("span", "le-pill", `⋯ ${kids[i]}줄`));
@@ -272,26 +303,30 @@ export function mountLineEditor(host, opts) {
       }
       const extra = opts.lineExtra?.(raw, i);
       if (extra) row.append(extra);
-      view.append(row);
+      for (const child of row.children) if (child !== t) child.contentEditable = "false";
+      rows.push(row);
       if (isFolded) i += kids[i];
     }
-    body.replaceChildren(view);
-    view.addEventListener("click", onViewClick);
-    view.addEventListener("dblclick", onDblClick);
-    view.addEventListener("keydown", (e) => {
-      if (e.target === view && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); startEdit(value.length); }
+    rows.forEach((row, i) => {
+      const current = view.children[i];
+      if (current === row) return;
+      if (current && current.dataset.idx === row.dataset.idx) current.replaceWith(row);
+      else view.insertBefore(row, current || null);
     });
+    while (view.children.length > rows.length) view.lastElementChild.remove();
+    if (st) placeJournalSelection(view, st);
   }
 
   function rewriteLine(idx, fn) {
+    const st = stateOf() || { v: value, s: lineOffsets(idx).a, e: lineOffsets(idx).a };
     const lines = value.split("\n");
     lines[idx] = fn(lines[idx]);
-    persist(lines.join("\n"));
-    paintView();
+    commit({ ...st, v: lines.join("\n") }, st);
+    flush();
   }
 
   function onViewClick(e) {
-    if (e.target.closest(".jpromote")) return;
+    if (e.target.closest(".jpromote,.le-grip")) return;
     const act = e.target.closest("[data-act]");
     const row = e.target.closest(".le-line");
     if (act && row) {
@@ -303,151 +338,249 @@ export function mountLineEditor(host, opts) {
         const k = `${opts.foldKey || ""}|${value.split("\n")[idx].trim()}`;
         folded.has(k) ? folded.delete(k) : folded.add(k);
         saveFolds();
-        paintView();
+        paintView(editing ? stateOf() : null);
       }
       return;
     }
-    if (e.detail > 1) return; // second click of a double click: handled by dblclick
-    const lines = value.split("\n");
-    if (!row) return startEdit(value.length);
-    const idx = +row.dataset.idx;
-    let off = lines.slice(0, idx).reduce((n, l) => n + l.length + 1, 0);
-    const raw = lines[idx];
-    let col = raw.length;
-    const textEl = row.querySelector(".le-text");
-    if (textEl) {
-      const r = caretFromPoint(e.clientX, e.clientY);
-      if (r && textEl.contains(r.node)) {
-        // rendered characters -> raw offset (formatting markers are skipped)
-        const range = document.createRange();
-        range.selectNodeContents(textEl);
-        range.setEnd(r.node, r.offset);
-        const { head, body: text } = splitLine(raw);
-        col = Math.min(raw.length, head.length + rawOffset(text, range.toString().length));
-      }
+    const text = row?.querySelector(".le-text");
+    if (!text?.contains(getSelection()?.anchorNode) && getSelection()?.isCollapsed) {
+      const caret = row ? lineOffsets(+row.dataset.idx).b : value.length;
+      startEdit(caret);
     }
-    startEdit(off + col);
+    fmtSync();
   }
 
   function onDblClick(e) {
     const linked = e.target.closest(".le-line[data-tid]");
-    if (linked && opts.onOpenTask && !e.target.closest("[data-act=mark],[data-act=fold]")) {
+    if (linked && opts.onOpenTask && !e.target.closest("[data-act],.jpromote,.le-grip")) {
       e.preventDefault();
       opts.onOpenTask(Number(linked.dataset.tid));
-      return;
+    } else if (opts.expand && !e.target.closest("[data-act],.jpromote,.le-grip")) {
+      e.preventDefault();
+      openSheet(stateOf()?.s ?? value.length);
     }
-    if (!opts.expand || e.target.closest("[data-act]")) return;
-    e.preventDefault();
-    openSheet(editing ? editing.selectionStart : value.length);
   }
 
-  // -- edit mode
-  const touched = () => {
-    dirty = true;
-    fit(editing);
+  // The browser owns caret navigation and composition. Markdown mutations share a single undo history.
+  const stateOf = () => editing ? readJournalSelection(view, value) : null;
+
+  function canEditRange({ s, e }) {
+    if (s === e) return true;
+    const folds = view.querySelectorAll(".le-fold.closed");
+    if (!folds.length) return true;
+    const first = value.slice(0, s).split("\n").length - 1;
+    const last = first + value.slice(s, e).split("\n").length - 1;
+    for (const fold of folds) {
+      const row = fold.closest(".le-line");
+      const next = row.nextElementSibling;
+      if (last > +row.dataset.idx && (!next || first < +next.dataset.idx)) {
+        const message = "접힌 하위 줄을 펼친 뒤 다시 선택해 편집하세요.";
+        if (opts.sheet) emit("error", message);
+        else toast(message, { ms: 4500 });
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function changed() {
+    normalized = null;
     clearTimeout(timer);
     timer = setTimeout(flush, 700);
-  };
-
-  function endEdit(ta) {
-    if (editing !== ta) return;
-    editing = null;
-    host.classList.remove("editing");
-    if (!bar) { fmt?.el.remove(); fmt = null; } else fmtSync();
-    value = ta.value;
-    paintView();
   }
 
-  function startEdit(caret) {
-    if (editing) return;
-    const ta = el("textarea", "le-ta");
-    ta.value = value;
-    ta.spellcheck = false;
-    ta.rows = 3;
-    ta.setAttribute("aria-label", "줄 편집 — Tab 들여쓰기, Esc로 나가기");
-    editing = ta;
-    host.classList.add("editing");
-    if (!bar) { fmt = buildFormat(true); body.replaceChildren(ta, fmt.el); } else body.replaceChildren(ta);
-    ta.focus();
-    const c = Math.min(caret ?? value.length, value.length);
-    ta.setSelectionRange(c, c);
-    fit(ta);
-    ta.addEventListener("input", touched);
-    ta.addEventListener("blur", async () => {
-      if (isMenuOpen()) { // the context menu took focus: stay in edit mode until it closes
-        const wait = setInterval(() => {
-          if (isMenuOpen()) return;
-          clearInterval(wait);
-          if (editing === ta && document.activeElement !== ta) ta.dispatchEvent(new Event("blur"));
-        }, 120);
-        return;
+  function commit(next, before, group = null) {
+    if (!next || !before) return;
+    if (before.backward && next.s !== next.e) next = { ...next, backward: true };
+    if (next.v !== value) {
+      const now = Date.now();
+      const contiguous = group && undoGroup?.type === group && undoGroup.after === before.s
+        && before.s === before.e && now - undoGroup.time < 700;
+      if (!contiguous) {
+        undo.push(before);
+        if (undo.length > 100) undo.shift();
       }
-      await flush();
-      endEdit(ta);
-    });
-    ta.addEventListener("keyup", fmtSync);
-    ta.addEventListener("mouseup", fmtSync);
-    ta.addEventListener("focus", fmtSync);
-    ta.addEventListener("select", fmtSync);
-    ta.addEventListener("compositionstart", () => { composing = true; });
-    ta.addEventListener("compositionend", () => { composing = false; });
-    ta.addEventListener("paste", (e) => {
-      if (composing || e.isComposing) return;
-      const html = e.clipboardData?.getData("text/html") || "";
-      const text = html.trim() ? pasteToLines({ html, text: e.clipboardData.getData("text/plain") }) : null;
-      if (text === null) return; // plain text: the browser's own paste
-      e.preventDefault();
-      pasteLines(ta, text);
-    });
-    ta.addEventListener("dblclick", (e) => {
-      if (!opts.expand) return;
-      e.preventDefault();
-      openSheet(ta.selectionStart);
-    });
-    ta.addEventListener("keydown", (e) => {
-      if (e.isComposing || e.keyCode === 229) return; // Korean IME composition
-      if (e.key === "Escape" && !opts.sheet) { e.preventDefault(); ta.blur(); return; }
-      const op = formatKey(e, editorKeys.on);
-      if (op) { e.preventDefault(); e.stopPropagation(); doOp(op); return; }
-      const action = keyAction(e, editorKeys.on);
-      if (!action) return;
-      const next = run(action, { v: ta.value, s: ta.selectionStart, e: ta.selectionEnd });
-      if (!next) {
-        // Edge cases: let the browser handle Enter/Backspace; swallow reserved shortcuts so focus never leaves.
-        if (action === "enter" || action === "backspace") return;
-        e.preventDefault();
-        return;
-      }
-      e.preventDefault();
-      e.stopPropagation();
-      applyState(ta, next);
-      touched();
-      fmtSync();
-    });
+      undoGroup = group ? { type: group, after: next.s, time: now } : null;
+      redo.length = 0;
+      value = next.v;
+      changed();
+      paintView(editing ? next : null, true);
+    } else if (editing) placeJournalSelection(view, next);
+    fmtSync();
   }
 
-  // Pasted rich text arrives as the note's markup, one row per line; an empty bullet line is replaced and the level kept.
-  function pasteLines(ta, text) {
-    const { value: v, selectionStart: s, selectionEnd: e } = ta;
-    const a = v.lastIndexOf("\n", s - 1) + 1;
-    let b = v.indexOf("\n", s);
-    if (b < 0) b = v.length;
-    const p = parseLine(v.slice(a, b));
-    const multi = text.includes("\n") || /^ *[-*] /.test(text);
-    let from = s;
-    let out = text;
-    if (multi && s === e && !p.text.trim() && s - a >= v.slice(a, b).length) { // an empty line / empty bullet
-      from = a;
-      out = text.split("\n").map((l) => " ".repeat(p.ind) + l).join("\n");
-    }
-    ta.setSelectionRange(from, e);
-    let ok = false;
-    try { ok = document.execCommand("insertText", false, out); } catch { ok = false; }
-    if (!ok) ta.setRangeText(out, from, e, "end");
-    touched();
+  function history(back) {
+    const from = back ? undo : redo;
+    const to = back ? redo : undo;
+    const current = stateOf();
+    if (!from.length || !current) return;
+    const next = from.pop();
+    to.push(current);
+    undoGroup = null;
+    value = next.v;
+    changed();
+    paintView(next);
+    fmtSync();
+  }
+
+  function startEdit(caret = value.length) {
+    view.focus({ preventScroll: true });
+    placeJournalSelection(view, { v: value, s: caret, e: caret });
     fmtSync();
   }
   ctl.edit = startEdit;
+
+  function endEdit() {
+    if (!editing || document.activeElement === view) return;
+    if (isMenuOpen()) {
+      setTimeout(endEdit, 120);
+      return;
+    }
+    if (composition) finishComposition();
+    editing = false;
+    undoGroup = null;
+    host.classList.remove("editing");
+    if (!bar) fmt?.el.remove();
+    fmtSync();
+    applyNormalized();
+    flush();
+  }
+
+  function replaceText(st, text, options, group) {
+    if (!canEditRange(st)) return;
+    commit(replaceRendered(st, text, options), stateOf() || st, group);
+  }
+
+  function beforeInput(e) {
+    if (e.isComposing || composition) return;
+    const st = stateOf();
+    if (!st) { e.preventDefault(); return; }
+    e.preventDefault();
+    const type = e.inputType;
+    if (type === "historyUndo" || type === "historyRedo") {
+      history(type === "historyUndo");
+      return;
+    }
+    if (type === "insertParagraph" || type === "insertLineBreak") {
+      const next = type === "insertParagraph" && st.s === st.e ? run("enter", st) : null;
+      if (next && next.v.split("\n").length === value.split("\n").length) {
+        commit(next, st); // empty bullet outdent
+      } else replaceText(st, "\n", { paragraph: type === "insertParagraph" });
+      return;
+    }
+    const target = e.getTargetRanges?.()[0];
+    const range = target && readJournalSelection(view, value, target);
+    if (type === "insertText" || type === "insertReplacementText") {
+      if (e.data !== null && (!range || canEditRange(st))) replaceText(range || st, e.data, undefined, type);
+    } else if (type.startsWith("delete")) {
+      if (st.s !== st.e) replaceText(st, "");
+      else if (range && range.s !== range.e) replaceText(range, "", undefined, type);
+      else if (type !== "deleteByCut" && type !== "deleteByDrag") {
+        const next = /Backward$/.test(type) ? adjacentLine(st, -1) : adjacentLine(st, 1);
+        if (next) replaceText(next, "");
+      }
+    }
+  }
+
+  function adjacentLine(st, dir) {
+    const a = st.s === 0 ? 0 : value.lastIndexOf("\n", st.s - 1) + 1;
+    const b = value.indexOf("\n", st.s);
+    const end = b < 0 ? value.length : b;
+    const row = splitLine(value.slice(a, end));
+    if (dir < 0 && a > 0 && st.s === a + row.head.length) {
+      const prev = value.lastIndexOf("\n", a - 2) + 1;
+      const parts = splitLine(value.slice(prev, a - 1));
+      return { ...st, s: a - 1 - parts.tail.length };
+    }
+    if (dir > 0 && b >= 0 && st.s >= end - row.tail.length - (row.body.length - (styledChars(row.body).at(-1)?.z || 0))) {
+      const after = value.indexOf("\n", b + 1);
+      const parts = splitLine(value.slice(b + 1, after < 0 ? value.length : after));
+      return { ...st, e: b + 1 + parts.head.length };
+    }
+    return null;
+  }
+
+  function finishComposition() {
+    if (!composition) return;
+    const { st, row, acrossRows, blocked } = composition;
+    composition = null;
+    if (blocked) { paintView(st); return; }
+    const bounds = lineOffsets(+row.dataset.idx);
+    const raw = splitLine(value.slice(bounds.a, bounds.b));
+    const before = plainText(raw.body);
+    const after = row.querySelector(".le-text")?.textContent ?? before;
+    let a = 0, b = before.length, c = after.length;
+    while (a < b && a < c && before[a] === after[a]) a++;
+    while (b > a && c > a && before[b - 1] === after[c - 1]) { b--; c--; }
+    if (a === b && a === c) return;
+    const chars = styledChars(raw.body);
+    const start = bounds.a + raw.head.length;
+    const s = a === visibleIndex(raw.body, st.s - start) ? st.s : start + (chars[a]?.a ?? raw.body.length);
+    const e = acrossRows ? st.e : a === b ? s : start + chars[b - 1].z;
+    // The native IME already changed this row, even if the model ends up unchanged.
+    row.renderKey = null;
+    const next = replaceRendered({ v: value, s, e }, after.slice(a, c));
+    if (next?.v !== value && next) commit(next, st);
+    else paintView(st, true);
+  }
+
+  view.addEventListener("focus", () => {
+    if (editing) return;
+    editing = true;
+    host.classList.add("editing");
+    if (!bar) { fmt ??= buildFormat(true); body.append(fmt.el); }
+    fmtSync();
+  });
+  view.addEventListener("blur", () => queueMicrotask(endEdit));
+  view.addEventListener("mousedown", (e) => {
+    if (e.target.closest("[data-act],.jpromote")) e.preventDefault();
+    undoGroup = null;
+  });
+  view.addEventListener("click", onViewClick);
+  view.addEventListener("dblclick", onDblClick);
+  view.addEventListener("beforeinput", beforeInput);
+  view.addEventListener("keyup", fmtSync);
+  view.addEventListener("mouseup", fmtSync);
+  view.addEventListener("compositionstart", () => {
+    const st = stateOf();
+    if (!st) return;
+    const acrossRows = value.slice(st.s, st.e).includes("\n");
+    const blocked = !canEditRange(st);
+    if (acrossRows) placeJournalSelection(view, { ...st, e: st.s });
+    const node = getSelection()?.anchorNode;
+    const parent = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
+    const row = parent?.closest(".le-line");
+    if (row) composition = { st, row, acrossRows, blocked };
+  });
+  view.addEventListener("compositionend", finishComposition);
+  view.addEventListener("paste", (e) => {
+    if (composition?.blocked) { e.preventDefault(); return; }
+    if (composition || e.isComposing) return;
+    const st = stateOf();
+    if (!st || !e.clipboardData) return;
+    const html = e.clipboardData.getData("text/html");
+    const text = e.clipboardData.getData("text/plain");
+    const rich = html.trim() ? pasteToLines({ html, text }) : null;
+    e.preventDefault();
+    if (rich || text) replaceText(st, rich || text, { markdown: rich !== null });
+  });
+  view.addEventListener("keydown", (e) => {
+    if (e.target !== view || e.defaultPrevented || composition || e.isComposing || e.keyCode === 229) return;
+    if (e.key === "Escape" && !opts.sheet) { e.preventDefault(); view.blur(); return; }
+    const key = e.key.toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && (key === "z" || key === "y")) {
+      e.preventDefault();
+      e.stopPropagation();
+      history(key === "z" && !e.shiftKey);
+      return;
+    }
+    const op = formatKey(e, editorKeys.on) || keyAction(e, editorKeys.on);
+    if (!op || op === "enter") return; // Enter and Shift+Enter share the beforeinput path.
+    if (op === "backspace" && !run(op, stateOf() || { v: value, s: value.length, e: value.length })) return;
+    e.preventDefault();
+    e.stopPropagation();
+    doOp(op);
+  });
 
   // -- toolbar
   function buildBar() {
@@ -511,25 +644,19 @@ export function mountLineEditor(host, opts) {
 
   // one text change from a toolbar chip, a shortcut or the context menu (a line operation name or a format op)
   function doOp(action) {
-    const ta = editing;
-    if (!ta) return;
-    ta.focus();
-    const next = run(action, { v: ta.value, s: ta.selectionStart, e: ta.selectionEnd });
-    if (!next) return;
-    applyState(ta, next);
-    touched();
-    fmtSync();
+    const st = stateOf();
+    if (!st || composition || !canEditRange(st)) return;
+    commit(run(action, st), st);
   }
 
   // -- inline formatting chips (V-003): the note toolbar's presets and shortcuts, as toggle chips (D-12)
-  const stateOf = () => (editing && document.activeElement === editing ? { v: editing.value, s: editing.selectionStart, e: editing.selectionEnd } : null);
   function fmtSync() {
     if (!fmt) return;
     const st = stateOf();
     fmt.sync(st ? styleAt(st) : null);
   }
 
-  // compact = the strip under a cell's textarea: B I U S + the yellow marker + a "more" chip that opens sizes, colors and highlights
+  // The compact strip exposes the most common styles and groups the other controls under "more".
   function buildFormat(compact, inBar = false) {
     const root = el("div", "le-fmt" + (compact ? " compact" : "") + (inBar ? " inbar" : ""));
     root.setAttribute("role", "toolbar");
@@ -648,15 +775,15 @@ export function mountLineEditor(host, opts) {
     return { a, b: a + lines[idx].length };
   }
   function menuGroups(ctx) {
-    const ta = editing;
+    const active = editing && view.contains(ctx.target);
     let st = null;
     let row = null;
-    if (ta && ctx.target === ta) st = { v: ta.value, s: ta.selectionStart, e: ta.selectionEnd };
-    else if (!ta) {
+    if (active) st = stateOf();
+    else {
       row = ctx.target.closest?.(".le-line:not(.blank)");
       if (row) { const { a } = lineOffsets(+row.dataset.idx); st = { v: value, s: a, e: a }; }
     }
-    if (!ta && !row) { // empty space below the lines: just a way into the editor; the toolbar keeps the browser's own menu
+    if (!active && !row) { // empty space below the lines: just a way into the editor; the toolbar keeps the browser's own menu
       if (!ctx.target.closest?.(".le-body")) return null;
       return [[{ label: "편집", icon: "edit", run: () => startEdit(value.length) }]];
     }
@@ -664,14 +791,14 @@ export function mountLineEditor(host, opts) {
     const off = !st;
     const keys = (k) => (editorKeys.on ? k : "");
     const go = (op) => () => {
-      if (ta) { doOp(op); return; }
+      if (active) { view.focus(); placeJournalSelection(view, st); doOp(op); return; }
       const next = run(op, st);
       if (next && next.v !== value) { persist(next.v); paintView(); }
     };
     const radio = (label, checked, op, extra = {}) => ({ label, radio: true, checked: !!style && checked, disabled: off, run: go(op), ...extra });
     const toggle = (label, key, k, always) => ({ label, keys: always ? KEYS[k] : keys(KEYS[k]), checked: !!style && style[key], disabled: off, run: go({ t: key }) });
     const groups = [];
-    if (ta) groups.push(textGroup(ta));
+    if (active) groups.push(textGroup(view));
     else groups.push([{ label: "이 줄 편집", icon: "edit", run: () => startEdit(lineOffsets(+row.dataset.idx).b) }]);
     groups.push([
       toggle("굵게", "b", "bold", true), toggle("기울임", "i", "italic", true), toggle("밑줄", "u", "underline", true), toggle("취소선", "s", "strike"),
@@ -710,46 +837,49 @@ export function mountLineEditor(host, opts) {
     const inner = el("div", "le-sheet-body");
     dlg.append(head, inner);
     document.body.append(dlg);
-    clearTimeout(timer);
-    if (editing && dirty) { dirty = false; persist(editing.value); }
-    const startValue = ctl.getValue();
-    editing = null; // the inline textarea is replaced by the sheet's editor
-    value = startValue;
+    const startSaved = saved;
+    const initialSavePending = pending > 0 || hasDraft();
+    flush();
+    const startValue = value;
+    const setSheetStatus = (k, msg) => { status.textContent = msg; status.dataset.k = k; };
     const big = mountLineEditor(inner, {
       value: startValue,
-      save: (t) => persist(t), // same chain as the inline editor, so saves stay ordered
+      save: async (t) => {
+        const error = await persist(t); // share the inline editor's ordered writes
+        if (error) throw error;
+        return saved;
+      },
       placeholder: opts.placeholder,
       toolbar: true,
       expand: null,
       sheet: true,
       foldKey: opts.foldKey,
+      taskInfo: opts.taskInfo,
+      onOpenTask: opts.onOpenTask,
+      onState: setSheetStatus,
     });
-    sheetHook = (k, msg) => { status.textContent = msg; status.dataset.k = k; };
-    const done = async () => {
-      await big.flush();
-      value = big.getValue();
+    let closing;
+    const done = () => closing ??= (async () => {
+      if (!await big.flush()) return false;
+      if (!await flush()) {
+        setSheetStatus("error", "일지를 저장하지 못했어요. 다시 닫으면 저장을 재시도해요.");
+        return false;
+      }
+      if (big.isBusy()) return false;
+      closeSheet = null;
+      if (initialSavePending || saved !== startSaved) emit("saved", "저장됨");
       dlg.close();
-    };
+      return true;
+    })().finally(() => { closing = null; });
+    closeSheet = done;
     close.addEventListener("click", done);
     dlg.addEventListener("cancel", (e) => { e.preventDefault(); done(); });
     dlg.addEventListener("click", (e) => { if (e.target === dlg) done(); });
-    dlg.addEventListener("close", () => { sheetHook = null; dlg.remove(); paintView(); });
+    dlg.addEventListener("close", () => { dlg.remove(); paintView(); });
     dlg.showModal();
     big.edit(Math.min(caret, startValue.length));
   }
 
   paintView();
   return ctl;
-}
-
-function caretFromPoint(x, y) {
-  if (document.caretPositionFromPoint) {
-    const p = document.caretPositionFromPoint(x, y);
-    return p ? { node: p.offsetNode, offset: p.offset } : null;
-  }
-  if (document.caretRangeFromPoint) {
-    const r = document.caretRangeFromPoint(x, y);
-    return r ? { node: r.startContainer, offset: r.startOffset } : null;
-  }
-  return null;
 }

@@ -1,7 +1,7 @@
 // Inline formatting for the shared line editor (V-003). Pure text functions, no DOM, so Node can test them.
 // The saved format is the note editor's (D-15): `**bold**` `*italic*` `~~strike~~` `<u>` `<mark>` / `<mark style="background:#hex">`
 // and `<span style="color:#hex;font-size:Npx">`, with sizes/colors/highlights limited to the presets in mdconv.js.
-// The textarea text stays the single source of truth: every operation parses a line body into styled characters,
+// The stored text stays the source of truth: formatting parses a line body into styled characters,
 // changes the style of the chosen range and writes the line back in one canonical spelling.
 import { BASE_PX, COLORS, HLS, SIZES } from "./mdconv.js";
 import { STEP, parseLine, run as coreRun } from "./lineeditor-core.js";
@@ -242,6 +242,73 @@ export function splitLine(raw) {
   const head = raw.slice(0, raw.length - p.text.length);
   const m = LINK_TAIL.exec(p.text);
   return { head, body: m ? p.text.slice(0, m.index) : p.text, tail: m ? p.text.slice(m.index) : "" };
+}
+
+function lineAt(v, pos) {
+  const a = pos === 0 ? 0 : v.lastIndexOf("\n", pos - 1) + 1;
+  const b = v.indexOf("\n", pos);
+  const end = b < 0 ? v.length : b;
+  const parts = splitLine(v.slice(a, end));
+  const offset = Math.max(0, Math.min(parts.body.length, pos - a - parts.head.length));
+  const chars = styledChars(parts.body);
+  return { ...parts, chars, a, end, offset, index: visibleIndex(parts.body, offset) };
+}
+
+function serialized(chars) {
+  return serialize(chars.map(({ st, ...char }) => ({ ...char, st: { ...st } })));
+}
+
+// A rendered selection edits the body of each row. Prefixes and task suffixes are outside the caret.
+// Keep the original spelling of same-row markup whenever a local splice has the intended visible result.
+export function replaceRendered(st, text, { markdown = false, paragraph = false } = {}) {
+  const { v, s, e } = st;
+  const first = lineAt(v, s), last = lineAt(v, e);
+  const left = first.chars.slice(0, first.index);
+  const right = last.chars.slice(last.index);
+  const inherited = first.chars.find((c) => c.a <= first.offset && first.offset < c.z)?.st
+    || first.chars.findLast((c) => c.z === first.offset)?.st || EMPTY;
+  const parts = text.replace(/\r\n?/g, "\n").split("\n");
+  const newChars = (t) => markdown ? styledChars(t) : t.split("").map((ch) => ({ ch, st: { ...inherited } }));
+  const oldPrefix = parseLine(v.slice(first.a, first.end));
+  const suffix = v.slice(last.end);
+  const tail = last.tail || first.tail;
+  if (first.a !== last.a && first.tail && last.tail) return null;
+  if (markdown && first.a === last.a && !first.body.trim() && !tail
+      && (parts.length > 1 || parseLine(parts[0]).bullet)) {
+    const pasted = parts.map((part) => " ".repeat(oldPrefix.ind) + part).join("\n");
+    const caret = first.a + pasted.length;
+    return { v: v.slice(0, first.a) + pasted + suffix, s: caret, e: caret };
+  }
+  const head = first.a !== last.a && last.tail && parts.length === 1 ? last.head : first.head;
+  const prefix = v.slice(0, first.a) + head;
+  if (parts.length === 1) {
+    const inserted = newChars(parts[0]);
+    const all = [...left, ...inserted, ...right];
+    const k = left.length + inserted.length;
+    if (first.a === last.a && !markdown) {
+      const escaped = serialized(inserted.map((c) => ({ ...c, st: EMPTY }))).text;
+      const proposed = first.body.slice(0, first.offset) + escaped + first.body.slice(last.offset);
+      if (plainText(proposed) === all.map((c) => c.ch).join("")) {
+        const caret = prefix.length + first.offset + escaped.length;
+        return { v: prefix + proposed + tail + suffix, s: caret, e: caret };
+      }
+    }
+    const res = serialized(all);
+    const caret = prefix.length + (res.pos[k] ?? res.end);
+    return { v: prefix + res.text + tail + suffix, s: caret, e: caret };
+  }
+  const firstBody = serialized([...left, ...newChars(parts[0])]).text;
+  const lastInsert = parts.at(-1);
+  const lastParts = markdown ? splitLine(lastInsert) : { head: "", body: lastInsert, tail: "" };
+  const lastChars = newChars(lastParts.body);
+  const finalBody = serialized([...lastChars, ...right]);
+  const lead = lastParts.head || (paragraph ? " ".repeat(oldPrefix.ind) + oldPrefix.list : "");
+  const keepFirstLink = !!first.tail && (first.a !== last.a || firstBody.trim());
+  const firstLine = prefix + firstBody + (keepFirstLink ? first.tail : "") + "\n";
+  const middle = parts.slice(1, -1).map((p) => (markdown ? p : serialized(newChars(p)).text) + "\n").join("");
+  const start = firstLine + middle + lead;
+  const caret = start.length + (finalBody.pos[lastChars.length] ?? finalBody.end);
+  return { v: start + finalBody.text + (keepFirstLink ? lastParts.tail : tail || lastParts.tail) + suffix, s: caret, e: caret };
 }
 
 const allOf = (cs, f) => cs.length > 0 && cs.every(f);

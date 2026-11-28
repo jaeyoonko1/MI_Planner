@@ -5,19 +5,19 @@
 export const STEP = 2;
 export const MARK_ORDER = ["", " ", "x", "*", "!"]; // none -> todo -> done -> star -> urgent -> none
 
-const LINE_RE = /^( *)(?:[-*] (?:\[([ xX*!])\] ?)?)?([\s\S]*)$/;
-const BULLET_RE = /^( *)[-*] (?:\[([ xX*!])\] ?)?/;
+const LINE_RE = /^( *)(?:(?<list>[-*+] |\d+[.)] +)(?:\[([ xX*!])\] ?)?)?([\s\S]*)$/;
 
 export function parseLine(raw) {
   const m = raw.match(LINE_RE);
-  const hasBullet = BULLET_RE.test(raw);
-  const mark = m[2] === undefined ? "" : m[2].toLowerCase() === "x" ? "x" : m[2];
-  return { ind: m[1].length, bullet: hasBullet, mark, text: m[3] };
+  const list = m.groups.list || "";
+  const mark = m[3]?.toLowerCase() || "";
+  return { ind: m[1].length, bullet: !!list, list, mark, text: m[4] };
 }
 
 export function buildLine(p) {
   const bullet = p.bullet || p.mark !== "";
-  return " ".repeat(p.ind) + (bullet ? "- " : "") + (p.mark !== "" ? `[${p.mark}] ` : "") + p.text;
+  const list = p.mark && !/^[-*] /.test(p.list || "") ? "- " : p.list || "- ";
+  return " ".repeat(p.ind) + (bullet ? list : "") + (p.mark !== "" ? `[${p.mark}] ` : "") + p.text;
 }
 
 export const prefixLength = (raw) => raw.length - parseLine(raw).text.length;
@@ -58,11 +58,11 @@ function mapLines(st, fn) {
 
 // ---- operations ------------------------------------------------------------
 export function indent(st, dir) {
-  return mapLines(st, (p, _i, prev) => {
+  return mapLines(st, (p, _i, prev, raw) => {
     if (isBlank(p.text) && !p.bullet) return undefined;
-    if (dir < 0) return { ...p, ind: Math.max(0, p.ind - STEP) };
+    if (dir < 0) return " ".repeat(Math.max(0, p.ind - STEP)) + raw.slice(p.ind);
     const cap = prev === undefined ? 0 : parseLine(prev).ind + STEP;
-    return { ...p, ind: Math.min(p.ind + STEP, cap) };
+    return " ".repeat(Math.min(p.ind + STEP, cap)) + raw.slice(p.ind);
   });
 }
 
@@ -155,7 +155,7 @@ export function enter(st) {
   }
   const head = raw.slice(0, col);
   const tail = raw.slice(col);
-  const lead = " ".repeat(p.ind) + (p.bullet ? "- " : "");
+  const lead = " ".repeat(p.ind) + p.list;
   const nv = v.slice(0, a) + head + "\n" + lead + tail + v.slice(b);
   const pos = a + head.length + 1 + lead.length;
   return { v: nv, s: pos, e: pos };

@@ -43,6 +43,10 @@ export function toast(message, opts = {}) {
     parts.push(x);
   }
   t.replaceChildren(...parts);
-  requestAnimationFrame(() => t.classList.add("show"));
+  const pendingShow = requestAnimationFrame(() => t.classList.add("show"));
   if (!opts.error) timer = setTimeout(hideToast, opts.ms ?? (opts.action ? 7000 : 2600));
+  return () => {
+    cancelAnimationFrame(pendingShow);
+    if (msg.parentNode === t) hideToast();
+  };
 }

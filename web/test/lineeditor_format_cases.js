@@ -16,6 +16,31 @@ export const CANON = [
 ];
 
 export const cases = {
+  "rendered insertion preserves untouched list and markup bytes": () => {
+    const v = '* a **bravo** and <mark style="background: #A5F3A5;">keep</mark>\n  7. nested\n- [X] linked → 할일 #42';
+    const pos = v.indexOf("bravo") + 2;
+    const next = F.replaceRendered(st(v, pos), "한");
+    return same(next, st(v.replace("bravo", "br한avo"), pos + 1));
+  },
+  "rendered replacement keeps selection style and linked suffix": () => {
+    const v = "- [ ] a **bold** end → 할일 #12";
+    const start = v.indexOf("bold");
+    return F.replaceRendered(st(v, start, start + 4), "new").v === "- [ ] a **new** end → 할일 #12";
+  },
+  "rendered paragraph splits style and keeps the original task ID": () => {
+    const v = "- [*] **abcd** → 할일 #12\n  9. keep";
+    return F.replaceRendered(st(v, v.indexOf("cd")), "\n", { paragraph: true }).v
+      === "- [*] **ab** → 할일 #12\n- **cd**\n  9. keep";
+  },
+  "rendered cross-line replacement cannot join two linked rows": () => {
+    const v = "- [ ] one → 할일 #12\n- [ ] two → 할일 #13";
+    return F.replaceRendered(st(v, v.indexOf("one") + 1, v.indexOf("two") + 1), "") === null;
+  },
+  "rendered rich paste replaces an empty nested list marker": () => {
+    const v = "parent\n  * ";
+    return F.replaceRendered(st(v, v.length), "- **first**\n  7. second", { markdown: true }).v
+      === "parent\n  - **first**\n    7. second";
+  },
   "canonical spellings survive read -> write unchanged": () => CANON.every((t) => F.serialize(F.styledChars(t)).text === t),
   "format op on text it does not change keeps everything else byte for byte": () => {
     const v = "- [ ] a **b** <u>c</u> d → 할일 #12";

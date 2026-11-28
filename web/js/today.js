@@ -171,6 +171,7 @@ export async function renderToday(container) {
   async function load(first) {
     try {
       const d = await api.today();
+      if (!container.isConnected) return;
       hub.putTasks(d.tasks);
       hub.setRequesters(d.requesters);
       hub.putTasks([...d.planned_all, ...d.marked, ...d.overdue, ...d.due_soon]);
