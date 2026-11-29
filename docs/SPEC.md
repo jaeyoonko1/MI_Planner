@@ -513,7 +513,7 @@ data/recipes/.trash/                           정리된 blob (바로 지우지 
 **2단계 — 사내 LLM API 직접 호출** (회사에서)
 - Python에서 호출 가능 확인됨(2026-11-24). 사내 프록시가 인증을 처리하므로 키는 임의 값.
 - 설정 파일 `config/local.json`(git 제외): `llm_base_url`, `llm_api_key`, `llm_model`, `proxy`. 코드에 주소·키를 넣지 않는다.
-- 호출 모듈 `app/llm.py` 하나로 모은다(OpenAI 호환 형식 `[가정]` — P7-09 시작 때 회사에서 확인된 Python 예제 코드를 기준으로 맞춘다).
+- 호출 모듈 `app/llm.py`(아직 없음, 예정) 하나로 모은다(OpenAI 호환 형식 `[가정]` — P7-09 시작 때 회사에서 확인된 Python 예제 코드를 기준으로 맞춘다).
 - 앱 안 채팅 패널: 현재 페이지·선택한 표·평가 데이터를 맥락으로 붙여 요약·채우기·초안.
 
 ## 5. 데이터 모델 (SQLite)
@@ -768,7 +768,7 @@ POST   /api/recipe-snapshots/{id}/reparse   POST /api/recipe-sources/{id}/repars
 - 시작 5초 이내, 페이지 열기 300ms 이내, 현황판 5,000칸 렌더 1초 이내 `[가정]`.
 - 백업: 하루 1회 `data/` + `vault/`를 `backups/`에 zip, 30개 보관.
 - 삭제는 휴지통(`vault/.trash/`) 경유.
-- 회사 이식: `install.bat` 한 번 → `run.bat`. 패키지는 사내 프록시 경유 pip 설치(프록시 주소는 설정으로 입력), 막힌 패키지만 wheel 파일로.
+- 회사 이식: `install.bat`(아직 없음, 예정) 한 번 → `run.bat`. 패키지는 사내 프록시 경유 pip 설치(프록시 주소는 설정으로 입력), 막힌 패키지만 wheel 파일로.
 
 ## 10. P2 완료 조건 (첫 실사용)
 - [ ] `run.bat` 더블클릭으로 실행, 페이지 트리 표시
