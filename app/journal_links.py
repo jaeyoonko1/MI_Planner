@@ -213,6 +213,7 @@ def sync_day(
     seen: set[int] = set()
     updated: dict[int, dict] = {}
     moved_here: list[int] = []
+    already_linked = set(link_ids(old_body))
     for raw in new_body.split("\n") if new_body else []:
         p = parse_line(raw)
         if not p or p["id"] is None:
@@ -230,7 +231,9 @@ def sync_day(
         seen.add(tid)
         patch: dict[str, Any] = {}
         title = clean_title(p["title"])
-        if title and title != task["title"]:
+        # A link that is new in this save never renames the issue (V-023): the line is shown with the issue's current title.
+        fresh_link = tid not in already_linked
+        if title and title != task["title"] and not fresh_link:
             patch["title"] = title
         sym = p["sym"]
         if sym == "x":
@@ -249,7 +252,7 @@ def sync_day(
         if patch:
             updated[tid] = repo.update(conn, tid, patch)
         cur = updated.get(tid, task)
-        shown = p["title"] if clean_title(p["title"]) else cur["title"]
+        shown = p["title"] if clean_title(p["title"]) and not fresh_link else cur["title"]
         out.append(build_line(p["ind"], symbol(cur["status"], cur["mark"]), shown, tid, p["bullet"]))
     # links that disappeared from this day: the plan on this day is gone, the task stays
     for tid in set(link_ids(old_body)) - seen:
@@ -267,6 +270,16 @@ def sync_day(
                 _drop_or_unlink(docs, d, idx)
         others = docs.flush()
     return "\n".join(out), list(updated.values()), others
+
+
+def task_lines(vault: Vault, task_id: int) -> list[dict[str, str]]:
+    """Journal lines linked to a task: [{date, text}] (the issue detail shows where it was written down)."""
+    docs = _Docs(vault)
+    out = []
+    for day, idx in docs.find(task_id):
+        p = parse_line(docs.lines(day)[idx])
+        out.append({"date": day, "text": clean_title(p["title"]) if p else ""})
+    return out
 
 
 def task_map(conn: sqlite3.Connection, bodies: list[str]) -> dict[str, dict]:

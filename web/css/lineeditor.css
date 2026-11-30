@@ -163,3 +163,9 @@
 .jcell-view .lf { padding: 0 4px; }
 .jcell-view .lf-sep { margin: 0 2px; }
 .jcell-view .le-fmt.compact { padding: 2px 3px; }
+/* V-023: journal lines of an issue, in its detail panel */
+.insp-journal { margin-top: 12px; }
+.insp-journal-list { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 4px; font-size: 12.5px; }
+.insp-journal-list li { display: flex; gap: 10px; min-width: 0; }
+.insp-journal-list a { flex: none; color: var(--blue); font-variant-numeric: tabular-nums; }
+.insp-journal-list span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }

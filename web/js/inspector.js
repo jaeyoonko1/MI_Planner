@@ -502,6 +502,23 @@ function paint() {
     props.append(el("h4", "sec-h insp-class-heading", "저장 분류"), ...classes.map(classRow));
   }
 
+  // Journal lines that mention this issue (V-023): where it was written down, with the day and the line.
+  const journalWrap = el("div", "insp-journal");
+  journalWrap.hidden = true;
+  api.todoJournalLines(t.id).then((lines) => {
+    if (!lines.length) return;
+    const list = el("ul", "insp-journal-list");
+    for (const line of lines) {
+      const a = el("a", "", line.date);
+      a.href = `#/week/${line.date}`;
+      a.title = "이 날짜의 주간 일지 열기";
+      list.append(el("li", "", ""));
+      list.lastChild.append(a, el("span", "", line.text));
+    }
+    journalWrap.replaceChildren(el("h4", "sec-h", "일지에 적힌 줄"), list);
+    journalWrap.hidden = false;
+  }).catch(() => {});
+
   const memoWrap = el("div", "memo-wrap");
   const memoHead = el("div", "memo-h");
   memoHead.append(el("div", "sec-h", "메모"));
@@ -557,7 +574,7 @@ function paint() {
     await deleteTaskUndoable(openId, closeInspector);
   });
   foot.append(el("span", "hint", "일지 줄 · 목록 · 월간이 이 이슈를 함께 봅니다"), del);
-  body.append(props, memoWrap);
+  body.append(props, journalWrap, memoWrap);
   panel.replaceChildren(el("div", "insp-in"));
   panel.firstChild.dataset.issue = t.id;
   panel.firstChild.append(head, body, foot);

@@ -151,6 +151,13 @@ def promote_line(request: Request, body: FromLine, conn=Depends(get_conn)) -> di
     return res
 
 
+@router.get("/{task_id}/journal-lines")
+def journal_lines(request: Request, task_id: int, conn=Depends(get_conn)) -> dict:
+    """Journal days and line texts that link this issue (V-023)."""
+    repo.get(conn, task_id)
+    return {"lines": journal_links.task_lines(request.app.state.vault, task_id)}
+
+
 @router.get("/{task_id}")
 def get_todo(request: Request, task_id: int, conn=Depends(get_conn)) -> dict:
     # the memo of an issue with a page IS the page body (P2B-10); reading unifies old diverged pairs once

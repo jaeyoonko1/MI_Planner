@@ -38,6 +38,7 @@ export const api = {
     return request("GET", `/api/todos?${qs}`);
   },
   recentLinkPages: () => request("GET", "/api/search/recent-links").then((d) => d.pages),
+  todoJournalLines: (id) => request("GET", `/api/todos/${id}/journal-lines`).then((d) => d.lines),
   getTodo: (id) => request("GET", `/api/todos/${id}`),
   todoFields: () => request("GET", "/api/todos/fields?include_archived=false").then((d) => d.items),
   fieldsAll: () => request("GET", "/api/todos/fields?include_archived=true").then((d) => d.items),

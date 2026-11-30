@@ -69,6 +69,40 @@ export function linkedLine(indent, task) {
   return { text: `${head}${body} → 할일 #${task.id}`, caret: head.length + body.length };
 }
 
+/** The state without the half-typed `[[...` (a refused or cancelled pick leaves the line as it was before it was typed). */
+export function withoutFragment(value, trigger) {
+  return replaceRendered({ v: value, s: trigger.start, e: trigger.end }, "");
+}
+
+/** Why an issue cannot be linked on this line, or "" when it can. Nothing is overwritten in either case. */
+export function issueLinkRefusal(value, trigger, id) {
+  if (TAIL.test(value.slice(trigger.lineStart, trigger.lineEnd))) {
+    return "이미 이슈에 연결된 줄이에요. 연결을 바꾸려면 줄 끝의 → 할일 부분을 먼저 지워 주세요.";
+  }
+  if (new RegExp(`→ 할일 #${id}\s*$`, "m").test(value)) return `이슈 #${id}는 이 일지에 이미 연결돼 있어요.`;
+  return "";
+}
+
+/** The new state for picking `task` (its current server data) at `trigger`. */
+export function issueLinkEdit(value, trigger, task) {
+  const line = value.slice(trigger.lineStart, trigger.lineEnd);
+  const rest = line.slice(0, trigger.start - trigger.lineStart) + line.slice(trigger.end - trigger.lineStart);
+  const p = parseLine(rest);
+  const made = linkedLine(" ".repeat(p.ind), task);
+  if (!p.text.trim()) { // an empty line becomes the issue line; its sub-lines stay under it
+    const caret = trigger.lineStart + made.caret;
+    return { v: value.slice(0, trigger.lineStart) + made.text + value.slice(trigger.lineEnd), s: caret, e: caret };
+  }
+  // A line with other text keeps it. The issue goes in as a sibling after that line's sub-lines, so no sub-line changes parent.
+  const lines = value.split("\n");
+  const at = value.slice(0, trigger.lineStart).split("\n").length - 1;
+  let end = at + 1;
+  while (end < lines.length && lines[end].trim() && /^ */.exec(lines[end])[0].length > p.ind) end++;
+  const head = [...lines.slice(0, at), rest.replace(/\s+$/, ""), ...lines.slice(at + 1, end)].join("\n") + "\n";
+  const caret = head.length + made.caret;
+  return { v: [head + made.text, ...lines.slice(end)].join("\n"), s: caret, e: caret };
+}
+
 /**
  * host: element the popup lives in. io: { value(), state(), composing(), commit(next, before), notify(message) }.
  * state() is the stored-text selection ({v, s, e}) or null; commit applies a new state through the editor's own history.
@@ -81,7 +115,7 @@ export function bindJournalSuggest(view, host, io) {
   popup.setAttribute("aria-label", "페이지·이슈 링크 제안");
   popup.hidden = true;
   host.append(popup);
-  let items = [], active = 0, signature = "", live = null, dismissed = "";
+  let items = [], active = 0, signature = "", live = null;
 
   function hide() {
     popup.hidden = true;
@@ -163,7 +197,6 @@ export function bindJournalSuggest(view, host, io) {
       query = trigger.query;
       key = `${trigger.start}|${io.value().slice(trigger.lineStart, st.s)}`;
     }
-    if (dismissed === key) return hide();
     live = { composing };
     const next = `${composing}|${key}`;
     if (next === signature && !popup.hidden) return place();
@@ -175,24 +208,30 @@ export function bindJournalSuggest(view, host, io) {
     render();
   }
 
-  function linkIssue(task, trigger, before) {
+  function dropFragment(trigger, before) {
+    const next = withoutFragment(io.value(), trigger);
+    if (next) io.commit(next, before);
+  }
+
+  async function linkIssue(task, trigger, before) {
     const value = io.value();
-    const line = value.slice(trigger.lineStart, trigger.lineEnd);
-    if (TAIL.test(line)) {
-      io.notify("이미 이슈에 연결된 줄이에요. 연결을 바꾸려면 줄 끝의 → 할일 부분을 먼저 지워 주세요.");
+    const refusal = issueLinkRefusal(value, trigger, task.id);
+    if (refusal) {
+      dropFragment(trigger, before);
+      io.notify(refusal);
       return;
     }
-    if (new RegExp(`→ 할일 #${task.id}\\s*$`, "m").test(value)) {
-      io.notify(`이슈 #${task.id}는 이 일지에 이미 연결돼 있어요.`);
+    // The list may be older than the issue: its title comes from the server again right before it is written down.
+    let current;
+    try {
+      current = await api.getTodo(task.id);
+    } catch {
+      dropFragment(trigger, before);
+      io.notify("이슈를 불러오지 못해 연결하지 않았어요.");
       return;
     }
-    const rest = line.slice(0, trigger.start - trigger.lineStart) + line.slice(trigger.end - trigger.lineStart);
-    const p = parseLine(rest);
-    const made = linkedLine(" ".repeat(p.ind), task);
-    // A line with other text keeps it (the server would otherwise rename the issue to that text): the issue gets its own line below.
-    const text = p.text.trim() ? `${rest.replace(/\s+$/, "")}\n${made.text}` : made.text;
-    const caret = trigger.lineStart + text.length - made.text.length + made.caret;
-    io.commit({ v: value.slice(0, trigger.lineStart) + text + value.slice(trigger.lineEnd), s: caret, e: caret }, before);
+    if (io.value() !== value) return; // typed on meanwhile: positions are stale, nothing was written
+    io.commit(issueLinkEdit(value, trigger, current), before);
   }
 
   function choose(index) {
@@ -215,9 +254,9 @@ export function bindJournalSuggest(view, host, io) {
     event.stopImmediatePropagation();
     if (event.key === "Escape") {
       const st = io.state();
-      const trigger = st && openTrigger(io.value(), st.s);
-      if (trigger) dismissed = `${trigger.start}|${io.value().slice(trigger.lineStart, st.s)}`;
+      const trigger = st && st.s === st.e && openTrigger(io.value(), st.s);
       hide();
+      if (trigger) dropFragment(trigger, st);
     } else if (event.key === "Enter" || event.key === "Tab") choose(active);
     else {
       active = (active + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;

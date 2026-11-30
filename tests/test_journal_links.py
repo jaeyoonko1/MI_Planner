@@ -141,3 +141,38 @@ def test_list_filters_for_weekly_and_tray(client) -> None:
     month = client.get("/api/journal/2026-11").json()
     assert set(month["tasks"]) == {str(a["id"])}
     assert client.post("/api/todos", json={"title": "x", "mark": "bad"}).status_code == 400
+
+
+def test_new_link_never_renames_the_issue_and_shows_its_current_title(tmp_path) -> None:
+    """V-023 review 1: a line that gets ` → 할일 #id` in this save keeps the issue's own title, even from an old list."""
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+
+    with TestClient(create_app(tmp_path / "db.sqlite", tmp_path / "vault")) as client:
+        task = client.post("/api/todos", json={"title": "옛 제목"}).json()
+        tid = task["id"]
+        assert client.patch(f"/api/todos/{tid}", json={"title": "새 제목"}).status_code == 200  # another session renames it
+        stale = f"- [ ] 옛 제목 → 할일 #{tid}"
+        saved = client.put("/api/journal/2026-11/30", json={"content": stale}).json()
+        assert saved["content"] == f"- [ ] 새 제목 → 할일 #{tid}"
+        assert client.get(f"/api/todos/{tid}").json()["title"] == "새 제목"
+        # an already linked line still renames the issue when the user edits its text
+        renamed = client.put("/api/journal/2026-11/30", json={"content": f"- [ ] 고친 제목 → 할일 #{tid}"}).json()
+        assert renamed["content"] == f"- [ ] 고친 제목 → 할일 #{tid}"
+        assert client.get(f"/api/todos/{tid}").json()["title"] == "고친 제목"
+
+
+def test_issue_lists_its_journal_lines(tmp_path) -> None:
+    """V-023 review 4: the issue detail can show which journal days and lines mention it."""
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+
+    with TestClient(create_app(tmp_path / "db.sqlite", tmp_path / "vault")) as client:
+        tid = client.post("/api/todos", json={"title": "평가 보고서"}).json()["id"]
+        assert client.get(f"/api/todos/{tid}/journal-lines").json() == {"lines": []}
+        client.put("/api/journal/2026-11/30", json={"content": f"- 먼저\n- [ ] 평가 보고서 → 할일 #{tid}"})
+        assert client.get(f"/api/todos/{tid}/journal-lines").json() == {
+            "lines": [{"date": "2026-11-30", "text": "평가 보고서"}]}
+        assert client.get("/api/todos/9999/journal-lines").status_code == 404

@@ -1,6 +1,6 @@
 // node web/test/run_journal_suggest.mjs — V-023: `[[` trigger, candidate ranking and the issue line, no DOM.
 import assert from "node:assert/strict";
-import { candidates, linkedLine, openTrigger } from "../js/journal-suggest.js";
+import { candidates, issueLinkEdit, issueLinkRefusal, linkedLine, openTrigger, withoutFragment } from "../js/journal-suggest.js";
 
 // trigger: only an unclosed `[[` before the caret in the same line; escaped or closed ones and `@`/`#` do not open it
 const v = "- 첫째 줄\n계획 [[평가";
@@ -41,4 +41,33 @@ assert.deepEqual(linkedLine("  ", { id: 7, title: "평가 일정", status: "todo
 assert.equal(linkedLine("", { id: 8, title: "끝", status: "done" }).text, "- [x] 끝 → 할일 #8");
 assert.equal(linkedLine("", { id: 9, title: "별", status: "todo", mark: "star" }).text, "- [*] 별 → 할일 #9");
 assert.equal(linkedLine("", { id: 9, title: "a *b* c", status: "todo" }).text, "- [ ] a \\*b\\* c → 할일 #9");
+// review 2: a refused or cancelled pick takes the `[[...` piece back out; it never stays in the line
+{
+  const text = "- 평가 일정 정리 [[평 → 할일 #1"; // the editor keeps the task tail at the end of the line
+  const at = openTrigger(text, text.indexOf(" →"));
+  assert.ok(issueLinkRefusal(text, at, 1), "an already linked line is refused");
+  assert.equal(withoutFragment(text, at).v.replace(/\s+/g, " "), "- 평가 일정 정리 → 할일 #1");
+  const again = "- 가 → 할일 #5\n- 나 [[평";
+  assert.ok(issueLinkRefusal(again, openTrigger(again, again.length), 5), "the same issue twice in a day is refused");
+  assert.equal(issueLinkRefusal("- 나 [[평", openTrigger("- 나 [[평", 8), 5), "");
+  const esc = "계획 [[평가";
+  assert.equal(withoutFragment(esc, openTrigger(esc, esc.length)).v, "계획 ");
+}
+
+// review 3: an issue added under a line with other text goes after that line's sub-lines, as its sibling
+{
+  const text = "- Intro [[평\n  - 하나\n    - 둘\n  - 셋\n- 다음";
+  const edit = issueLinkEdit(text, openTrigger(text, 11), { id: 3, title: "평가 보고서", status: "todo" });
+  assert.equal(edit.v, "- Intro\n  - 하나\n    - 둘\n  - 셋\n- [ ] 평가 보고서 → 할일 #3\n- 다음");
+  const lines = edit.v.split("\n");
+  assert.deepEqual(lines.slice(1, 4), ["  - 하나", "    - 둘", "  - 셋"], "sub-lines keep their parent");
+  const nested = "  - 부모 [[평\n    - 자식\n  - 형제";
+  assert.equal(issueLinkEdit(nested, openTrigger(nested, 10), { id: 4, title: "T", status: "todo" }).v,
+    "  - 부모\n    - 자식\n  - [ ] T → 할일 #4\n  - 형제");
+  // an empty line becomes the issue line in place and keeps its sub-lines under it
+  const empty = "- [[평\n  - 아래";
+  assert.equal(issueLinkEdit(empty, openTrigger(empty, 5), { id: 5, title: "X", status: "todo" }).v, "- [ ] X → 할일 #5\n  - 아래");
+  // review 1 (client half): the line text is the title that was passed in, i.e. the fresh one from the server
+  assert.ok(issueLinkEdit("- [[평", openTrigger("- [[평", 5), { id: 6, title: "방금 바뀐 제목", status: "todo" }).v.includes("방금 바뀐 제목"));
+}
 console.log("journal suggest: ok");
