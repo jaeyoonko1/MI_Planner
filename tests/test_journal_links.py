@@ -176,3 +176,21 @@ def test_issue_lists_its_journal_lines(tmp_path) -> None:
         assert client.get(f"/api/todos/{tid}/journal-lines").json() == {
             "lines": [{"date": "2026-11-30", "text": "평가 보고서"}]}
         assert client.get("/api/todos/9999/journal-lines").status_code == 404
+
+
+def test_new_link_keeps_literal_marks_of_the_title_through_later_saves(tmp_path) -> None:
+    """V-023 review 2/2: a title with literal `*` must survive saving the day again after the link was made."""
+    from fastapi.testclient import TestClient
+
+    from app.journal_links import clean_title, escape_title
+    from app.main import create_app
+
+    for title in ("a *b* c", "~~x~~", "<u>t</u>", "a\*b", "**굵게**"):
+        assert clean_title(escape_title(title)) == title
+    with TestClient(create_app(tmp_path / "db.sqlite", tmp_path / "vault")) as client:
+        tid = client.post("/api/todos", json={"title": "a *b* c"}).json()["id"]
+        first = client.put("/api/journal/2026-11/30", json={"content": f"- [ ] 임시 → 할일 #{tid}"}).json()["content"]
+        assert first == f"- [ ] a \\*b\\* c → 할일 #{tid}"
+        second = client.put("/api/journal/2026-11/30", json={"content": first + "\n- [ ] 다른 줄"}).json()["content"]
+        assert client.get(f"/api/todos/{tid}").json()["title"] == "a *b* c"
+        assert second.startswith(first)

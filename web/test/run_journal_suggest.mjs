@@ -1,6 +1,6 @@
 // node web/test/run_journal_suggest.mjs — V-023: `[[` trigger, candidate ranking and the issue line, no DOM.
 import assert from "node:assert/strict";
-import { candidates, issueLinkEdit, issueLinkRefusal, linkedLine, openTrigger, withoutFragment } from "../js/journal-suggest.js";
+import { candidates, issueLinkEdit, issueLinkRefusal, linkedLine, openTrigger, relocateTrigger, withoutFragment } from "../js/journal-suggest.js";
 
 // trigger: only an unclosed `[[` before the caret in the same line; escaped or closed ones and `@`/`#` do not open it
 const v = "- 첫째 줄\n계획 [[평가";
@@ -69,5 +69,22 @@ assert.equal(linkedLine("", { id: 9, title: "a *b* c", status: "todo" }).text, "
   assert.equal(issueLinkEdit(empty, openTrigger(empty, 5), { id: 5, title: "X", status: "todo" }).v, "- [ ] X → 할일 #5\n  - 아래");
   // review 1 (client half): the line text is the title that was passed in, i.e. the fresh one from the server
   assert.ok(issueLinkEdit("- [[평", openTrigger("- [[평", 5), { id: 6, title: "방금 바뀐 제목", status: "todo" }).v.includes("방금 바뀐 제목"));
+}
+// review 2/2: after a slow lookup the pick is applied only where its line can still be found; stale offsets never write
+{
+  const then = "- [ ] 첫째\n- [ ] 둘째 [[평\n- [ ] 셋째";
+  const trigger = openTrigger(then, then.indexOf("[[평") + 3);
+  // another line was added above meanwhile: the trigger moves with its line
+  const moved = "- [ ] 새 줄\n" + then;
+  const at = relocateTrigger(moved, then, trigger);
+  assert.equal(withoutFragment(moved, at).v, "- [ ] 새 줄\n- [ ] 첫째\n- [ ] 둘째 \n- [ ] 셋째");
+  // the target line itself was typed on, merged or deleted meanwhile: nothing is located, so nothing is written
+  assert.equal(relocateTrigger("- [ ] 첫째\n- [ ] 둘째 [[평가\n- [ ] 셋째", then, trigger), null);
+  assert.equal(relocateTrigger("- [ ] 첫째 - [ ] 둘째 [[평\n- [ ] 셋째", then, trigger), null);
+  assert.equal(relocateTrigger("- [ ] 첫째\n- [ ] 셋째", then, trigger), null);
+  assert.equal(relocateTrigger(then, then, trigger), trigger);
+  // the old way, offsets of the old text on the changed text, ate the line break between two other lines:
+  const stale = withoutFragment("- [ ] 가\n- [ ] 나\n- [ ] 다\n- [ ] 둘째 [[평", { start: 5, end: 8, lineStart: 0, lineEnd: 8 }).v;
+  assert.notEqual(stale, "- [ ] 가\n- [ ] 나\n- [ ] 다\n- [ ] 둘째 [[평", "demonstrates why stale offsets are unsafe");
 }
 console.log("journal suggest: ok");

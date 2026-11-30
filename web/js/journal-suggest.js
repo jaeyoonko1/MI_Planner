@@ -69,6 +69,21 @@ export function linkedLine(indent, task) {
   return { text: `${head}${body} → 할일 #${task.id}`, caret: head.length + body.length };
 }
 
+/**
+ * `trigger` (made for `then`) as it sits in `now`. Lines are told apart by their text: when the line is not there exactly once any
+ * more (typed on, deleted, merged), null comes back and the caller writes nothing.
+ */
+export function relocateTrigger(now, then, trigger) {
+  if (now === then) return trigger;
+  const line = then.slice(trigger.lineStart, trigger.lineEnd);
+  const lines = now.split("\n");
+  const hits = lines.flatMap((l, i) => (l === line ? [i] : []));
+  if (hits.length !== 1) return null;
+  const lineStart = lines.slice(0, hits[0]).reduce((n, l) => n + l.length + 1, 0);
+  const delta = lineStart - trigger.lineStart;
+  return { ...trigger, start: trigger.start + delta, end: trigger.end + delta, lineStart, lineEnd: lineStart + line.length };
+}
+
 /** The state without the half-typed `[[...` (a refused or cancelled pick leaves the line as it was before it was typed). */
 export function withoutFragment(value, trigger) {
   return replaceRendered({ v: value, s: trigger.start, e: trigger.end }, "");
@@ -208,16 +223,18 @@ export function bindJournalSuggest(view, host, io) {
     render();
   }
 
-  function dropFragment(trigger, before) {
-    const next = withoutFragment(io.value(), trigger);
-    if (next) io.commit(next, before);
+  function dropFragment(trigger, then) {
+    const at = relocateTrigger(io.value(), then, trigger);
+    const st = io.state();
+    const next = at && st && withoutFragment(io.value(), at);
+    if (next) io.commit(next, st);
   }
 
   async function linkIssue(task, trigger, before) {
     const value = io.value();
     const refusal = issueLinkRefusal(value, trigger, task.id);
     if (refusal) {
-      dropFragment(trigger, before);
+      dropFragment(trigger, value);
       io.notify(refusal);
       return;
     }
@@ -226,12 +243,17 @@ export function bindJournalSuggest(view, host, io) {
     try {
       current = await api.getTodo(task.id);
     } catch {
-      dropFragment(trigger, before);
+      dropFragment(trigger, value); // only the typed piece, and only if its line is still exactly as it was
       io.notify("이슈를 불러오지 못해 연결하지 않았어요.");
       return;
     }
-    if (io.value() !== value) return; // typed on meanwhile: positions are stale, nothing was written
-    io.commit(issueLinkEdit(value, trigger, current), before);
+    // The editor went on while waiting: write only where the line can be found again, never at the old offsets.
+    const now = io.value();
+    const at = relocateTrigger(now, value, trigger);
+    const st = io.state();
+    if (!at || !st || (now !== value && st.s !== st.e)) return;
+    if (now !== value && issueLinkRefusal(now, at, task.id)) return dropFragment(at, now);
+    io.commit(issueLinkEdit(now, at, current), st);
   }
 
   function choose(index) {
@@ -256,7 +278,7 @@ export function bindJournalSuggest(view, host, io) {
       const st = io.state();
       const trigger = st && st.s === st.e && openTrigger(io.value(), st.s);
       hide();
-      if (trigger) dropFragment(trigger, st);
+      if (trigger) dropFragment(trigger, io.value());
     } else if (event.key === "Enter" || event.key === "Tab") choose(active);
     else {
       active = (active + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;

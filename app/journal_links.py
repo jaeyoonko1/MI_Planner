@@ -42,6 +42,13 @@ def parse_line(raw: str) -> dict[str, Any] | None:
     }
 
 
+def escape_title(title: str) -> str:
+    """A task title as line text that reads back as exactly that title (`*`, `~`, `<` and the backslash stay literal)."""
+    for ch in ("\\", "*", "~", "<"):
+        title = title.replace(ch, "\\" + ch)
+    return title
+
+
 def clean_title(text: str) -> str:
     return strip_inline(text).strip()
 
@@ -252,7 +259,7 @@ def sync_day(
         if patch:
             updated[tid] = repo.update(conn, tid, patch)
         cur = updated.get(tid, task)
-        shown = p["title"] if clean_title(p["title"]) and not fresh_link else cur["title"]
+        shown = p["title"] if clean_title(p["title"]) and not fresh_link else escape_title(cur["title"])
         out.append(build_line(p["ind"], symbol(cur["status"], cur["mark"]), shown, tid, p["bullet"]))
     # links that disappeared from this day: the plan on this day is gone, the task stays
     for tid in set(link_ids(old_body)) - seen:
