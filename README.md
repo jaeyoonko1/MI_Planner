@@ -29,10 +29,12 @@ py -3.11 -m venv .venv
 
 위 명령은 Python 3.11을 선택합니다. 더 높은 버전만 설치했다면 `-3.11`을 설치된 버전에 맞춰 바꾸세요. 다음부터는 [`run.bat`](run.bat)을 더블클릭하면 됩니다. 브라우저가 열리지 않으면 주소창에 `http://127.0.0.1:8765`를 입력하세요.
 
+전체화면의 하단 도크와 **바로가기**에서 사내 링크와 PC에 승인된 프로그램을 열 수 있습니다. [로컬 등록 방법과 설정 예시](docs/V018-LAUNCHER.md)를 참고하세요.
+
 다른 프로그램이 기본 포트 `8765`를 사용 중이라면, 아래 명령으로 실행하고 `http://127.0.0.1:8875`를 여세요.
 
 ```powershell
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8875
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8875 --no-proxy-headers
 ```
 
 ### 합성 샘플로 둘러보기

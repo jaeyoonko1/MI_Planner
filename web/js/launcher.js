@@ -1,0 +1,558 @@
+import { icon } from "./icons.js";
+import { toast } from "./toast.js";
+import { el } from "./ui.js";
+
+const PIN_KEY = "mi.launcher.pins";
+const PIN_LIMIT = 6;
+const TYPES = { link: "사내 링크", app: "Windows 프로그램" };
+const FILTERS = [["all", "전체"], ["link", "사내 링크"], ["app", "프로그램"]];
+const EDITING = "input, textarea, select, [contenteditable], .srow, .le, .note-wrap, "
+  + ".memo-wrap, [role=grid], [role=treegrid], [role=gridcell]";
+const OVERLAY = "dialog[open], [role=menu], .wiki-suggest:not([hidden])";
+const normalized = value => value.trim().normalize("NFC").toLowerCase();
+const byId = id => document.getElementById("launcher-" + id);
+
+function action(label, className, handler) {
+  const button = el("button", className, label);
+  button.type = "button";
+  button.addEventListener("click", handler);
+  return button;
+}
+
+async function request(path = "", { ticket, signal } = {}) {
+  const headers = { "X-MI-Launcher": "1" };
+  const options = { headers, mode: "same-origin", cache: "no-store", redirect: "error", signal };
+  if (path) {
+    headers["Content-Type"] = "application/json";
+    if (ticket) headers["X-MI-Launch-Ticket"] = ticket;
+    options.method = "POST";
+    options.body = "{}";
+  }
+  const response = await fetch("/api/launcher" + path, options);
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) throw new Error(data?.error || "바로가기 요청을 처리하지 못했어요.");
+  return data;
+}
+
+function readPins() {
+  try {
+    const data = JSON.parse(localStorage.getItem(PIN_KEY) || "[]");
+    return Array.isArray(data) ? [...new Set(data.filter(id => typeof id === "string"))].slice(0, PIN_LIMIT) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function captureLauncherFocus(target = document.activeElement) {
+  if (!target || target === document.body) return null;
+  const record = { target };
+  if (target.isContentEditable) {
+    const selection = getSelection();
+    if (selection?.rangeCount && target.contains(selection.anchorNode) && target.contains(selection.focusNode)) {
+      record.range = [selection.anchorNode, selection.anchorOffset, selection.focusNode, selection.focusOffset];
+    }
+  } else if (typeof target.selectionStart === "number") {
+    record.caret = [target.selectionStart, target.selectionEnd, target.selectionDirection];
+  }
+  return record;
+}
+
+function restore(record, fallback) {
+  const target = record?.target;
+  if (!target?.isConnected || !target.getClientRects().length) {
+    fallback.focus({ preventScroll: true });
+    return;
+  }
+  target.focus({ preventScroll: true });
+  const range = record.range;
+  if (range && target.contains(range[0]) && target.contains(range[2])) {
+    try {
+      getSelection().setBaseAndExtent(...range);
+    } catch (error) {
+      // Content may have been saved and shortened without replacing the focus target.
+      if (!(error instanceof DOMException && error.name === "IndexSizeError")) throw error;
+    }
+  } else if (record.caret && typeof target.selectionStart === "number") {
+    target.setSelectionRange(...record.caret);
+  }
+}
+
+function linkURL(raw) {
+  try {
+    const url = new URL(raw);
+    return ["https:", "http:"].includes(url.protocol) && !url.username && !url.password ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+function score(item, query) {
+  if (!query || item.terms.includes(query)) return 0;
+  if (item.terms.some(term => term.startsWith(query))) return 1;
+  return item.terms.some(term => term.includes(query)) ? 2 : -1;
+}
+
+export function mountLauncher() {
+  if (window.top !== window.self) return () => false;
+  const top = byId("trigger"), dock = byId("dock"), handle = byId("handle"), dockItems = byId("pins");
+  const dialog = byId("dialog"), input = byId("query"), list = byId("results"), filters = byId("filters");
+  const detail = byId("detail"), message = byId("status"), scan = byId("scan");
+  const pin = byId("pin"), earlier = byId("earlier"), later = byId("later");
+  const launch = byId("open"), retry = byId("retry"), undo = byId("undo");
+  const motion = matchMedia("(prefers-reduced-motion: reduce)");
+
+  let pins = readPins(), undoPins, items = [], results = [], rows = [], selected = -1;
+  let filter = "all", catalogState = "idle", invalid = 0;
+  let catalogRequest, activeRequest, statusOwner, viewRevision = 0;
+  let composing = false, shortcutComposing = false, hoverTimer, dockTimer, scanTimer, scanning;
+  let previous, pointerFocus, pointerInside = false, session = 0;
+
+  function announce(text, error = false, owner) {
+    statusOwner = owner;
+    message.textContent = text;
+    message.classList.toggle("is-error", error);
+  }
+
+  function announceCatalog() {
+    if (statusOwner && statusOwner === activeRequest) return;
+    if (catalogState === "failed") announce("바로가기를 불러오지 못했어요.", true);
+    else if (catalogState === "loading") announce("바로가기를 불러오는 중…");
+    else if (invalid) announce("일부 등록을 읽을 수 없어요. 이 PC의 설정을 확인해 주세요.", true);
+    else if (!items.length) announce("등록된 바로가기가 없어요. 이 PC의 로컬 설정에서 등록하세요.");
+    else if (!rows.length) announce("일치하는 바로가기가 없어요.");
+    else announce("");
+  }
+
+  function finishRequest(pending) {
+    // A canceled check may settle after another request takes over the controls.
+    if (activeRequest !== pending) return;
+    activeRequest = undefined;
+    launch.removeAttribute("aria-disabled");
+    if (dialog.open) {
+      launch.disabled = !results[selected]?.ready;
+      if (statusOwner === pending) announceCatalog();
+    }
+  }
+
+  function cancelLinkCheck() {
+    const pending = activeRequest;
+    if (!pending?.controller) return;
+    pending.controller.abort();
+    finishRequest(pending);
+  }
+
+  function trace() {
+    if (motion.matches || document.hidden || !dialog.open) return;
+    clearTimeout(scanTimer);
+    scanTimer = setTimeout(() => {
+      if (motion.matches || document.hidden || !dialog.open || composing) return;
+      scanning?.cancel();
+      scanning = scan.animate(
+        [{ transform: "translateX(-100%)", opacity: 0 },
+          { opacity: 0.8, offset: 0.2 },
+          { transform: "translateX(410%)", opacity: 0 }],
+        { duration: 160, easing: "ease-out" },
+      );
+    }, 45);
+  }
+
+  function setDock(open) {
+    dock.dataset.open = String(open);
+    handle.setAttribute("aria-expanded", String(open));
+    dockItems.inert = !open;
+  }
+
+  function invalidateView() {
+    viewRevision++;
+    catalogRequest?.abort();
+    cancelLinkCheck();
+  }
+
+  function dismissDock() {
+    clearTimeout(hoverTimer);
+    clearTimeout(dockTimer);
+    if (dock.dataset.open === "true") invalidateView();
+    setDock(false);
+  }
+
+  function showDock() {
+    if (dock.dataset.open === "true") return;
+    loadCatalog();
+    setDock(true);
+  }
+
+  function drawDock() {
+    const oldFocus = dockItems.contains(document.activeElement) ? document.activeElement.dataset.launcherId : null;
+    const visiblePins = catalogState === "ready" ? pins : [];
+    const buttons = visiblePins.map(id => items.find(item => item.id === id)).filter(Boolean).map(item => {
+      const button = action(item.label, "launcher-dock-item", event => activate(item, event));
+      button.dataset.launcherId = item.id;
+      button.prepend(icon(item.kind === "link" ? "launcher-link" : "launcher-app"));
+      button.title = item.ready ? item.label : item.label + " · 실행할 수 없음";
+      button.setAttribute("aria-disabled", String(!item.ready));
+      return button;
+    });
+    const all = action(buttons.length ? "모두 보기" : "바로가기 열기", "launcher-dock-all", () => open());
+    all.dataset.launcherId = "all";
+    all.prepend(icon("search"));
+    const status = el("span", "launcher-dock-status");
+    status.setAttribute("role", "status");
+    if (catalogState === "loading") status.textContent = "확인 중…";
+    if (catalogState === "failed") status.textContent = "불러오지 못했어요.";
+    dockItems.replaceChildren(status, ...buttons, all);
+    if (oldFocus) (buttons.find(button => button.dataset.launcherId === oldFocus) || all).focus({ preventScroll: true });
+  }
+
+  function syncPins(next) {
+    try {
+      localStorage.setItem(PIN_KEY, JSON.stringify(next));
+    } catch {
+      announce("이 브라우저에 고정 설정을 저장할 수 없어요.", true);
+      return false;
+    }
+    pins = next;
+    drawDock();
+    return true;
+  }
+
+  function select(index, scroll = false) {
+    rows[selected]?.setAttribute("aria-selected", "false");
+    selected = index;
+    const row = rows[index], item = results[index];
+    if (activeRequest?.controller && activeRequest.fromDialog && activeRequest.itemId !== item?.id) cancelLinkCheck();
+    if (row) {
+      row.setAttribute("aria-selected", "true");
+      input.setAttribute("aria-activedescendant", row.id);
+      if (scroll) row.scrollIntoView({ block: "nearest" });
+    } else {
+      input.removeAttribute("aria-activedescendant");
+    }
+    const detailFocused = detail.contains(document.activeElement);
+    detail.hidden = !item;
+    if (!item && detailFocused) input.focus({ preventScroll: true });
+    if (!item) return;
+    const at = pins.indexOf(item.id);
+    byId("selection").textContent = item.label;
+    byId("selection-meta").textContent = [TYPES[item.kind], item.url?.host, !item.ready && "실행할 수 없음"].filter(Boolean).join(" · ");
+    pin.textContent = at < 0 ? "고정" : "고정 해제";
+    pin.setAttribute("aria-pressed", String(at >= 0));
+    earlier.disabled = at < 1;
+    later.disabled = at < 0 || at >= pins.length - 1;
+    launch.disabled = !item.ready;
+    launch.textContent = item.kind === "link" ? "새 탭에서 열기" : "실행";
+  }
+
+  function drawResults(keep = false) {
+    const previousId = keep ? results[selected]?.id : undefined;
+    const query = normalized(input.value);
+    const ranks = new Map(pins.map((id, index) => [id, index]));
+    const available = catalogState === "ready" ? items : [];
+    results = available.filter(item => filter === "all" || item.kind === filter)
+      .map(item => [item, score(item, query)])
+      .filter(([, rank]) => rank >= 0)
+      .sort(([a, rankA], [b, rankB]) => rankA - rankB
+        || (ranks.get(a.id) ?? PIN_LIMIT) - (ranks.get(b.id) ?? PIN_LIMIT))
+      .map(([item]) => item);
+    for (const chip of filters.children) chip.setAttribute("aria-pressed", String(chip.dataset.filter === filter));
+    rows = results.map((item, index) => {
+      const row = action("", "launcher-result", event => {
+        select(index);
+        input.focus({ preventScroll: true });
+        activate(item, event);
+      });
+      row.id = "launcher-result-" + index;
+      row.tabIndex = -1;
+      row.setAttribute("role", "option");
+      row.setAttribute("aria-selected", "false");
+      const copy = el("span", "launcher-result-copy");
+      copy.append(el("strong", "", item.label), el("small", "", item.url?.host || TYPES[item.kind]));
+      const marker = !item.ready ? "사용 불가" : pins.includes(item.id) ? "고정" : "";
+      row.append(icon(item.kind === "link" ? "launcher-link" : "launcher-app"), copy, el("span", "launcher-result-marker", marker));
+      return row;
+    });
+    list.replaceChildren(...rows);
+    if (!keep) list.scrollTop = 0;
+    select(rows.length ? Math.max(0, results.findIndex(item => item.id === previousId)) : -1, keep);
+    const retryFocused = document.activeElement === retry;
+    retry.hidden = catalogState !== "failed" && (catalogState !== "loading" || retry.hidden);
+    retry.setAttribute("aria-disabled", String(catalogState === "loading"));
+    if (retryFocused && retry.hidden) input.focus({ preventScroll: true });
+    announceCatalog();
+  }
+
+  function setCatalog({ items: listed, invalid: count }) {
+    const available = listed.map(item => ({
+      ...item, url: item.kind === "link" ? linkURL(item.url) : null,
+      terms: [item.label, ...item.aliases].map(normalized),
+    }));
+    items = available.filter(item => item.kind === "app" || item.url);
+    invalid = count + available.length - items.length;
+    catalogState = "ready";
+    if (items.length && !invalid) {
+      const availableIds = new Set(items.map(item => item.id));
+      const retained = pins.filter(id => availableIds.has(id));
+      if (retained.length !== pins.length) syncPins(retained);
+    }
+  }
+
+  function renderCatalog() {
+    drawDock();
+    if (dialog.open && !composing) {
+      drawResults(true);
+      if (rows.length) trace();
+    }
+  }
+
+  async function loadCatalog() {
+    catalogRequest?.abort();
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]);
+    catalogRequest = controller;
+    catalogState = "loading";
+    items = [];
+    renderCatalog();
+    try {
+      const data = await request("", { signal });
+      if (controller.signal.aborted || catalogRequest !== controller) return;
+      setCatalog(data);
+    } catch {
+      if (controller.signal.aborted || catalogRequest !== controller) return;
+      catalogState = "failed";
+    }
+    renderCatalog();
+  }
+
+  function launchError(item, text) {
+    if (dialog.open) announce(text, true);
+    else toast(item.label + " · " + text, { error: true });
+  }
+
+  async function activate(item, event) {
+    if (catalogState !== "ready" || !items.includes(item) || activeRequest || composing
+        || !event.isTrusted || !navigator.userActivation.isActive) return;
+    const fromDialog = dialog.open;
+    const originalSession = session;
+    const sameDialog = () => fromDialog && dialog.open && session === originalSession;
+    const revision = viewRevision;
+    const controller = item.kind === "link" ? new AbortController() : undefined;
+    const pending = { controller, fromDialog, itemId: item.id };
+    const sameLinkSelection = () => activeRequest === pending && revision === viewRevision && !composing
+      && (fromDialog ? sameDialog() && results[selected]?.id === item.id
+        : dock.dataset.open === "true" && !document.querySelector(OVERLAY));
+    const originFocus = pointerFocus || null;
+    if (!item.ready) {
+      launchError(item, "이 PC에서 프로그램 실행 설정과 설치 상태를 확인해 주세요.");
+      return;
+    }
+    activeRequest = pending;
+    // Keep a focused action focusable while its request is pending.
+    launch.setAttribute("aria-disabled", "true");
+    try {
+      if (item.kind === "link") {
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(3000)]);
+        if (fromDialog) announce("링크 등록을 확인하는 중…", false, pending);
+        const current = await request("", { signal });
+        if (controller.signal.aborted || !sameLinkSelection()) return;
+        const approved = current.items.find(entry => entry.id === item.id && entry.kind === "link" && entry.ready);
+        const url = approved && linkURL(approved.url);
+        if (url?.href !== item.url.href) {
+          finishRequest(pending);
+          setCatalog(current);
+          renderCatalog();
+          launchError(item, "링크 등록이 바뀌었어요. 현재 목록에서 다시 선택해 주세요.");
+          return;
+        }
+        if (!navigator.userActivation.isActive) {
+          launchError(item, "새 탭을 열려면 링크를 다시 선택해 주세요.");
+          return;
+        }
+        const link = el("a");
+        link.href = url.href;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.click();
+        if (fromDialog) dialog.close();
+        else if (event.detail > 0 && !dock.contains(originFocus?.target)) restore(originFocus, top);
+        return;
+      }
+      if (fromDialog) announce("Windows에 실행을 요청하는 중…");
+      const path = "/apps/" + encodeURIComponent(item.id);
+      const { ticket } = await request(path + "/ticket");
+      await request(path + "/open", { ticket });
+      if (sameDialog()) dialog.close();
+      else if (!fromDialog && event.detail > 0 && dock.contains(document.activeElement)
+          && !dock.contains(originFocus?.target)) restore(originFocus, top);
+      toast(item.label + " · Windows에 실행을 요청했어요.");
+    } catch (error) {
+      if (item.kind === "link" && (controller.signal.aborted || !sameLinkSelection())) return;
+      const text = item.kind === "link" ? "현재 링크 등록을 확인하지 못했어요. 다시 시도해 주세요."
+        : error instanceof TypeError ? "실행 요청에 연결하지 못했어요." : error.message;
+      if (sameDialog()) announce(text, true);
+      else toast(item.label + " · " + text, { error: true });
+    } finally {
+      finishRequest(pending);
+    }
+  }
+
+  function open(original) {
+    if (document.querySelector(OVERLAY)) return false;
+    previous = original || pointerFocus || captureLauncherFocus();
+    if (dock.contains(previous?.target)) previous = captureLauncherFocus(handle);
+    pointerFocus = null;
+    dismissDock();
+    pointerInside = false;
+    filter = "all";
+    input.value = "";
+    composing = false;
+    undoPins = undefined;
+    undo.hidden = true;
+    retry.hidden = true;
+    session++;
+    dialog.showModal();
+    input.focus({ preventScroll: true });
+    loadCatalog();
+    return true;
+  }
+
+  function changePins(next) {
+    const before = pins;
+    if (!syncPins(next)) return;
+    undoPins = before;
+    undo.hidden = false;
+    drawResults(true);
+  }
+
+  top.addEventListener("click", () => open());
+  for (const surface of [dock, top]) {
+    surface.addEventListener("pointerdown", () => { pointerFocus = captureLauncherFocus(); });
+    surface.addEventListener("pointerup", () => { setTimeout(() => { pointerFocus = null; }, 0); });
+    surface.addEventListener("pointercancel", () => { pointerFocus = null; });
+  }
+  dock.addEventListener("pointerenter", event => {
+    if (event.pointerType === "touch" || event.buttons || document.querySelector(OVERLAY)) return;
+    pointerInside = true;
+    clearTimeout(dockTimer);
+    hoverTimer = setTimeout(() => {
+      if (pointerInside && !document.querySelector(OVERLAY)) {
+        showDock();
+      }
+    }, 120);
+  });
+  dock.addEventListener("pointerleave", () => {
+    pointerInside = false;
+    clearTimeout(hoverTimer);
+    dockTimer = setTimeout(() => {
+      if (!dock.contains(document.activeElement)) dismissDock();
+    }, 220);
+  });
+  dock.addEventListener("focusout", event => {
+    if (!dock.contains(event.relatedTarget) && !pointerInside) dismissDock();
+  });
+  dock.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || dock.dataset.open !== "true") return;
+    event.preventDefault();
+    handle.focus({ preventScroll: true });
+    dismissDock();
+  });
+  handle.addEventListener("click", () => {
+    if (dock.dataset.open === "true") open();
+    else showDock();
+  });
+
+  for (const [id, label] of FILTERS) {
+    const chip = action(label, "launcher-filter", () => {
+      filter = id;
+      drawResults();
+      if (rows.length) trace();
+    });
+    chip.dataset.filter = id;
+    filters.append(chip);
+  }
+  byId("close").addEventListener("click", () => dialog.close());
+  dialog.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || composing || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    dialog.close();
+  });
+  dialog.addEventListener("cancel", event => {
+    if (composing) event.preventDefault();
+  });
+  dialog.addEventListener("close", () => {
+    if (dialog.open) return;
+    clearTimeout(scanTimer);
+    scanning?.cancel();
+    if (dock.dataset.open !== "true") invalidateView();
+    if (!dock.contains(document.activeElement) && !document.querySelector("dialog[open]")) restore(previous, top);
+    previous = null;
+  });
+  input.addEventListener("input", event => {
+    if (!composing && !event.isComposing) {
+      drawResults();
+      if (rows.length) trace();
+    }
+  });
+  input.addEventListener("compositionstart", () => {
+    composing = true;
+    clearTimeout(scanTimer);
+    scanning?.cancel();
+  });
+  input.addEventListener("compositionend", () => {
+    composing = false;
+    drawResults();
+    if (rows.length) trace();
+  });
+  input.addEventListener("keydown", event => {
+    if (composing || event.isComposing || event.keyCode === 229 || !rows.length) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      select(Math.max(0, Math.min(rows.length - 1, selected + (event.key === "ArrowDown" ? 1 : -1))), true);
+      trace();
+    } else if (event.key === "Enter" && !event.repeat) {
+      event.preventDefault();
+      activate(results[selected], event);
+    }
+  });
+  launch.addEventListener("click", event => activate(results[selected], event));
+  retry.addEventListener("click", () => {
+    if (catalogState === "failed") loadCatalog();
+  });
+  pin.addEventListener("click", () => {
+    const item = results[selected];
+    if (!item) return;
+    if (pins.includes(item.id)) changePins(pins.filter(id => id !== item.id));
+    else if (pins.length < PIN_LIMIT) changePins([...pins, item.id]);
+    else announce("최대 6개까지 고정할 수 있어요. 하나를 해제해 주세요.", true);
+  });
+  function movePin(step) {
+    const at = pins.indexOf(results[selected]?.id);
+    if (at < 0 || at + step < 0 || at + step >= pins.length) return;
+    const next = [...pins];
+    [next[at], next[at + step]] = [next[at + step], next[at]];
+    changePins(next);
+    if (document.activeElement === document.body || document.activeElement.disabled) pin.focus();
+  }
+  earlier.addEventListener("click", () => movePin(-1));
+  later.addEventListener("click", () => movePin(1));
+  undo.addEventListener("click", () => {
+    if (!undoPins || !syncPins(undoPins)) return;
+    undoPins = undefined;
+    undo.hidden = true;
+    drawResults(true);
+    (detail.hidden ? input : pin).focus();
+  });
+  document.addEventListener("compositionstart", () => { shortcutComposing = true; }, true);
+  document.addEventListener("compositionend", () => { shortcutComposing = false; }, true);
+  window.addEventListener("blur", () => { shortcutComposing = false; });
+  document.addEventListener("keydown", event => {
+    if (!event.ctrlKey || event.altKey || event.shiftKey || event.metaKey || event.repeat
+        || (event.code !== "Space" && event.key !== " ") || event.defaultPrevented
+        || shortcutComposing || event.isComposing || event.keyCode === 229
+        || event.target.isContentEditable || event.target.closest?.(EDITING)
+        || event.composedPath().some(node => node.matches?.("[role=menu]"))) return;
+    if (open()) event.preventDefault();
+  });
+
+  setDock(false);
+  drawDock();
+  return open;
+}
