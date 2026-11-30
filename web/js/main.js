@@ -26,7 +26,7 @@ import { toast } from "./toast.js";
 import { mountBacklinks, pageHash as toHash, setWikiPages } from "./wikilinks.js";
 
 const treeEl = document.getElementById("tree");
-const viewEl = document.getElementById("view");
+let viewEl = document.getElementById("view");
 const TYPES = [
   { value: "note", label: "노트" },
   { value: "html", label: "HTML" },
@@ -149,27 +149,83 @@ const MONTH_PAGE = /^일지\/\d{4}\/(\d{4}-\d{2})$/;
 const monthPath = (month) => `일지/${month.slice(0, 4)}/${month}`;
 
 // Open (and create when missing) a month page of the journal.
-async function openMonth(month) {
+async function openMonth(month, isCurrent = () => true) {
+  const from = location.hash;
   try {
     await api.journal(month); // creates the page tree on first use
     await refreshTree();
-    location.hash = toHash(monthPath(month));
+    if (isCurrent() && location.hash === from) location.hash = toHash(monthPath(month));
   } catch (e) {
     flash(false, e.message);
   }
 }
 
-async function route() {
-  setLeaveGuard(null); // a screen with a draft registers itself again when it renders
+let settledHash = location.hash;
+let transitionAttempt = 0;
+let leaveConfirmation = null;
+let dismissTransitionToast = null;
+
+function replaceHash(hash) {
+  if (hash !== location.hash) history.replaceState(history.state, "", hash || location.pathname + location.search);
+}
+
+async function transition(targetHash, render) {
+  const attempt = ++transitionAttempt;
+  const observedHash = location.hash;
+  const isCurrent = () => attempt === transitionAttempt && observedHash === location.hash;
+  dismissTransitionToast?.();
+  dismissTransitionToast = null;
+
+  if (hasUnsaved()) {
+    leaveConfirmation ??= confirmSheet({
+      title: "저장하지 않은 변경이 있어요",
+      content: [el("p", "", "이 화면에서 고친 내용은 저장하지 않으면 사라져요.")],
+      confirmLabel: "저장하지 않고 이동",
+      danger: true,
+    }).finally(() => { leaveConfirmation = null; });
+    const leave = await leaveConfirmation;
+    if (!isCurrent()) return;
+    if (!leave) { replaceHash(settledHash); return; }
+  }
+
+  const saved = await hub.flushDays();
+  if (!isCurrent()) return;
+  if (!saved) {
+    replaceHash(settledHash);
+    dismissTransitionToast = toast("일지를 저장하지 못했어요. 편집 내용은 이 화면에 남아 있어요.", {
+      error: true,
+      action: { label: "저장하고 이동", run: () => {
+        if (attempt === transitionAttempt && location.hash === settledHash) return transition(targetHash, render);
+      } },
+    });
+    return;
+  }
   await flushNote(); // save a pending note edit before the view is replaced
+  if (!isCurrent()) return;
+  replaceHash(targetHash);
+  settledHash = targetHash;
+  setLeaveGuard(null); // a screen with a draft registers itself again when it renders
   closeInspector();
   hub.reset(); // the previous view's editors and listeners are about to disappear
+  // A late render can still finish, but its DOM belongs to the previous view.
+  const nextView = viewEl.cloneNode(false);
+  viewEl.replaceWith(nextView);
+  viewEl = nextView;
+  return render();
+}
+
+function route() {
+  return transition(location.hash, renderRoute);
+}
+
+async function renderRoute() {
+  const view = viewEl;
   const path = currentPath();
   paintTree();
   const screen = location.hash.replace(/^#\//, "");
   const week = screen.match(/^week(?:\/(\d{4}-\d{2}-\d{2}))?$/);
   if (screen === "month") {
-    return openMonth(todayISO().slice(0, 7));
+    return openMonth(todayISO().slice(0, 7), () => view.isConnected && location.hash === "#/month");
   }
   const isMonth = path && MONTH_PAGE.test(path);
   const struct = screen.match(/^structure(?:\/(classes|rules))?$/);
@@ -179,7 +235,7 @@ async function route() {
   const name = rcp ? "rcp" : doi ? "doi" : plans ? "plans" : ["todos", "today", "evaluations"].includes(screen) ? screen : week ? "week" : struct ? "structure" : isMonth ? "month" : "";
   showScreen(name);
   setCrumb(screen === "today" ? ["오늘"] : screen === "todos" ? ["할일"] : screen === "evaluations" ? ["평가 현황판"] : plans ? ["MI 정보", "Plan · Step"] : rcp ? ["MI 정보", "RCP 관리"] : doi ? ["MI 정보", "DOI 라이브러리"] : struct ? ["구조", ...(struct[1] ? [struct[1] === "rules" ? "페이지 위치 규칙" : "분류 관리"] : [])] : week ? ["주간 일지"] : path ? path.split("/") : ["홈"]);
-  const fail = (e) => viewEl.replaceChildren(errorState(e.message, route));
+  const fail = (e) => view.replaceChildren(errorState(e.message, route));
   if (screen === "today") {
     return renderToday(viewEl).catch(fail);
   }
@@ -204,17 +260,17 @@ async function route() {
   if (screen === "todos") {
     quickInput = null;
     return renderTodos(viewEl)
-      .then((q) => { quickInput = q; })
+      .then((q) => { if (view.isConnected) quickInput = q; })
       .catch(fail);
   }
   if (!path) return showHome();
   try {
     const page = await api.page(path);
-    if (currentPath() !== path) return;
+    if (!view.isConnected) return;
     showPage(page);
     mountBacklinks(viewEl, page.path);
   } catch (err) {
-    if (currentPath() === path) viewEl.replaceChildren(el("p", "error", err.message));
+    view.replaceChildren(el("p", "error", err.message));
   }
 }
 
@@ -267,11 +323,17 @@ function showPage(page) {
   if (page.meta.type === "journal" && /^\d{4}-\d{2}$/.test(month)) {
     body.className = "journal";
     viewEl.replaceChildren(body); // the month screen has its own hero
-    renderJournal(body, month, openMonth).catch((e) => body.replaceChildren(errorState(e.message, () => route())));
+    renderJournal(body, month, (next) => openMonth(next, () => body.isConnected))
+      .catch((e) => body.replaceChildren(errorState(e.message, route)));
   }
 }
 
 function showAddForm(parent) {
+  replaceHash(settledHash);
+  return transition(settledHash, () => renderAddForm(parent));
+}
+
+function renderAddForm(parent) {
   const box = el("div", "card");
   box.append(el("h3", "", parent ? `하위 페이지 추가 — ${parent}` : "최상위 페이지 추가"));
   const input = document.createElement("input");
@@ -287,13 +349,21 @@ function showAddForm(parent) {
   const cancel = el("button", "btn ghost", "취소");
   cancel.addEventListener("click", route);
   async function submit() {
+    if (ok.disabled) return;
+    if (types.getValue() === "board") return showEvaluationWizard(parent, input.value);
+    const submittedAt = transitionAttempt;
+    const submittedHash = location.hash;
+    ok.disabled = true;
     try {
-      if (types.getValue() === "board") return showEvaluationWizard(parent, input.value);
       const page = await api.create(parent, input.value, types.getValue());
       await refreshTree();
-      location.hash = toHash(page.path);
+      if (box.isConnected && submittedAt === transitionAttempt && submittedHash === location.hash) {
+        location.hash = toHash(page.path);
+      }
     } catch (e) {
       err.textContent = e.message;
+    } finally {
+      ok.disabled = false;
     }
   }
   ok.addEventListener("click", submit);
@@ -348,22 +418,13 @@ document.addEventListener("keydown", (e) => {
   e.preventDefault();
   newTaskPage();
 });
-// Leaving a screen with an unsaved draft (rules tab): ask first; "계속 편집" restores the previous address.
-let settledHash = location.hash;
-let restoring = false;
-window.addEventListener("hashchange", async () => {
-  if (restoring) { restoring = false; return; }
-  if (hasUnsaved()) {
-    const leave = await confirmSheet({
-      title: "저장하지 않은 변경이 있어요",
-      content: [el("p", "", "이 화면에서 고친 내용은 저장하지 않으면 사라져요.")],
-      confirmLabel: "저장하지 않고 이동",
-      danger: true,
-    });
-    if (!leave) { restoring = true; location.hash = settledHash; return; }
-  }
-  settledHash = location.hash;
-  route();
+window.addEventListener("hashchange", (event) => {
+  if (new URL(event.newURL).hash === location.hash) route();
 });
 
-refreshTree().then(route).catch((e) => viewEl.replaceChildren(el("p", "error", e.message)));
+refreshTree().then(() => {
+  if (transitionAttempt === 0) return route();
+}).catch((e) => {
+  if (transitionAttempt === 0) viewEl.replaceChildren(el("p", "error", e.message));
+  else flash(false, e.message);
+});

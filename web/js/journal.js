@@ -49,6 +49,7 @@ export async function renderJournal(container, month, onNavigate) {
       api.todos({ unplanned: true, open_only: true }),
       api.todos({ status: "todo,doing,hold" }),
     ]);
+    if (!container.isConnected) return;
     data = d; autoData = a; unplanned = u.items;
     hub.putTasks(d.tasks);
     hub.putTasks(unplanned);
@@ -60,6 +61,7 @@ export async function renderJournal(container, month, onNavigate) {
     container.replaceChildren(errorState(e.message, () => renderJournal(container, month, onNavigate)));
     return;
   }
+  if (!container.isConnected) return;
 
   const hero = el("div", "hero");
   const grid = el("div", "jgrid");
@@ -87,13 +89,18 @@ export async function renderJournal(container, month, onNavigate) {
     );
     const opts = el("div", "chips hero-chips");
     opts.append(
-      switchBtn("주말", showWeekend, () => { showWeekend = !showWeekend; store.set("mi.month.weekends", showWeekend); paintHero(); paintGrid(); }),
+      switchBtn("주말", showWeekend, async () => {
+        if (!await hub.flushDays() || !grid.isConnected) return;
+        showWeekend = !showWeekend;
+        store.set("mi.month.weekends", showWeekend);
+        paintHero(); paintGrid();
+      }),
       switchBtn([svg("todo", "i s"), `날짜 없는 할일 ${unplanned.length}`], showTray, () => { showTray = !showTray; store.set("mi.month.tray", showTray); paintHero(); paintLayout(); }),
       switchBtn("납기 표시", autoData.enabled, async () => {
         try {
           await api.putSetting("journal_auto_show", autoData.enabled ? "off" : "on");
           autoData = await api.journalAuto(month);
-          paintHero(); paintGrid();
+          paintHero(); paintAutoBoxes();
         } catch (e) { import("./toast.js").then(({ toast }) => toast(e.message, { error: true })); }
       }),
       switchBtn("줄 단축키", editorKeys.on, () => { editorKeys.set(!editorKeys.on); paintHero(); }),
@@ -169,13 +176,16 @@ export async function renderJournal(container, month, onNavigate) {
     layout.replaceChildren(scroll, ...(showTray ? [trayBox] : []));
   }
 
+  function paintAutoBoxes() {
+    grid.querySelectorAll(".jauto").forEach((n) => n.remove());
+    grid.querySelectorAll(".jc[data-day]").forEach((c) => { const a = autoBox(c.dataset.day); if (a) c.append(a); });
+  }
+
   const refresh = debounce(async () => {
     try { await fetchAll(); } catch { return; }
     paintHero();
     paintTray();
-    // cells only change through the hub (applyDays), but the 납기 boxes follow the tasks
-    grid.querySelectorAll(".jauto").forEach((n) => n.remove());
-    grid.querySelectorAll(".jc[data-day]").forEach((c) => { const a = autoBox(c.dataset.day); if (a) c.append(a); });
+    paintAutoBoxes();
   }, 60);
   hub.on((info) => { if (info.kind === "task" || info.kind === "day") refresh(); });
 

@@ -25,7 +25,9 @@
 .le-view { padding: 6px 8px; border-radius: 10px; min-height: 40px; cursor: text; outline: none; transition: background .12s, box-shadow .12s; }
 .le-view:hover { background: var(--le-hover); }
 .le-view:focus-visible { box-shadow: 0 0 0 2px var(--le-ring); }
-.le-ph { color: var(--muted); opacity: .8; }
+.le-view:focus { caret-color: var(--text); }
+.le-view.empty:not(:focus)::before { content: attr(data-placeholder); color: var(--dim); pointer-events: none; position: absolute; }
+.le-view.empty:not(:focus) .le-line { visibility: hidden; }
 .le-line { position: relative; display: flex; align-items: flex-start; gap: 2px; padding-left: calc(var(--d, 0) * var(--le-step)); min-height: 1.65em; line-height: 1.65; }
 .le-line.blank { min-height: .8em; }
 /* indent guides: one hairline per level under each ancestor's marker; levels differ by indent only, never by glyph */
@@ -39,6 +41,7 @@
 .le-fold:hover { background: var(--line); }
 /* one fixed marker column for dot, checkbox, star and urgent: every level and every kind lines up, text always starts at the same x */
 .le-mk { flex: none; width: var(--le-mk); height: 1.65em; display: inline-flex; align-items: center; justify-content: center; }
+.le-mk.numbered { width: auto; min-width: var(--le-mk); font-variant-numeric: tabular-nums; }
 .le-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--dim); opacity: .85; }
 .le-mark { flex: none; width: 17px; height: 17px; padding: 0; border-radius: 5px; border: 1.6px solid var(--check-bd); background: none; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font: 700 11px/1 inherit; transition: transform .1s, background .12s; }
 .le-mark:hover { transform: scale(1.12); }
@@ -102,7 +105,6 @@
 @keyframes lf-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
 
 /* edit mode */
-.le-ta { display: block; width: 100%; min-height: 76px; padding: 8px 10px; border: 1px solid var(--accent); border-radius: 10px; background: var(--panel); color: var(--text); font: inherit; line-height: 1.65; resize: none; overflow: hidden; outline: none; box-shadow: 0 0 0 3px var(--le-ring); tab-size: 2; }
 
 /* today card */
 .today-editor .le-view { min-height: 96px; }
@@ -115,7 +117,6 @@
 .jcell-view .le-line { gap: 1px; --le-step: 12px; line-height: 1.5; }
 .jcell-view .le-mk, .jcell-view .le-gut { height: 1.5em; }
 .jcell-view .le-mark { width: 14px; height: 14px; }
-.jcell-view .le-ta { min-height: 80px; padding: 4px 6px; border-radius: 6px; font-size: 13px; box-shadow: 0 0 0 2px var(--le-ring); }
 .jcell.editable:hover { border-color: var(--line-2); }
 
 /* side sheet (double click) */
@@ -128,8 +129,7 @@
 .le-sheet-status[data-k="error"] { color: var(--le-urgent); }
 .le-close { border: 1px solid var(--line); }
 .le-sheet-body { flex: 1; overflow: auto; padding: 14px 18px 24px; }
-.le-sheet-body .le-ta { min-height: 55vh; font-size: 15px; }
-.le-sheet-body .le-view { font-size: 15px; }
+.le-sheet-body .le-view { min-height: 55vh; font-size: 15px; }
 .le-sheet-body .le { --le-scale: 1; }
 @keyframes le-in { from { transform: translateX(36px); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes le-fade { from { opacity: 0; } to { opacity: 1; } }

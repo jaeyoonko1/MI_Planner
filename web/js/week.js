@@ -30,6 +30,7 @@ export async function renderWeek(container, start, onNavigate) {
       api.todos({ unplanned: true, open_only: true }),
       api.todos({ status: "todo,doing,hold" }),
     ]);
+    if (!container.isConnected) return;
     contents = {};
     for (const j of journals) { Object.assign(contents, j.days); hub.putTasks(j.tasks); }
     lists = { plan: plan.items, due: due.items, inbox: inbox.items };
@@ -43,6 +44,7 @@ export async function renderWeek(container, start, onNavigate) {
     container.replaceChildren(errorState(e.message, () => renderWeek(container, start, onNavigate)));
     return;
   }
+  if (!container.isConnected) return;
 
   const hero = el("div", "hero");
   const grow = el("div", "grow");
@@ -60,7 +62,12 @@ export async function renderWeek(container, start, onNavigate) {
   const wk = el("button", "chip");
   wk.type = "button";
   wk.append("주말 표시");
-  wk.addEventListener("click", () => { weekends = !weekends; store.set("mi.week.weekends", weekends); paintDays(); });
+  wk.addEventListener("click", async () => {
+    if (!await hub.flushDays() || !wk.isConnected) return;
+    weekends = !weekends;
+    store.set("mi.week.weekends", weekends);
+    paintDays();
+  });
   const nav = el("div", "hero-actions");
   nav.append(go("이전 주", addDays(monday, -7)), go("이번 주", today), go("다음 주", addDays(monday, 7)));
   hero.append(grow, nav);

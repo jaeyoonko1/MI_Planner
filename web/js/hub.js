@@ -6,6 +6,7 @@ import { toast } from "./toast.js";
 
 const tasks = new Map();     // id -> task
 const editors = new Map();   // "YYYY-MM-DD" -> Set<editor ctl>
+const dayBodies = new Map(); // confirmed writes since the current view loaded
 const subs = new Set();
 let requesters = [];
 
@@ -13,8 +14,13 @@ const monthDay = (date) => [date.slice(0, 7), Number(date.slice(8, 10))];
 
 export const hub = {
   // Views call this when they are replaced: their editors and listeners are gone.
-  reset() { editors.clear(); subs.clear(); },
+  reset() { editors.clear(); dayBodies.clear(); subs.clear(); },
   clearDays() { editors.clear(); },
+  async flushDays() {
+    const results = await Promise.all([...editors.values()].flatMap((day) => [...day].map((ctl) => ctl.flush())));
+    // A day may have changed while a different day's save was still pending.
+    return results.every(Boolean) && [...editors.values()].every((day) => [...day].every((ctl) => !ctl.isBusy()));
+  },
   task: (id) => tasks.get(Number(id)),
   putTask(t) { if (t && t.id != null) tasks.set(Number(t.id), t); },
   putTasks(list) { for (const t of Array.isArray(list) ? list : Object.values(list || {})) this.putTask(t); },
@@ -26,11 +32,13 @@ export const hub = {
   registerDay(date, ctl) {
     if (!editors.has(date)) editors.set(date, new Set());
     editors.get(date).add(ctl);
+    if (dayBodies.has(date) && ctl.getValue() !== dayBodies.get(date)) ctl.setValue(dayBodies.get(date));
     return () => editors.get(date)?.delete(ctl);
   },
   // {date: body}: refresh every editor that is idle; editors being typed in keep their text.
   applyDays(days, except) {
     for (const [date, body] of Object.entries(days || {})) {
+      dayBodies.set(date, body);
       for (const ctl of editors.get(date) || []) {
         if (ctl !== except && !ctl.isBusy() && ctl.getValue() !== body) ctl.setValue(body);
       }
@@ -42,7 +50,7 @@ export const hub = {
     const [month, dd] = monthDay(date);
     const res = await api.saveDay(month, dd, text);
     this.putTasks(res.tasks);
-    this.applyDays(res.other_days, ctl);
+    this.applyDays({ ...res.other_days, [date]: res.content }, ctl);
     if (res.changed?.length || Object.keys(res.other_days || {}).length) this.emit({ kind: "day", date });
     return res.content;
   },
@@ -69,6 +77,7 @@ export const hub = {
   },
   // Put a task on a day (drop on a cell). Undo puts it back where it was.
   async moveTask(id, date) {
+    if (!await this.flushDays()) return;
     const t = this.task(id) || (await api.getTodo(id));
     const prev = t.planned_date || null;
     if (prev === date) return;

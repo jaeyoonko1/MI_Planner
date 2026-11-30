@@ -29,7 +29,7 @@ export function mountDay(host, date, content, opts = {}) {
 
   async function promote(idx) {
     try {
-      await ctl.flush(); // pending saves first so line indexes match the file
+      if (!await ctl.flush()) return; // line indexes must match the file
       const res = await api.promoteLine(date, idx);
       hub.putTasks(res.tasks);
       hub.putTask(res.task);

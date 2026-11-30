@@ -8,6 +8,10 @@ const sel = (v) => { const i = v.indexOf("["), j = v.indexOf("]") - 1; return st
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 export const cases = {
+  "numbered lists keep the original marker when indenting": () => {
+    const v = "parent\n7) child";
+    return C.indent({ v, s: v.length, e: v.length }, 1).v === "parent\n  7) child";
+  },
   "parse + build roundtrip": () => ["  - [x] 완료", "- 불렛", "일반", "- [*] 별", "- [!] 긴급"].every((l) => C.buildLine(C.parseLine(l)) === l),
   "indent capped by previous line": () => C.indent(at("- a\n- b|"), 1).v === "- a\n  - b" && C.indent(at("- a|"), 1).v === "- a",
   "indent twice does not exceed parent+1": () => { const r = C.indent(C.indent(at("- a\n- b|"), 1), 1); return r.v === "- a\n  - b"; },
