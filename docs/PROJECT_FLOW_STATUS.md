@@ -2,9 +2,9 @@
 
 > 🔒 **이 문서는 비공개 GitHub 저장소 안에서만 볼 수 있습니다.** GitHub Pages에 공개하지 않습니다.
 
-**최종 갱신:** 2026. 11. 28. 19:14 (KST)　·　**원본 FLOW:** 2026-11-28　·　**커밋:** [e96b0be](https://github.com/jaeyoonko1/MI_Planner/commit/e96b0be01baac9accdd334b5ab623042c27a3bd7)
+**최종 갱신:** 2026. 11. 30. 09:01 (KST)　·　**원본 FLOW:** 2026-11-28　·　**커밋:** [edfd4da](https://github.com/jaeyoonko1/MI_Planner/commit/edfd4da38aa190675bf51bbb558ed6e91d9401b0)
 
-**최신 작업:** [V-015] 업무구조 배치에 따른 상위 경로 표시와 필터
+**최신 작업:** [WS-03] AGENTS: 기본 브랜치 이름 master 명시
 
 ## 전체 진행률
 
