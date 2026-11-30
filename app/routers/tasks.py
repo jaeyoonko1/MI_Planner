@@ -120,11 +120,14 @@ def list_todos(
 def create_todo(request: Request, body: TodoIn, conn=Depends(get_conn)) -> dict:
     data = body.model_dump(exclude_none=True, exclude={"free_placement"})
     place = body.free_placement
-    if place is None:
-        task = repo.create(conn, data)
-    else:
-        before = (place.before.kind, place.before.id) if place.before else None
-        task = structure_free.create_task(conn, data, place.parent_id, before)
+    vault = request.app.state.vault
+    # an explicit page_path is a write of the same data the tree deletion checks: take the page lock for it (V-025)
+    with vault.content_lock() if data.get("page_path") else nullcontext():
+        if place is None:
+            task = repo.create(conn, data)
+        else:
+            before = (place.before.kind, place.before.id) if place.before else None
+            task = structure_free.create_task(conn, data, place.parent_id, before)
     return {**task, "journal_days": journal_links.after_task_change(request.app.state.vault, None, task)}
 
 
@@ -171,7 +174,7 @@ def patch_todo(request: Request, task_id: int, body: TodoPatch, conn=Depends(get
     # fields_set lets clients clear a field by sending null explicitly
     data = body.model_dump(exclude_unset=True, exclude={"note_revision"})
     vault = request.app.state.vault
-    with vault.content_lock() if "note" in data else nullcontext(), ExitStack() as rollback:
+    with vault.content_lock() if ("note" in data or "page_path" in data) else nullcontext(), ExitStack() as rollback:
         before = repo.get(conn, task_id)
         repo.validate_update(conn, task_id, data)  # a doomed request must not touch the page body
         if "note" in data:

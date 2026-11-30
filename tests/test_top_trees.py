@@ -309,3 +309,56 @@ def test_old_trash_refs_setting_is_harmless(client: TestClient) -> None:
     trashed = client.delete("/api/pages", params={"path": tree}).json()["trashed"]
     assert client.post("/api/pages/restore", json={"trashed": trashed, "original": tree}).status_code == 200
     assert "trash_refs" not in client.get("/api/settings").json()["settings"]
+
+
+def test_tree_delete_check_and_trash_share_the_page_lock(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """V-025 race: an issue page attached right after the check must not be cut loose by the delete that already passed it."""
+    import threading  # noqa: PLC0415
+
+    from app import top_trees  # noqa: PLC0415
+
+    make(client, "일지")
+    make(client, "남는 트리")
+    tree = make(client, "연구 개발")
+    task = client.post("/api/todos", json={"title": "경쟁 이슈"}).json()
+    real = top_trees.blocking_pages
+    seen: dict = {}
+
+    def check_then_race(conn, path):
+        found = real(conn, path)  # nothing attached yet: the answer a stale check would act on
+        if "thread" not in seen:
+            def attach() -> None:
+                seen["res"] = client.post(f"/api/todos/{task['id']}/page", json={"override": {"kind": "folder", "path": tree}})
+            seen["thread"] = threading.Thread(target=attach)
+            seen["thread"].start()
+            seen["thread"].join(1.5)  # without the shared lock the page is attached right here, between check and trash
+        return found
+
+    monkeypatch.setattr(top_trees, "blocking_pages", check_then_race)
+    deleted = client.delete("/api/pages", params={"path": tree})
+    seen["thread"].join(15)
+    assert deleted.status_code in (200, 409)
+    assert seen["res"].status_code in (200, 201)
+    final = _db_paths(client)["tasks"][0][1]
+    # whichever request won, the issue ends up with a page that exists; it is never left pointing at nothing
+    assert final is not None, "the delete cut the issue loose from its page"
+    assert client.get("/api/pages", params={"path": final}).status_code == 200
+
+
+def test_task_api_page_path_writes_take_the_page_lock(client: TestClient) -> None:
+    """An explicit page_path in the task API is written under the vault lock (the same one the tree delete holds)."""
+    import threading  # noqa: PLC0415
+
+    make(client, "일지")
+    make(client, "남는 트리")
+    page = make(client, "페이지", parent="남는 트리")
+    task = client.post("/api/todos", json={"title": "잠금 확인"}).json()
+    vault = client.app.state.vault
+    result: dict = {}
+    with vault.content_lock():
+        t = threading.Thread(target=lambda: result.setdefault("r", client.patch(f"/api/todos/{task['id']}", json={"page_path": page})))
+        t.start()
+        t.join(0.8)
+        assert t.is_alive(), "the PATCH did not wait for the lock"
+    t.join(10)
+    assert result["r"].status_code == 200

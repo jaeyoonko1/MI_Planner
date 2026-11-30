@@ -181,17 +181,19 @@ def delete_page(request: Request, path: str) -> dict:
     vault = _vault(request)
     if top_trees.is_system(path):
         raise VaultError("시스템 트리는 지울 수 없어요. 일지 자동 생성과 할일 자동 배치가 이 폴더를 써요.")
-    if top_trees.is_top(path) and len(vault.tree()) <= 1:
-        raise VaultError("최상위 트리는 최소 1개 남아야 해요.")
-    if top_trees.is_top(path):  # a tree that still holds issue / evaluation pages is not deleted (checked here, not only in the UI)
-        conn = db.connect(request.app.state.db_path)
-        try:
-            blockers = top_trees.blocking_pages(conn, path)
-        finally:
-            conn.close()
-        if blockers:
-            raise VaultError(top_trees.delete_block_message(blockers), 409)
     with vault.content_lock():
+        # The checks and the move to the trash run under the same lock that everything writing an issue / evaluation page_path
+        # takes (page creation, moves, the task API), so nothing can attach a page to the tree between the check and the move.
+        if top_trees.is_top(path):
+            if len(vault.tree()) <= 1:
+                raise VaultError("최상위 트리는 최소 1개 남아야 해요.")
+            conn = db.connect(request.app.state.db_path)
+            try:
+                blockers = top_trees.blocking_pages(conn, path)
+            finally:
+                conn.close()
+            if blockers:  # a tree that still holds issue / evaluation pages is not deleted (API too, not only the UI)
+                raise VaultError(top_trees.delete_block_message(blockers), 409)
         trashed = vault.delete(path)
         _relink(request, lambda c: placement.unlink(c, path))
     return {"trashed": trashed}
