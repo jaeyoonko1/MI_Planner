@@ -116,7 +116,10 @@ def test_page_path_follows_move_and_trash(env):
     assert client.patch("/api/pages", params={"path": "부모"}, json={"title": "이동"}).status_code == 200
     get = f"/api/evaluations/{entry['id']}"
     assert client.get(get).json()["page_path"] == entry["page_path"].replace("부모", "이동")
-    assert client.delete("/api/pages", params={"path": "이동"}).status_code == 200
+    # a top-level tree that holds an evaluation board cannot be deleted (V-025); the board page itself can
+    assert client.delete("/api/pages", params={"path": "이동"}).status_code == 409
+    assert client.get(get).json()["page_path"] == entry["page_path"].replace("부모", "이동")
+    assert client.delete("/api/pages", params={"path": entry["page_path"].replace("부모", "이동")}).status_code == 200
     assert client.get(get).json()["page_path"] is None
 
 

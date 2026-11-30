@@ -135,79 +135,39 @@ def rename_impact(vault: Vault, conn: sqlite3.Connection, path: str, new_title: 
     }
 
 
-# ---- database references to page paths -----------------------------------------------------------------------
-# Tables that hold a vault page path: tasks.page_path (issue pages) and evaluations.page_path (evaluation boards). The
-# other path columns (plans.source_path, doi file/thumb paths, recipes remote/rel/cache paths) point at files, not pages.
-PAGE_PATH_TABLES = ("tasks", "evaluations")
-# What makes a row "the same row" after its id may have been handed to a new one: creation time + title for an issue, name +
-# stages for an evaluation (evaluations have no timestamp).
-_IDENTITY = {"tasks": ("created_at", "title"), "evaluations": ("name", "stages")}
+# ---- database references to page paths ----------------------------------------------------------------------
+# Tables that hold a vault page path: tasks.page_path (issue pages) and evaluations.page_path (evaluation boards). The other
+# path columns (plans.source_path, doi file/thumb paths, recipes remote/rel/cache paths) point at files, not pages.
+# A top-level tree that still holds such a page cannot be trashed (V-025): the rows would lose their page, and nothing safe
+# could reconnect them later.
 
 
-def _identity(conn: sqlite3.Connection, table: str, row_id: int) -> list | None:
-    cols = _IDENTITY[table]
-    row = conn.execute(f"SELECT {', '.join(cols)} FROM {table} WHERE id = ?", (row_id,)).fetchone()
-    return None if row is None else [row[c] for c in cols]
-
-
-def stash_refs(conn: sqlite3.Connection, trashed: str, path: str) -> None:
-    """Remember which rows pointed into the subtree `path` before it goes to the trash, so a restore can reconnect them."""
-    refs = []
-    for table in PAGE_PATH_TABLES:
+def blocking_pages(conn: sqlite3.Connection, path: str) -> list[dict]:
+    """Issues and evaluations whose page lives under the tree `path`."""
+    items = []
+    for table, label, kind in (("tasks", "title", "이슈"), ("evaluations", "name", "평가")):
         for row in conn.execute(
-            f"SELECT id, page_path FROM {table} WHERE page_path = ? OR substr(page_path, 1, ?) = ?", (path, len(path) + 1, path + "/")
-        ).fetchall():
-            refs.append({"table": table, "id": row["id"], "path": row["page_path"], "who": _identity(conn, table, row["id"])})
-    if not refs:
-        return
-    stash = _stash(conn)
-    stash[trashed] = {"original": path, "refs": refs}
-    _save_stash(conn, stash)
+            f"SELECT id, {label} AS title, page_path FROM {table} WHERE page_path = ? OR substr(page_path, 1, ?) = ? ORDER BY id",
+            (path, len(path) + 1, path + "/"),
+        ):
+            items.append({"kind": kind, "id": row["id"], "title": row["title"], "path": row["page_path"]})
+    return items
 
 
-def restore_refs(conn: sqlite3.Connection, trashed: str, original: str, restored: str) -> dict:
-    """Point the remembered rows at the restored subtree (it may have got a ' (2)' name), but only rows that are still the same
-    row (identity matches) and have no page now. A row whose id was reused by a new one, a row that has a page of its own, and
-    a path somebody else holds are left alone and reported: wrongly attaching a page is worse than not attaching it."""
-    stash = _stash(conn)
-    entry = stash.pop(trashed, None)
-    out: dict = {"reconnected": 0, "skipped": []}
-    if not entry:
-        return out
-    for ref in entry["refs"]:
-        if ref["table"] not in PAGE_PATH_TABLES:
-            continue
-        target = restored + ref["path"][len(original):]
-        note = {"table": ref["table"], "id": ref["id"], "path": target}
-        if ref.get("who") is None or _identity(conn, ref["table"], ref["id"]) != ref["who"]:
-            out["skipped"].append({**note, "why": "그 사이 같은 번호의 다른 항목이 생겼거나 바뀌었어요"})
-            continue
-        if conn.execute(f"SELECT 1 FROM {ref['table']} WHERE page_path = ? AND id != ?", (target, ref["id"])).fetchone():
-            out["skipped"].append({**note, "why": "이 경로를 이미 다른 항목이 쓰고 있어요"})
-            continue
-        done = conn.execute(f"UPDATE {ref['table']} SET page_path = ? WHERE id = ? AND page_path IS NULL", (target, ref["id"])).rowcount
-        if done:
-            out["reconnected"] += 1
-        else:
-            out["skipped"].append({**note, "why": "이미 다른 페이지에 연결돼 있어요"})
-    _save_stash(conn, stash)
+def delete_block_message(items: list[dict]) -> str:
+    shown = ", ".join(f"{i['kind']} #{i['id']} {i['title']}" for i in items[:3])
+    more = f" 외 {len(items) - 3}개" if len(items) > 3 else ""
+    return f"이슈·평가 페이지 {len(items)}개가 있어 지울 수 없어요. 먼저 옮기세요: {shown}{more}"
+
+
+def blocked_trees(vault: Vault, conn: sqlite3.Connection) -> dict[str, dict]:
+    """{top-level tree: {count, items (first 5), message}} for every tree that cannot be trashed for that reason."""
+    out = {}
+    for node in vault.tree():
+        items = blocking_pages(conn, node["path"])
+        if items:
+            out[node["path"]] = {"count": len(items), "items": items[:5], "message": delete_block_message(items)}
     return out
-
-
-def _stash(conn: sqlite3.Connection) -> dict:
-    row = conn.execute("SELECT value FROM settings WHERE key = 'trash_refs'").fetchone()
-    try:
-        data = json.loads(row["value"]) if row and row["value"] else {}
-    except ValueError:
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def _save_stash(conn: sqlite3.Connection, stash: dict) -> None:
-    conn.execute(
-        "INSERT INTO settings (key, value) VALUES ('trash_refs', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        (json.dumps(stash, ensure_ascii=False),),
-    )
 
 
 def repoint_folds(conn: sqlite3.Connection, old: str, new: str) -> None:

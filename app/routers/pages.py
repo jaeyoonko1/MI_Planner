@@ -126,6 +126,16 @@ def create_page(request: Request, body: PageCreate) -> dict:
     return _vault(request).create(body.parent, title, body.type)
 
 
+@router.get("/tree-blockers")
+def tree_blockers(request: Request) -> dict:
+    """Top-level trees that cannot be deleted because issue / evaluation pages live in them (V-025)."""
+    conn = db.connect(request.app.state.db_path)
+    try:
+        return {"blocked": top_trees.blocked_trees(_vault(request), conn)}
+    finally:
+        conn.close()
+
+
 @router.get("/rename-impact")
 def rename_impact(request: Request, path: str, title: str) -> dict:
     """What renaming a top-level tree breaks (path links, rules), before the user confirms (V-025)."""
@@ -173,13 +183,17 @@ def delete_page(request: Request, path: str) -> dict:
         raise VaultError("시스템 트리는 지울 수 없어요. 일지 자동 생성과 할일 자동 배치가 이 폴더를 써요.")
     if top_trees.is_top(path) and len(vault.tree()) <= 1:
         raise VaultError("최상위 트리는 최소 1개 남아야 해요.")
+    if top_trees.is_top(path):  # a tree that still holds issue / evaluation pages is not deleted (checked here, not only in the UI)
+        conn = db.connect(request.app.state.db_path)
+        try:
+            blockers = top_trees.blocking_pages(conn, path)
+        finally:
+            conn.close()
+        if blockers:
+            raise VaultError(top_trees.delete_block_message(blockers), 409)
     with vault.content_lock():
         trashed = vault.delete(path)
-
-        def detach(c):
-            top_trees.stash_refs(c, trashed, path)  # the trash keeps the DB references, a restore reconnects them
-            placement.unlink(c, path)
-        _relink(request, detach)
+        _relink(request, lambda c: placement.unlink(c, path))
     return {"trashed": trashed}
 
 
@@ -187,10 +201,4 @@ def delete_page(request: Request, path: str) -> dict:
 def restore_page(request: Request, body: PageRestore) -> dict:
     """Undo a page delete (V-010 sidebar menu): put the trashed folder back next to where it was."""
     vault = _vault(request)
-    restored = vault.restore_page(body.trashed, body.original)
-    refs: dict = {}
-
-    def reconnect(c):
-        refs.update(top_trees.restore_refs(c, body.trashed, body.original, restored))
-    _relink(request, reconnect)
-    return {**vault.read(restored), "refs": refs}
+    return vault.read(vault.restore_page(body.trashed, body.original))

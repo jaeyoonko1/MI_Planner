@@ -43,11 +43,12 @@ function currentPath() {
 }
 
 let treeData = [];
+let blocked = {}; // top-level trees that hold issue / evaluation pages: they cannot be deleted
 let rootTitles = {}; // display names of the system trees (settings.root_titles); folders keep their real names
 let quickInput = null;
 
 function paintTree() {
-  renderTree(treeEl, treeData, { activePath: currentPath(), rootTitles, onAdd: showAddForm, onCreateRoot: createRoot, onMove: movePage, onRename: renamePage, onRenameDisplay: renameDisplay, onTrash: trashPage });
+  renderTree(treeEl, treeData, { activePath: currentPath(), rootTitles, blocked, onAdd: showAddForm, onCreateRoot: createRoot, onMove: movePage, onRename: renamePage, onRenameDisplay: renameDisplay, onTrash: trashPage });
 }
 
 async function createRoot(title) {
@@ -142,6 +143,19 @@ const countBelow = (node) => node.children.reduce((n, c) => n + 1 + countBelow(c
 
 async function trashPage(node) {
   try {
+    if (!node.path.includes("/")) { // a whole tree: refuse while issue / evaluation pages live in it (the server checks too)
+      const stuck = (await api.treeBlockers().catch(() => ({})))[node.path];
+      if (stuck) {
+        const list = el("ul", "");
+        for (const item of stuck.items) list.append(el("li", "", `${item.kind} #${item.id} · ${item.title}`));
+        await confirmSheet({
+          title: "이 트리는 지울 수 없어요",
+          content: [el("p", "", `이슈·평가 페이지 ${stuck.count}개가 있어 지울 수 없어요. 먼저 옮기세요.`), list],
+          confirmLabel: "알겠어요",
+        });
+        return;
+      }
+    }
     if (!node.path.includes("/") && node.children.length) { // a whole tree: say how many pages go with it
       const go = await confirmSheet({
         title: `‘${node.title}’ 트리를 휴지통으로 보낼까요?`,
@@ -162,8 +176,6 @@ async function trashPage(node) {
         const back = await api.restorePage(trashed, node.path);
         await refreshTree();
         location.hash = toHash(back.path);
-        const skipped = back.refs?.skipped || []; // rows that could not be attached safely are told, never attached by guess
-        if (skipped.length) toast(`되돌렸지만 이슈·평가 ${skipped.length}개의 페이지 연결은 복원하지 못했어요: ${skipped.map((r) => `${r.table === "tasks" ? "이슈" : "평가"} #${r.id}`).join(", ")}`, { ms: 12000 });
       } },
     });
   } catch (e) {
@@ -172,8 +184,9 @@ async function trashPage(node) {
 }
 
 async function refreshTree() {
-  const [tree, settings] = await Promise.all([api.tree(), api.settings().catch(() => ({}))]);
+  const [tree, settings, stuck] = await Promise.all([api.tree(), api.settings().catch(() => ({})), api.treeBlockers().catch(() => ({}))]);
   treeData = tree;
+  blocked = stuck || {};
   try { rootTitles = JSON.parse(settings.root_titles || "{}"); } catch { rootTitles = {}; }
   setWikiPages(treeData);
   paintTree();

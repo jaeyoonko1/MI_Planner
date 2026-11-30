@@ -178,42 +178,6 @@ def _evaluation(client: TestClient, parent: str) -> dict:
     return res.json()["evaluation"]
 
 
-def test_trashing_and_restoring_a_tree_reconnects_database_page_paths(client: TestClient) -> None:
-    """V-025 review: issue pages and evaluation boards keep their page_path through trash and restore (and follow renames)."""
-    make(client, "일지")
-    tree = make(client, "연구 개발")
-    sub = make(client, "평가 모음", parent=tree)
-    task = client.post("/api/todos", json={"title": "이슈 하나"}).json()
-    made = client.post(f"/api/todos/{task['id']}/page", json={"override": {"kind": "folder", "path": sub}}).json()
-    evaluation = _evaluation(client, sub)
-    before = _db_paths(client)
-    assert before["tasks"][0][1] == made["path"] and before["evaluations"][0][1] == evaluation["page_path"]
-    assert made["path"].startswith(sub + "/") and evaluation["page_path"].startswith(sub + "/")
-    # rename: the references follow the folder
-    assert client.patch("/api/pages", params={"path": tree}, json={"title": "R&D"}).status_code == 200
-    renamed = _db_paths(client)
-    assert renamed["tasks"][0][1] == made["path"].replace("연구 개발", "R&D", 1)
-    assert renamed["evaluations"][0][1] == evaluation["page_path"].replace("연구 개발", "R&D", 1)
-    # trash: cleared; restore: reconnected to the very same paths
-    trashed = client.delete("/api/pages", params={"path": "R&D"}).json()["trashed"]
-    assert _db_paths(client) == {"tasks": [(task["id"], None)], "evaluations": [(evaluation["id"], None)]}
-    back = client.post("/api/pages/restore", json={"trashed": trashed, "original": "R&D"})
-    assert back.status_code == 200
-    assert _db_paths(client) == renamed
-
-
-def test_restore_under_a_new_name_points_the_references_at_the_new_path(client: TestClient) -> None:
-    make(client, "일지")
-    tree = make(client, "메모 트리")
-    task = client.post("/api/todos", json={"title": "이슈"}).json()
-    made = client.post(f"/api/todos/{task['id']}/page", json={"override": {"kind": "folder", "path": tree}}).json()
-    trashed = client.delete("/api/pages", params={"path": tree}).json()["trashed"]
-    make(client, "메모 트리")  # the name is taken again while the old one is in the trash
-    back = client.post("/api/pages/restore", json={"trashed": trashed, "original": "메모 트리"}).json()
-    assert back["path"] == "메모 트리 (2)"
-    assert _db_paths(client)["tasks"] == [(task["id"], made["path"].replace("메모 트리", "메모 트리 (2)", 1))]
-
-
 def test_rename_only_by_case_keeps_the_name_without_a_suffix(client: TestClient) -> None:
     make(client, "일지")
     make(client, "Notes")
@@ -277,41 +241,71 @@ def test_rename_impact_also_reports_links_elsewhere_that_change_their_target(cli
     assert impact["pages_count"] == 1
 
 
-def test_restore_does_not_attach_a_page_to_a_new_row_that_reused_the_id(client: TestClient) -> None:
-    """V-025 review: the id of a deleted issue is handed to a new one; the old page must not become that new issue's page."""
+def test_tree_with_issue_or_evaluation_pages_cannot_be_deleted_but_follows_renames(client: TestClient) -> None:
+    """V-025 (A): issue pages and evaluation boards inside a tree block its deletion, in the API too; renames keep following."""
+    make(client, "일지")
+    make(client, "남는 트리")
+    tree = make(client, "연구 개발")
+    sub = make(client, "평가 모음", parent=tree)
+    task = client.post("/api/todos", json={"title": "이슈 하나"}).json()
+    made = client.post(f"/api/todos/{task['id']}/page", json={"override": {"kind": "folder", "path": sub}}).json()
+    evaluation = _evaluation(client, sub)
+    # rename: the database references follow the folder
+    assert client.patch("/api/pages", params={"path": tree}, json={"title": "R&D"}).status_code == 200
+    now = _db_paths(client)
+    assert now["tasks"][0][1] == made["path"].replace("연구 개발", "R&D", 1)
+    assert now["evaluations"][0][1] == evaluation["page_path"].replace("연구 개발", "R&D", 1)
+    # delete: refused with the reason and the titles, nothing moved to the trash
+    refused = client.delete("/api/pages", params={"path": "R&D"})
+    assert refused.status_code == 409
+    message = refused.json()["error"]
+    assert "이슈·평가 페이지 2개가 있어 지울 수 없어요. 먼저 옮기세요" in message and "이슈 하나" in message and "합성 평가" in message
+    assert "R&D" in roots(client) and _db_paths(client) == now
+    # the sidebar learns about it up front
+    blocked = client.get("/api/pages/tree-blockers").json()["blocked"]
+    assert list(blocked) == ["R&D"] and blocked["R&D"]["count"] == 2 and blocked["R&D"]["message"] == message
+    assert {(i["kind"], i["title"]) for i in blocked["R&D"]["items"]} == {("이슈", "이슈 하나"), ("평가", "합성 평가")}
+
+
+def test_tree_without_such_pages_can_be_deleted_and_restored(client: TestClient) -> None:
+    make(client, "일지")
+    make(client, "남는 트리")
+    tree = make(client, "연구 개발")
+    make(client, "하위", parent=tree, body="본문")
+    assert client.get("/api/pages/tree-blockers").json()["blocked"] == {}
+    trashed = client.delete("/api/pages", params={"path": tree})
+    assert trashed.status_code == 200 and tree not in roots(client)
+    back = client.post("/api/pages/restore", json={"trashed": trashed.json()["trashed"], "original": tree})
+    assert back.status_code == 200 and tree in roots(client)
+    assert client.get("/api/pages", params={"path": tree + "/하위"}).json()["content"] == "본문"
+
+
+def test_tree_becomes_deletable_once_its_issue_page_is_moved_out(client: TestClient) -> None:
+    make(client, "일지")
+    keep = make(client, "남는 트리")
+    tree = make(client, "연구 개발")
+    task = client.post("/api/todos", json={"title": "옮길 이슈"}).json()
+    made = client.post(f"/api/todos/{task['id']}/page", json={"override": {"kind": "folder", "path": tree}}).json()["path"]
+    assert client.delete("/api/pages", params={"path": tree}).status_code == 409
+    moved = client.patch("/api/pages", params={"path": made}, json={"parent": keep})
+    assert moved.status_code == 200
+    assert _db_paths(client)["tasks"] == [(task["id"], moved.json()["path"])]
+    assert list(client.get("/api/pages/tree-blockers").json()["blocked"]) == [keep]  # it blocks the tree it moved into now
+    assert client.delete("/api/pages", params={"path": keep}).status_code == 409
+    assert client.delete("/api/pages", params={"path": tree}).status_code == 200
+
+
+def test_old_trash_refs_setting_is_harmless(client: TestClient) -> None:
+    """Trashes made before this rule may have left a settings row `trash_refs`; nothing reads it any more."""
+    make(client, "일지")
+    make(client, "남는 트리")
+    tree = make(client, "연구 개발")
     from app import db  # noqa: PLC0415
 
-    make(client, "일지")
-    make(client, "남는 트리")
-    tree = make(client, "연구 개발")
-    old = client.post("/api/todos", json={"title": "옛 이슈"}).json()
-    page = client.post(f"/api/todos/{old['id']}/page", json={"override": {"kind": "folder", "path": tree}}).json()["path"]
-    trashed = client.delete("/api/pages", params={"path": tree}).json()["trashed"]
-    conn = db.connect(client.app.state.db_path)  # the old issue is deleted, the next one takes its id (no AUTOINCREMENT)
-    conn.execute("DELETE FROM tasks WHERE id = ?", (old["id"],))
-    conn.execute("INSERT INTO tasks (id, title, created_at, updated_at) VALUES (?, '새 이슈', '2030-01-01T00:00:00', '2030-01-01T00:00:00')",
-                 (old["id"],))
+    conn = db.connect(client.app.state.db_path)
+    conn.execute("INSERT INTO settings (key, value) VALUES ('trash_refs', ?)", (json.dumps({".trash/x": {"original": tree, "refs": [{"table": "tasks", "id": 1, "path": tree}]}}),))
     conn.commit()
     conn.close()
-    back = client.post("/api/pages/restore", json={"trashed": trashed, "original": tree}).json()
-    assert back["refs"]["reconnected"] == 0
-    assert [(r["table"], r["id"]) for r in back["refs"]["skipped"]] == [("tasks", old["id"])]
-    assert _db_paths(client)["tasks"] == [(old["id"], None)]   # the new issue got no page
-    assert client.get("/api/pages", params={"path": page}).status_code == 200  # the page itself is back, unattached
-
-
-def test_restore_reconnects_only_rows_that_are_still_the_same_and_empty(client: TestClient) -> None:
-    make(client, "일지")
-    make(client, "남는 트리")
-    tree = make(client, "연구 개발")
-    a = client.post("/api/todos", json={"title": "하나"}).json()
-    b = client.post("/api/todos", json={"title": "둘"}).json()
-    pa = client.post(f"/api/todos/{a['id']}/page", json={"override": {"kind": "folder", "path": tree}}).json()["path"]
-    pb = client.post(f"/api/todos/{b['id']}/page", json={"override": {"kind": "folder", "path": tree}}).json()["path"]
     trashed = client.delete("/api/pages", params={"path": tree}).json()["trashed"]
-    other = make(client, "다른 곳")
-    client.post(f"/api/todos/{b['id']}/page", json={"override": {"kind": "folder", "path": other}})  # b got a page of its own meanwhile
-    back = client.post("/api/pages/restore", json={"trashed": trashed, "original": tree}).json()
-    assert back["refs"]["reconnected"] == 1 and [r["id"] for r in back["refs"]["skipped"]] == [b["id"]]
-    paths = dict(_db_paths(client)["tasks"])
-    assert paths[a["id"]] == pa and paths[b["id"]].startswith(other + "/") and pb
+    assert client.post("/api/pages/restore", json={"trashed": trashed, "original": tree}).status_code == 200
+    assert "trash_refs" not in client.get("/api/settings").json()["settings"]
