@@ -90,16 +90,15 @@
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 5.5l6.5 6.5L9 18.5'/%3E%3C/svg%3E") center / 100% no-repeat; }
 .note-editor [data-fold="0"]::before { transform: rotate(90deg); }
 .note-editor [data-fold]:hover::before { opacity: 1; background: var(--blue); }
-.note-editor [data-fold="1"]::after { content: "⋯ " attr(data-n) "블록 접힘"; margin-left: 10px; padding: 1px 9px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--cyan); font: 600 11px/1.6 var(--font); letter-spacing: 0; vertical-align: middle; }
 .note-editor .fold-hid { display: none !important; }
-/* V-024: lines with sub-lines fold too: chevron in the left gutter and a "⋯ n줄" pill; pseudo elements only, the file never sees them */
+/* V-024: lines with sub-lines fold too, with the same arrow as headings (pointing down open, right folded); pseudo elements only, the file never sees them */
 .note-editor li[data-lf] { position: relative; }
-.note-editor li[data-lf]::after { content: "▾"; position: absolute; left: -46px; top: 0; width: 20px; text-align: center; font-size: 14px; line-height: inherit; color: var(--dim); opacity: .6; cursor: pointer; }
-.note-editor li[data-lf="1"]::after { content: "▸"; opacity: .9; }
-.note-editor li[data-lf]:hover::after { opacity: 1; color: var(--blue); }
-.note-editor .li-fold-c { height: 1.7em; overflow: hidden; margin: 0; padding: 0; list-style: none; }
-.note-editor .li-fold-c > li { display: none; }
-.note-editor .li-fold-c::before { content: "⋯ " attr(data-n) "줄"; display: inline-block; margin-top: 2px; padding: 0 9px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--cyan); font: 600 11px/1.6 var(--font); }
+.note-editor li[data-lf]::after { content: ""; position: absolute; left: -44px; top: .5em; width: 14px; height: 14px; cursor: pointer; background: var(--dim); opacity: .55; transform: rotate(90deg); transition: transform .2s var(--ease), opacity .15s, background .15s;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 5.5l6.5 6.5L9 18.5'/%3E%3C/svg%3E") center / 100% no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 5.5l6.5 6.5L9 18.5'/%3E%3C/svg%3E") center / 100% no-repeat; }
+.note-editor li[data-lf="1"]::after { transform: none; opacity: .9; }
+.note-editor li[data-lf]:hover::after { opacity: 1; background: var(--blue); }
+.note-editor .li-fold-c { display: none; }
 .note-bar .fold-all { margin-left: auto; }
 .note-bar .fold-all[hidden] { display: none; }
 .note-bar .jstatus { margin-left: 8px; }

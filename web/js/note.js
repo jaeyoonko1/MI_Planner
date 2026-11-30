@@ -193,21 +193,19 @@ export function mountEditor(cfg) {
       c.classList.toggle("fold-hid", plan[i].hidden);
       if (plan[i].key && plan[i].count) {
         c.dataset.fold = plan[i].folded ? "1" : "0";
-        c.dataset.n = String(plan[i].count);
         c.dataset.fk = plan[i].key;
       } else {
         delete c.dataset.fold;
-        delete c.dataset.n;
         delete c.dataset.fk;
       }
     });
     ed.querySelectorAll("[data-lk]").forEach((li) => { delete li.dataset.lk; delete li.dataset.lf; });
-    ed.querySelectorAll(".li-fold-c").forEach((l) => { l.classList.remove("li-fold-c"); delete l.dataset.n; });
+    ed.querySelectorAll(".li-fold-c").forEach((l) => l.classList.remove("li-fold-c"));
     for (const { li, lists, key, count } of lineParents()) {
       const on = folded.has(key);
       li.dataset.lk = key;
       li.dataset.lf = on ? "1" : "0";
-      lists.forEach((l) => { l.classList.toggle("li-fold-c", on); if (on) l.dataset.n = String(count); });
+      lists.forEach((l) => l.classList.toggle("li-fold-c", on));
     }
     if (foldBtn) {
       const keys = plan.filter((p) => p.key && p.count);

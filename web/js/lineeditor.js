@@ -289,7 +289,6 @@ export function mountLineEditor(host, opts) {
       t.innerHTML = textToHtml(link ? p.text.slice(0, link.index) : p.text) || "<br>";
       if (p.mark === "x") t.classList.add("done");
       row.append(t);
-      if (isFolded) row.append(el("span", "le-pill", `⋯ ${kids[i]}줄`));
       if (link) {
         row.append(taskChip(link[1], opts.taskInfo?.(link[1])));
         if (opts.linkGrip) {

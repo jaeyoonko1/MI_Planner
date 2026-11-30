@@ -58,7 +58,6 @@
 .le-text mark[style] { color: #1f2430; }
 .le-text u { text-underline-offset: 2px; }
 .le-text mark { background: linear-gradient(transparent 12%, var(--hl, var(--le-hl)) 12%, var(--hl, var(--le-hl)) 92%, transparent 92%); color: var(--le-hl-text); border-radius: 3px; padding: 0 2px; }
-.le-pill { flex: none; align-self: center; font-size: 11px; padding: 0 8px; border-radius: 999px; background: var(--line); color: var(--muted); }
 .le-line .jpromote { align-self: center; }
 .le-line:hover .jpromote { visibility: visible; }
 
