@@ -2,9 +2,9 @@
 
 > 🔒 **이 문서는 비공개 GitHub 저장소 안에서만 볼 수 있습니다.** GitHub Pages에 공개하지 않습니다.
 
-**최종 갱신:** 2026. 11. 30. 17:39 (KST)　·　**원본 FLOW:** 2026-11-28　·　**커밋:** [aac98ce](https://github.com/jaeyoonko1/MI_Planner/commit/aac98ce3d4e738caac60eadfbc0e24d68d493778)
+**최종 갱신:** 2026. 11. 30. 21:05 (KST)　·　**원본 FLOW:** 2026-11-28　·　**커밋:** [35e15f8](https://github.com/jaeyoonko1/MI_Planner/commit/35e15f8705f751e9cd6249bc1dacbc4313ea5dde)
 
-**최신 작업:** [V-024] 알려진 한계(Ctrl+Space 서식 지우기)와 근본 해법 기록
+**최신 작업:** [V-024] 접힘 표시를 화살표만으로(줄 수 표시 삭제)
 
 ## 전체 진행률
 
