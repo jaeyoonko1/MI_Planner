@@ -98,6 +98,8 @@ def test_subtasks_and_parent_rules(client) -> None:
 
 
 def test_link_filters(client) -> None:
+    client.post("/api/pages", json={"title": "평가"})  # an explicit page_path must name an existing page (V-025)
+    client.post("/api/pages", json={"parent": "평가", "title": "EQ-A01"})
     add(client, title="a", page_path="평가/EQ-A01", eval_id=7)
     add(client, title="b")
     assert len(client.get("/api/todos?page_path=평가/EQ-A01").json()["items"]) == 1

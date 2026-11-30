@@ -245,7 +245,12 @@ def test_stale_page_path_is_repaired_not_duplicated(world) -> None:
     c, vault, v = world
     t = issue(c, "캐시 어긋남")
     real = c.post(f"/api/todos/{t['id']}/page", json={"override": {"kind": "folder", "path": "스터디"}}).json()["path"]
-    c.patch(f"/api/todos/{t['id']}", json={"page_path": "없는/경로"})
+    # a stale cache (the API refuses a page_path that does not exist, so write the stale value into the database directly)
+    from app import db  # noqa: PLC0415
+    conn = db.connect(c.app.state.db_path)
+    conn.execute("UPDATE tasks SET page_path = ? WHERE id = ?", ("없는/경로", t["id"]))
+    conn.commit()
+    conn.close()
     r = c.post(f"/api/todos/{t['id']}/page", json={}).json()
     assert r["created"] is False and r["path"] == real
     assert c.get(f"/api/todos/{t['id']}").json()["page_path"] == real

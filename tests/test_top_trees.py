@@ -362,3 +362,41 @@ def test_task_api_page_path_writes_take_the_page_lock(client: TestClient) -> Non
         assert t.is_alive(), "the PATCH did not wait for the lock"
     t.join(10)
     assert result["r"].status_code == 200
+
+
+def test_waiting_task_request_is_refused_when_the_tree_was_deleted_first(client: TestClient) -> None:
+    """V-025 last: POST/PATCH /api/todos with a page_path that no longer exists (deleted while the request waited) is refused."""
+    import threading  # noqa: PLC0415
+
+    make(client, "일지")
+    make(client, "남는 트리")
+    tree = make(client, "연구 개발")
+    leaf = make(client, "하위", parent=tree)
+    task = client.post("/api/todos", json={"title": "기다리는 이슈"}).json()
+    vault = client.app.state.vault
+    results: dict = {}
+
+    def patch_it() -> None:
+        results["patch"] = client.patch(f"/api/todos/{task['id']}", json={"page_path": leaf})
+
+    def create_it() -> None:
+        results["post"] = client.post("/api/todos", json={"title": "기다리는 새 이슈", "page_path": leaf})
+
+    with vault.content_lock():  # both requests queue behind the lock ...
+        threads = [threading.Thread(target=patch_it), threading.Thread(target=create_it)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(0.6)
+            assert t.is_alive()
+        vault.delete(tree)  # ... and the tree is gone before they get it
+    for t in threads:
+        t.join(10)
+    for key in ("patch", "post"):
+        assert results[key].status_code == 409 and "페이지가 없어요" in results[key].json()["error"], results[key].text
+    assert [row for row in _db_paths(client)["tasks"] if row[1]] == []   # nothing recorded
+    # an existing page is still accepted
+    ok = client.patch(f"/api/todos/{task['id']}", json={"page_path": "남는 트리"})
+    assert ok.status_code == 200 and _db_paths(client)["tasks"][0][1] == "남는 트리"
+    # and clearing a page_path never needs the page
+    assert client.patch(f"/api/todos/{task['id']}", json={"page_path": None}).status_code == 200

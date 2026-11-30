@@ -8,7 +8,7 @@ from pydantic import BaseModel, StrictInt
 
 from app import db, journal, journal_links, memo, search
 from app.repositories import structure_free, tasks as repo
-from app.vault import content_revision
+from app.vault import VaultError, content_revision
 
 router = APIRouter(prefix="/api/todos")
 
@@ -116,6 +116,12 @@ def list_todos(
     return {"items": items, "requesters": repo.requesters(conn)}
 
 
+def _require_page(vault, page_path: str | None) -> None:
+    """An explicit page_path must name a page that exists right now (checked under the vault lock, V-025)."""
+    if page_path and not vault.exists(page_path):
+        raise VaultError("그 경로의 페이지가 없어요. 이미 지워졌거나 옮겨졌을 수 있어요.", 409)
+
+
 @router.post("", status_code=201)
 def create_todo(request: Request, body: TodoIn, conn=Depends(get_conn)) -> dict:
     data = body.model_dump(exclude_none=True, exclude={"free_placement"})
@@ -123,6 +129,7 @@ def create_todo(request: Request, body: TodoIn, conn=Depends(get_conn)) -> dict:
     vault = request.app.state.vault
     # an explicit page_path is a write of the same data the tree deletion checks: take the page lock for it (V-025)
     with vault.content_lock() if data.get("page_path") else nullcontext():
+        _require_page(vault, data.get("page_path"))
         if place is None:
             task = repo.create(conn, data)
         else:
@@ -175,6 +182,7 @@ def patch_todo(request: Request, task_id: int, body: TodoPatch, conn=Depends(get
     data = body.model_dump(exclude_unset=True, exclude={"note_revision"})
     vault = request.app.state.vault
     with vault.content_lock() if ("note" in data or "page_path" in data) else nullcontext(), ExitStack() as rollback:
+        _require_page(vault, data.get("page_path"))  # under the lock: a tree deleted while this waited is not recorded as a page
         before = repo.get(conn, task_id)
         repo.validate_update(conn, task_id, data)  # a doomed request must not touch the page body
         if "note" in data:
