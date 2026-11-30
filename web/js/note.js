@@ -102,6 +102,11 @@ export function mountEditor(cfg) {
   const save = () => {
     clearTimeout(timer);
     timer = null;
+    const lost = hiddenLost();
+    if (lost.length) { // never write a file that lost folded sub-lines nobody unfolded
+      if (!composing) revertLost(lost);
+      return chain;
+    }
     const md = htmlToMd(ed);
     if (md === last && !pending) return chain;
     setStatus("저장 중…");
@@ -110,6 +115,7 @@ export function mountEditor(cfg) {
       .then(() => md === last ? undefined : cfg.save(md))
       .then(() => {
         last = md;
+        if (md === htmlToMd(ed)) goodMd = md;
         setStatus(md === htmlToMd(ed) ? "저장됨" : "편집 중…");
       })
       .catch((e) => {
@@ -147,7 +153,14 @@ export function mountEditor(cfg) {
   const info = (c) => ({ level: /^H[1-3]$/.test(c.tagName) ? +c.tagName[1] : 0, text: c.textContent });
   // Bullet / number / checklist lines that have sub-lines fold like headings: state outside the text, keys start with "l|".
   const isLineKey = (k) => k.startsWith("l|");
-  const ownText = (li) => [...li.childNodes].filter((n) => !(n.nodeType === 1 && n.matches("ul,ol"))).map((n) => n.textContent).join("").trim().slice(0, 60);
+  const rawOwnText = (li) => [...li.childNodes].filter((n) => !(n.nodeType === 1 && n.matches("ul,ol"))).map((n) => n.textContent).join("").trim();
+  const ownText = (li) => rawOwnText(li).slice(0, 60);
+  // Exact structure of the sub-lines: every line's depth and text as JSON, so line borders count ("ab"+"c" is not "a"+"bc").
+  const listsFingerprint = (lists) => JSON.stringify(lists.map((l) => [...l.querySelectorAll("li")].map((li) => {
+    let depth = 0;
+    for (let up = li.parentElement?.closest("li"); up && l.contains(up); up = up.parentElement?.closest("li")) depth++;
+    return [depth, rawOwnText(li)];
+  })));
   const hashText = (t) => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
   // A fold is tied to the line's own text, its ancestors' texts and a fingerprint of its sub-lines, so reordering same-named
   // parents folds the line it was set on (identical twins cannot be told apart, and folding either one is harmless).
@@ -158,10 +171,11 @@ export function mountEditor(cfg) {
       if (!lists.length) return [];
       const path = [];
       for (let up = li.parentElement?.closest("li"); up; up = up.parentElement?.closest("li")) path.unshift(ownText(up));
-      const base = `l|${path.join("/")}/${ownText(li)}|${hashText(lists.map((l) => l.textContent).join(""))}`;
+      const fp = listsFingerprint(lists);
+      const base = `l|${path.join("/")}/${ownText(li)}|${hashText(fp)}`;
       const n = seen.get(base) || 0;
       seen.set(base, n + 1);
-      return [{ li, lists, key: `${base}|${n}`, count: lists.reduce((sum, l) => sum + l.querySelectorAll("li").length, 0) }];
+      return [{ li, lists, fp, key: `${base}|${n}`, count: lists.reduce((sum, l) => sum + l.querySelectorAll("li").length, 0) }];
     });
   }
   const persistFolds = () => {
@@ -218,6 +232,45 @@ export function mountEditor(cfg) {
       if (!ed.contains(s.anchorNode) || closest(".fold-hid")) { s.removeAllRanges(); s.addRange(r); }
     }
   };
+  // Safety net: the sub-lines of every folded line, as of the last time the user folded, unfolded or loaded. If an edit makes
+  // any of them vanish without having been unfolded (a path the guards missed, e.g. IME composition), it is undone.
+  let hiddenSnap = new Map();
+  const takeSnap = () => {
+    hiddenSnap = new Map();
+    for (const p of lineParents()) if (folded.has(p.key)) hiddenSnap.set(p.fp, (hiddenSnap.get(p.fp) || 0) + 1);
+  };
+  const hiddenLost = () => {
+    if (!hiddenSnap.size) return [];
+    const now = new Map();
+    for (const p of lineParents()) now.set(p.fp, (now.get(p.fp) || 0) + 1);
+    return [...hiddenSnap].filter(([fp, n]) => (now.get(fp) || 0) < n).map(([fp]) => fp);
+  };
+  let goodMd = last;
+  let goodTimer = 0;
+  const noteGood = () => {
+    clearTimeout(goodTimer);
+    goodTimer = setTimeout(() => { if (!composing && !hiddenLost().length) goodMd = htmlToMd(ed); }, 250);
+  };
+  function revertLost(lost) {
+    clearTimeout(goodTimer);
+    clearTimeout(timer);
+    timer = null;
+    loadInto(ed, goodMd ?? last, cfg.fileUrl);
+    noteTables.refresh();
+    markEmpty();
+    applyFolds();
+    for (const p of lineParents()) if (lost.includes(p.fp) && folded.has(p.key)) toggleLine(p.li, false);
+    takeSnap();
+    toast("접힌 하위 줄이 사라지는 변경이라 되돌리고 펼쳤어요. 다시 선택해 편집하세요.", { ms: 5000 });
+    schedule();
+  }
+  function checkHidden() {
+    if (composing) return true; // an IME composition is settled first (compositionend)
+    const lost = hiddenLost();
+    if (!lost.length) { noteGood(); return true; }
+    revertLost(lost);
+    return false;
+  }
   const toggleLine = (li, to) => {
     const k = li.dataset.lk;
     if (!k) return;
@@ -225,6 +278,7 @@ export function mountEditor(cfg) {
     on ? folded.add(k) : folded.delete(k);
     applyFolds();
     persistFolds();
+    takeSnap();
     const s = getSelection();
     if (on && s?.rangeCount && li.querySelector(".li-fold-c") && !ed.contains(s.anchorNode)) return;
     if (on && s?.anchorNode && [...li.querySelectorAll(".li-fold-c")].some((l) => l.contains(s.anchorNode))) {
@@ -253,7 +307,7 @@ export function mountEditor(cfg) {
     const i = ownerHeading(kids().map(info), kids().indexOf(top));
     if (i >= 0) toggleFold(kids()[i], to);
   };
-  if (cfg.foldScope) getFolds(cfg.foldScope).then((s) => { folded = s; applyFolds(); });
+  if (cfg.foldScope) getFolds(cfg.foldScope).then((s) => { folded = s; applyFolds(); takeSnap(); });
 
   const noteTables = bindNoteTables(ed, () => { applyFolds(); schedule(); }, {
     documentMarkdown: cfg.documentMarkdown || (() => htmlToMd(ed)),
@@ -324,8 +378,18 @@ export function mountEditor(cfg) {
   // V-007: OneNote / Word / Outlook / web HTML becomes paragraphs, lists, headings, to-dos, tables and stored pictures
   const notePaste = createNotePaste({ ed, fileUrl: cfg.fileUrl, upload: cfg.upload, noteTables, setStatus, schedule, applyFolds });
   let composing = false; // IME guard: a paste during composition stays plain text
-  ed.addEventListener("compositionstart", () => { composing = true; });
-  ed.addEventListener("compositionend", () => { composing = false; });
+  ed.addEventListener("compositionstart", () => {
+    composing = true;
+    // A selection that reaches folded sub-lines would be replaced by the first composed character, and a composition
+    // cannot be cancelled: fold the selection to its start and unfold, nothing is deleted.
+    const range = selectionRange();
+    const hit = range && !range.collapsed ? foldedLists(range) : [];
+    if (!hit.length) return;
+    getSelection().collapse(range.startContainer, range.startOffset);
+    hit.forEach((l) => toggleLine(l.parentElement, false));
+    toast("접힌 하위 줄이 있어 펼쳤어요. 다시 선택해 편집하세요.", { ms: 4500 });
+  });
+  ed.addEventListener("compositionend", () => { composing = false; queueMicrotask(() => { applyFolds(); checkHidden(); }); });
 
   ed.addEventListener("paste", async (e) => {
     e.preventDefault();
@@ -631,6 +695,7 @@ export function mountEditor(cfg) {
     enterFromItem = null;
     schedule();
     applyFolds();
+    checkHidden();
     if (img) placeBar();
   });
   ed.addEventListener("blur", save);
@@ -658,6 +723,8 @@ export function mountEditor(cfg) {
       hideBar(true);
       markEmpty();
       applyFolds();
+      takeSnap();
+      goodMd = last;
       setStatus("");
     },
     // Take the text another view saved, unless the user is typing here.
