@@ -147,13 +147,18 @@ export function mountEditor(cfg) {
   const info = (c) => ({ level: /^H[1-3]$/.test(c.tagName) ? +c.tagName[1] : 0, text: c.textContent });
   // Bullet / number / checklist lines that have sub-lines fold like headings: state outside the text, keys start with "l|".
   const isLineKey = (k) => k.startsWith("l|");
+  const ownText = (li) => [...li.childNodes].filter((n) => !(n.nodeType === 1 && n.matches("ul,ol"))).map((n) => n.textContent).join("").trim().slice(0, 60);
+  const hashText = (t) => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
+  // A fold is tied to the line's own text, its ancestors' texts and a fingerprint of its sub-lines, so reordering same-named
+  // parents folds the line it was set on (identical twins cannot be told apart, and folding either one is harmless).
   function lineParents() {
     const seen = new Map();
     return [...ed.querySelectorAll("li")].flatMap((li) => {
       const lists = [...li.children].filter((c) => c.matches("ul,ol") && c.querySelector("li"));
       if (!lists.length) return [];
-      const own = [...li.childNodes].filter((n) => !(n.nodeType === 1 && n.matches("ul,ol"))).map((n) => n.textContent).join("").trim().slice(0, 60);
-      const base = `l|${own}`;
+      const path = [];
+      for (let up = li.parentElement?.closest("li"); up; up = up.parentElement?.closest("li")) path.unshift(ownText(up));
+      const base = `l|${path.join("/")}/${ownText(li)}|${hashText(lists.map((l) => l.textContent).join(""))}`;
       const n = seen.get(base) || 0;
       seen.set(base, n + 1);
       return [{ li, lists, key: `${base}|${n}`, count: lists.reduce((sum, l) => sum + l.querySelectorAll("li").length, 0) }];
@@ -516,6 +521,46 @@ export function mountEditor(cfg) {
       toggleFold(t);
     }
   });
+  // An edit that reaches a folded line's hidden sub-lines is not applied: they are unfolded and the user selects again,
+  // so hidden lines are never deleted or replaced unseen (same rule as the journal, V-016).
+  const selectionRange = () => { const sel = getSelection(); return sel?.rangeCount && ed.contains(sel.anchorNode) ? sel.getRangeAt(0) : null; };
+  function foldedLists(range, paragraph = false) {
+    if (!range) return [];
+    const hit = [...ed.querySelectorAll(".li-fold-c")].filter((l) => range.intersectsNode(l));
+    if (paragraph && range.collapsed) { // Enter at the end of a folded line would split the hidden sub-lines off
+      const node = range.startContainer;
+      const li = (node.nodeType === 1 ? node : node.parentElement)?.closest("li[data-lf='1']");
+      if (li && ed.contains(li)) {
+        const after = document.createRange();
+        after.setStart(range.startContainer, range.startOffset);
+        after.setEndAfter(li.lastChild);
+        for (const l of li.querySelectorAll(":scope > .li-fold-c")) if (after.intersectsNode(l) && !hit.includes(l)) hit.push(l);
+      }
+    }
+    return hit;
+  }
+  function guardFolded(e, range, paragraph = false) {
+    const hit = foldedLists(range, paragraph);
+    if (!hit.length) return false;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    hit.forEach((l) => toggleLine(l.parentElement, false));
+    toast("접힌 하위 줄이 있어 펼쳤어요. 다시 선택해 편집하세요.", { ms: 4500 });
+    return true;
+  }
+  ed.addEventListener("beforeinput", (e) => {
+    const t = e.inputType;
+    if (e.isComposing || t === "insertCompositionText" || !/^(delete|insertFromPaste|insertFromDrop|insertReplacementText|insertText|insertLineBreak|insertParagraph|insertFromYank)/.test(t)) return;
+    const target = e.getTargetRanges?.()[0];
+    let range = selectionRange();
+    if (target) {
+      range = document.createRange();
+      range.setStart(target.startContainer, target.startOffset);
+      range.setEnd(target.endContainer, target.endOffset);
+    }
+    guardFolded(e, range, t === "insertParagraph" || t === "insertLineBreak");
+  }, true);
+  for (const type of ["paste", "cut"]) ed.addEventListener(type, (e) => { guardFolded(e, selectionRange()); }, true);
   // the second press of a double click on a line with sub-lines folds it; it must not also select the word (and open the format bar)
   ed.addEventListener("mousedown", (e) => {
     const line = e.detail >= 2 && e.target.closest?.("li");
