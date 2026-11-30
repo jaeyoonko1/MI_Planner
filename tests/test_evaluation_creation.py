@@ -110,6 +110,7 @@ def test_invalid_matrix_has_no_side_effects(env, patch):
 
 def test_page_path_follows_move_and_trash(env):
     client, _, _ = env
+    client.post("/api/pages", json={"title": "남는 트리"})  # a tree always stays (V-025)
     client.post("/api/pages", json={"title": "부모"})
     entry = client.post("/api/evaluations", json=draft(parent="부모")).json()["evaluation"]
     assert client.patch("/api/pages", params={"path": "부모"}, json={"title": "이동"}).status_code == 200

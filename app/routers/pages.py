@@ -6,8 +6,8 @@ from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, model_validator
 
-from app import db, memo, placement
-from app.vault import Vault, content_revision
+from app import db, memo, placement, top_trees
+from app.vault import Vault, VaultError, content_revision
 
 router = APIRouter(prefix="/api/pages")
 
@@ -116,14 +116,48 @@ def get_file(request: Request, path: str, name: str) -> FileResponse:
 
 @router.post("")
 def create_page(request: Request, body: PageCreate) -> dict:
-    return _vault(request).create(body.parent, body.title, body.type)
+    title = body.title
+    if not body.parent.strip("/"):  # a new top-level tree (V-025)
+        conn = db.connect(request.app.state.db_path)
+        try:
+            title = top_trees.check_name(_vault(request), body.title, names=top_trees.display_names(conn))
+        finally:
+            conn.close()
+    return _vault(request).create(body.parent, title, body.type)
+
+
+@router.get("/rename-impact")
+def rename_impact(request: Request, path: str, title: str) -> dict:
+    """What renaming a top-level tree breaks (path links, rules), before the user confirms (V-025)."""
+    if not top_trees.is_top(path):
+        raise VaultError("최상위 트리만 확인할 수 있어요.")
+    vault = _vault(request)
+    conn = db.connect(request.app.state.db_path)
+    try:
+        top_trees.check_name(vault, title, exclude=path, names=top_trees.display_names(conn))
+        return top_trees.rename_impact(vault, conn, path, title)
+    finally:
+        conn.close()
 
 
 @router.patch("")
 def update_page(request: Request, path: str, body: PageUpdate) -> dict:
     vault = _vault(request)
+    title = body.title
+    top = top_trees.is_top(path)
+    if top_trees.is_system(path) and (body.title is not None or body.parent not in (None, "")):
+        raise VaultError("시스템 트리는 폴더 이름과 위치를 바꿀 수 없어요. 이름 변경은 사이드바 표시 이름만 바뀌어요.")
+    if (top and body.title is not None) or (not top and body.parent == "" and body.title is None):
+        conn = db.connect(request.app.state.db_path)
+        try:
+            title = top_trees.check_name(vault, body.title if body.title is not None else path.rsplit("/", 1)[-1],
+                                         exclude=path, names=top_trees.display_names(conn))
+        finally:
+            conn.close()
+        if body.title is None:
+            title = None  # moved to the top level under its own name; the check above only guards the name
     with vault.content_lock():
-        page = vault.update(path, title=body.title, parent=body.parent, order=body.order)
+        page = vault.update(path, title=title, parent=body.parent, order=body.order)
         if page["path"] != path:  # issue links follow the folder (their page identity is task_id anyway)
             _relink(request, lambda c: placement.repoint(c, path, page["path"]))
     return page
@@ -132,6 +166,10 @@ def update_page(request: Request, path: str, body: PageUpdate) -> dict:
 @router.delete("")
 def delete_page(request: Request, path: str) -> dict:
     vault = _vault(request)
+    if top_trees.is_system(path):
+        raise VaultError("시스템 트리는 지울 수 없어요. 일지 자동 생성과 할일 자동 배치가 이 폴더를 써요.")
+    if top_trees.is_top(path) and len(vault.tree()) <= 1:
+        raise VaultError("최상위 트리는 최소 1개 남아야 해요.")
     with vault.content_lock():
         trashed = vault.delete(path)
         _relink(request, lambda c: placement.unlink(c, path))

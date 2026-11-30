@@ -43,10 +43,11 @@ function currentPath() {
 }
 
 let treeData = [];
+let rootTitles = {}; // display names of the system trees (settings.root_titles); folders keep their real names
 let quickInput = null;
 
 function paintTree() {
-  renderTree(treeEl, treeData, { activePath: currentPath(), onAdd: showAddForm, onCreateRoot: createRoot, onMove: movePage, onRename: renamePage, onTrash: trashPage });
+  renderTree(treeEl, treeData, { activePath: currentPath(), rootTitles, onAdd: showAddForm, onCreateRoot: createRoot, onMove: movePage, onRename: renamePage, onRenameDisplay: renameDisplay, onTrash: trashPage });
 }
 
 async function createRoot(title) {
@@ -96,6 +97,21 @@ async function movePage(from, parent, where) {
 // Sidebar context menu (V-010): rename keeps the page's place; trash moves the folder to vault/.trash and offers undo.
 async function renamePage(path, title) {
   try {
+    if (!path.includes("/")) { // a top-level tree: show what the new folder name leaves dangling, then ask (V-025)
+      const impact = await api.renameImpact(path, title);
+      if (impact.links || impact.rules) {
+        const lines = [el("p", "", `‘${impact.title}’ → ‘${impact.new_title}’`)];
+        if (impact.links) {
+          lines.push(el("p", "", `옛 이름이 들어간 [[링크]] ${impact.links}개가 끊겨요. 본문은 자동으로 고치지 않아요.`));
+          const list = el("ul", "");
+          for (const p of impact.pages) list.append(el("li", "", `${p.title} · ${p.count}개`));
+          lines.push(list);
+        }
+        if (impact.rules) lines.push(el("p", "", `페이지 위치 규칙 ${impact.rules}개가 옛 이름을 가리켜요. 규칙은 자동으로 바뀌지 않아요.`));
+        const go = await confirmSheet({ title: "이름을 바꾸면 끊기는 것이 있어요", content: lines, confirmLabel: "이름 바꾸기", danger: true });
+        if (!go) { await refreshTree(); return; }
+      }
+    }
     const page = await api.movePage(path, { title });
     const active = currentPath();
     await refreshTree();
@@ -107,13 +123,37 @@ async function renamePage(path, title) {
   }
 }
 
+// A system tree keeps its folder; only the sidebar name changes (settings.root_titles).
+async function renameDisplay(path, title) {
+  try {
+    const settings = await api.putSetting("root_titles", JSON.stringify({ ...rootTitles, [path]: title }));
+    rootTitles = JSON.parse(settings.root_titles || "{}");
+    paintTree();
+    flash(true, "표시 이름을 바꿨어요");
+  } catch (e) {
+    flash(false, e.message);
+    paintTree();
+  }
+}
+
+const countBelow = (node) => node.children.reduce((n, c) => n + 1 + countBelow(c), 0);
+
 async function trashPage(node) {
   try {
+    if (!node.path.includes("/") && node.children.length) { // a whole tree: say how many pages go with it
+      const go = await confirmSheet({
+        title: `‘${node.title}’ 트리를 휴지통으로 보낼까요?`,
+        content: [el("p", "", `하위 페이지 ${countBelow(node)}개가 함께 휴지통으로 가요. 방금 알림의 되돌리기로 다시 꺼낼 수 있어요.`)],
+        confirmLabel: "휴지통으로 이동",
+        danger: true,
+      });
+      if (!go) return;
+    }
     const { trashed } = await api.deletePage(node.path);
     const active = currentPath();
     await refreshTree();
     if (active && (active === node.path || active.startsWith(node.path + "/"))) location.hash = "#/";
-    const kids = node.children.length ? ` · 하위 ${node.children.length}개 포함` : "";
+    const kids = node.children.length ? ` · 하위 ${countBelow(node)}개 포함` : "";
     toast(`‘${node.title}’ 페이지를 휴지통으로 보냈어요${kids}`, {
       ms: 9000,
       action: { label: "되돌리기", run: async () => {
@@ -128,7 +168,9 @@ async function trashPage(node) {
 }
 
 async function refreshTree() {
-  treeData = await api.tree();
+  const [tree, settings] = await Promise.all([api.tree(), api.settings().catch(() => ({}))]);
+  treeData = tree;
+  try { rootTitles = JSON.parse(settings.root_titles || "{}"); } catch { rootTitles = {}; }
   setWikiPages(treeData);
   paintTree();
 }
@@ -235,7 +277,7 @@ async function renderRoute() {
   const rcp = screen.match(/^rcp(?:\/(\d+))?$/);
   const name = rcp ? "rcp" : doi ? "doi" : plans ? "plans" : ["todos", "today", "evaluations"].includes(screen) ? screen : week ? "week" : struct ? "structure" : isMonth ? "month" : "";
   showScreen(name);
-  setCrumb(screen === "today" ? ["오늘"] : screen === "todos" ? ["할일"] : screen === "evaluations" ? ["평가 현황판"] : plans ? ["MI 정보", "Plan · Step"] : rcp ? ["MI 정보", "RCP 관리"] : doi ? ["MI 정보", "DOI 라이브러리"] : struct ? ["구조", ...(struct[1] ? [struct[1] === "rules" ? "페이지 위치 규칙" : "분류 관리"] : [])] : week ? ["주간 일지"] : path ? path.split("/") : ["홈"]);
+  setCrumb(screen === "today" ? ["오늘"] : screen === "todos" ? ["할일"] : screen === "evaluations" ? ["평가 현황판"] : plans ? ["MI 정보", "Plan · Step"] : rcp ? ["MI 정보", "RCP 관리"] : doi ? ["MI 정보", "DOI 라이브러리"] : struct ? ["구조", ...(struct[1] ? [struct[1] === "rules" ? "페이지 위치 규칙" : "분류 관리"] : [])] : week ? ["주간 일지"] : path ? path.split("/").map((part, i) => (i === 0 && rootTitles[part]) || part) : ["홈"]);
   const fail = (e) => view.replaceChildren(errorState(e.message, route));
   if (screen === "today") {
     return renderToday(viewEl).catch(fail);
@@ -336,7 +378,7 @@ function showAddForm(parent) {
 
 function renderAddForm(parent) {
   const box = el("div", "card");
-  box.append(el("h3", "", parent ? `하위 페이지 추가 — ${parent}` : "최상위 페이지 추가"));
+  box.append(el("h3", "", parent ? `하위 페이지 추가 — ${parent}` : "트리 추가"));
   const input = document.createElement("input");
   input.type = "text";
   input.placeholder = "제목";
@@ -371,7 +413,7 @@ function renderAddForm(parent) {
   input.addEventListener("keydown", (e) => e.key === "Enter" && submit());
   const actions = el("div", "actions");
   actions.append(ok, cancel);
-  box.append(titleField, typeField, err, actions);
+  box.append(titleField, ...(parent ? [typeField] : []), err, actions);
   viewEl.replaceChildren(box);
   input.focus();
 }

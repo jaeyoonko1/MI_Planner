@@ -5,14 +5,14 @@ import json
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
-from app import db
+from app import db, top_trees
 from app.repositories.tasks import TaskError
 
 router = APIRouter(prefix="/api/settings")
 
 # Whitelisted keys with defaults (SPEC section 5 settings table).
 DEFAULTS: dict[str, str] = {"journal_auto_show": "on", "theme": "system", "density": "normal",
-            "memo_folds": "{}", "mos_mapping": "", "plan_mapping": "",
+            "memo_folds": "{}", "root_titles": "{}", "mos_mapping": "", "plan_mapping": "",
             "rcp_enabled": "off", "rcp_write_enabled": "off"}
 # Keys with a closed set of values (D-23 theme, density). Other keys accept any string.
 CHOICES: dict[str, set[str]] = {
@@ -75,6 +75,8 @@ def put_setting(request: Request, key: str, body: SettingIn) -> dict:
             ok = False
         if not ok:
             raise TaskError("접힘 상태 형식이 올바르지 않습니다.", 400)
+    if key == "root_titles":
+        body = SettingIn(value=top_trees.check_display_settings(request.app.state.vault, body.value))
     conn = db.connect(request.app.state.db_path)
     try:
         conn.execute(

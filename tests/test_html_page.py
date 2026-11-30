@@ -65,6 +65,7 @@ def test_html_page_sits_in_tree_with_type_and_issue_link(client) -> None:
 
 
 def test_html_page_trash_removes_state_with_page(client) -> None:
+    client.post("/api/pages", json={"title": "남는 트리"})  # a tree always stays (V-025)
     p = _html_page(client)
     client.put("/api/pages/state", params={"path": p}, json={"state": {"a": 1}})
     assert client.delete("/api/pages", params={"path": p}).status_code == 200

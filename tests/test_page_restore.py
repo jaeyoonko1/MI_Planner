@@ -14,15 +14,17 @@ def client(tmp_path: Path):
 
 
 def test_trash_then_restore_keeps_children_and_place(client) -> None:
+    client.post("/api/pages", json={"parent": "", "title": "남는 트리", "type": "note"})  # a tree always stays (V-025)
     parent = client.post("/api/pages", json={"parent": "", "title": "상위", "type": "note"}).json()
     child = client.post("/api/pages", json={"parent": parent["path"], "title": "하위", "type": "note"}).json()
     client.put("/api/pages", params={"path": child["path"]}, json={"content": "본문 TEST"})
     trashed = client.delete("/api/pages", params={"path": parent["path"]}).json()["trashed"]
-    assert [n["title"] for n in client.get("/api/pages/tree").json()["tree"]] == []
+    assert [n["title"] for n in client.get("/api/pages/tree").json()["tree"]] == ["남는 트리"]
     back = client.post("/api/pages/restore", json={"trashed": trashed, "original": parent["path"]})
     assert back.status_code == 200 and back.json()["path"] == parent["path"]
     tree = client.get("/api/pages/tree").json()["tree"]
-    assert [n["title"] for n in tree] == ["상위"] and [c["title"] for c in tree[0]["children"]] == ["하위"]
+    shown = {n["title"]: n for n in tree}
+    assert set(shown) == {"남는 트리", "상위"} and [c["title"] for c in shown["상위"]["children"]] == ["하위"]
     assert client.get("/api/pages", params={"path": child["path"]}).json()["content"] == "본문 TEST"
 
 

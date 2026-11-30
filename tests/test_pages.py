@@ -25,9 +25,12 @@ def test_create_and_tree(client) -> None:
 
 
 def test_duplicate_title_gets_suffix(client) -> None:
-    client.post("/api/pages", json={"title": "메모"})
-    b = client.post("/api/pages", json={"title": "메모"}).json()
-    assert b["path"] == "메모 (2)"
+    client.post("/api/pages", json={"title": "상위"})
+    client.post("/api/pages", json={"parent": "상위", "title": "메모"})
+    b = client.post("/api/pages", json={"parent": "상위", "title": "메모"}).json()
+    assert b["path"] == "상위/메모 (2)"
+    # a top-level tree name may not repeat (V-025)
+    assert client.post("/api/pages", json={"title": "상위"}).status_code == 400
 
 
 def test_read_write_content(client) -> None:
@@ -121,12 +124,13 @@ def test_cannot_move_into_self(client) -> None:
 
 
 def test_delete_goes_to_trash(client) -> None:
+    client.post("/api/pages", json={"title": "keep"})  # the last top-level tree cannot be deleted (V-025)
     client.post("/api/pages", json={"title": "gone"})
     r = client.delete("/api/pages", params={"path": "gone"})
     trashed = r.json()["trashed"]
     assert trashed.startswith(".trash/")
     assert (client.vault_dir / trashed / "_page.json").is_file()
-    assert client.get("/api/pages/tree").json()["tree"] == []
+    assert [n["path"] for n in client.get("/api/pages/tree").json()["tree"]] == ["keep"]
     assert client.get("/api/pages", params={"path": "gone"}).status_code == 404
 
 

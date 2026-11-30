@@ -1,17 +1,22 @@
-// Sidebar page tree (D-24): six fixed top-level trees, keyboard navigation, drag to move/reorder.
+// Sidebar page tree (D-24, changed by V-025): every top-level tree is listed in its saved order; keyboard navigation, drag to move/reorder.
+// `일지` and `MI 공정업무` are system trees (fixed folder, only a display name); the others can be added, renamed, reordered, trashed.
 // Titles are inserted with textContent (never innerHTML).
 import { icon } from "./icons.js";
 import { registerContext } from "./contextmenu.js";
 
-// The six top-level trees are always visible; a missing one is shown as a ghost row that creates it on click.
-export const ROOTS = [
-  { title: "일지", icon: "cal", color: "var(--cyan)" },
-  { title: "MI 공정업무", icon: "cube", color: "var(--blue)" },
-  { title: "연구 개발", icon: "sparkle", color: "var(--violet)" },
-  { title: "성과", icon: "flag", color: "var(--green)" },
-  { title: "업무 매뉴얼", icon: "doc", color: "var(--yellow)" },
-  { title: "스터디", icon: "book", color: "var(--red)" },
-];
+// A missing system tree is shown as a ghost row that creates it on click.
+export const SYSTEM_ROOTS = ["일지", "MI 공정업무"];
+const ROOT_STYLE = {
+  "일지": { icon: "cal", color: "var(--cyan)" },
+  "MI 공정업무": { icon: "cube", color: "var(--blue)" },
+  "연구 개발": { icon: "sparkle", color: "var(--violet)" },
+  "성과": { icon: "flag", color: "var(--green)" },
+  "업무 매뉴얼": { icon: "doc", color: "var(--yellow)" },
+  "스터디": { icon: "book", color: "var(--red)" },
+};
+const DEFAULT_STYLE = { icon: "doc", color: "var(--muted)" };
+const isRoot = (path) => !path.includes("/");
+const SYSTEM_REASON = "시스템 트리라 지울 수 없어요 (일지 자동 생성과 할일 자동 배치가 이 폴더를 써요)";
 const TYPE_ICON = { note: "note", html: "code", journal: "cal", board: "board", table: "board" };
 
 function loadCollapsed() {
@@ -34,27 +39,20 @@ function saveCollapsed() {
 const toHash = (p) => "#/page/" + p.split("/").map(encodeURIComponent).join("/");
 const repaint = () => document.dispatchEvent(new CustomEvent("tree-changed"));
 
-// opts: { activePath, onAdd(parentPath), onCreateRoot(title), onMove(path, parentPath, index),
-//         onRename(path, title), onTrash(node) }
+// opts: { activePath, rootTitles: {systemTree: displayName}, onAdd(parentPath), onCreateRoot(title), onMove(path, parentPath, index),
+//         onRename(path, title), onRenameDisplay(path, title), onTrash(node) }
 export function renderTree(container, nodes, opts) {
   opts.family = familyOf(nodes);
-  const byTitle = new Map(nodes.map((n) => [n.title, n]));
-  const rootEntries = ROOTS.map((r) => ({ spec: r, node: byTitle.get(r.title) }));
-  const extras = nodes.filter((n) => !ROOTS.some((r) => r.title === n.title));
+  const have = new Set(nodes.map((n) => n.path));
   const ul = list();
   ul.setAttribute("role", "tree");
-  for (const { spec, node } of rootEntries) ul.append(node ? buildNode(node, 1, opts, spec) : ghostRow(spec, opts));
-  if (extras.length) {
-    const label = document.createElement("li");
-    label.className = "rail-label";
-    label.setAttribute("role", "presentation");
-    label.textContent = "기타";
-    ul.append(label);
-    for (const n of extras) ul.append(buildNode(n, 1, opts, null));
-  }
+  for (const title of SYSTEM_ROOTS) if (!have.has(title)) ul.append(ghostRow({ title, ...ROOT_STYLE[title] }, opts));
+  for (const n of nodes) ul.append(buildNode(n, 1, opts, { ...(ROOT_STYLE[n.path] || DEFAULT_STYLE), system: SYSTEM_ROOTS.includes(n.path) }));
   container.replaceChildren(ul);
   initRoving(ul, opts.activePath);
 }
+
+const shownTitle = (n, spec, opts) => (spec?.system && opts.rootTitles?.[n.path]) || n.title;
 
 function list() {
   const ul = document.createElement("ul");
@@ -117,7 +115,8 @@ function buildNode(n, level, opts, spec) {
   row.tabIndex = -1;
   row.dataset.path = n.path;
   row.style.paddingLeft = 4 + (level - 1) * 14 + "px";
-  row.title = n.title;
+  const title = shownTitle(n, spec, opts);
+  row.title = title;
 
   const tw = span("tw" + (isOpen ? " open" : ""), hasKids ? icon("chev") : null);
   tw.addEventListener("click", (e) => { e.stopPropagation(); toggle(n.path, hasKids); });
@@ -130,7 +129,7 @@ function buildNode(n, level, opts, spec) {
   tags.forEach((x) => {
     x.title = x.classList.contains("html") ? "격리 실행되는 HTML 페이지" : x.classList.contains("auto") ? "규칙이 자동으로 만든 폴더" : "이슈 페이지";
   });
-  row.append(tw, ty, span("label", n.title), ...tags, plusButton("하위 페이지 추가", () => opts.onAdd(n.path)));
+  row.append(tw, ty, span("label", title), ...tags, plusButton("하위 페이지 추가", () => opts.onAdd(n.path)));
   row.addEventListener("click", () => { location.hash = toHash(n.path); });
   registerContext(row, () => pageMenu(n, level, spec, row, opts));
   attachDrag(row, n, spec, opts);
@@ -159,46 +158,50 @@ function pageMenu(n, level, spec, row, opts) {
   const next = fam.list[at + 1];
   const parentPath = fam.parent ? fam.parent.path : "";
   const grand = fam.parent ? opts.family.get(fam.parent.path) : null;
-  const fixed = Boolean(spec); // the six top-level trees are never moved, renamed or deleted
+  const root = Boolean(spec); // a top-level tree
+  const system = Boolean(spec?.system);
   const kind = n.type === "journal" ? "일지 페이지" : "";
-  const noDelete = fixed ? "최상위 트리는 지울 수 없어요" : n.type === "journal" ? "일지 페이지는 지울 수 없어요" : n.task_id ? "이슈 페이지는 구조 화면에서 지워요" : n.type === "board" ? "현황판은 평가 화면에서 지워요" : false;
+  const noDelete = system ? SYSTEM_REASON : n.type === "journal" ? "일지 페이지는 지울 수 없어요" : n.task_id ? "이슈 페이지는 구조 화면에서 지워요" : n.type === "board" ? "현황판은 평가 화면에서 지워요" : root && fam.list.length <= 1 ? "최상위 트리는 최소 1개 남아야 해요" : false;
+  const moveItems = root
+    ? [
+      { label: "위로", icon: "arrow-up", disabled: !prev && "맨 위예요", run: () => opts.onMove(n.path, "", { before: true, target: prev.path }) },
+      { label: "아래로", icon: "arrow-down", disabled: !next && "맨 아래예요", run: () => opts.onMove(n.path, "", { before: false, target: next.path }) },
+    ]
+    : [
+      { label: "위로", icon: "arrow-up", disabled: !prev && "맨 위예요", run: () => opts.onMove(n.path, parentPath, { before: true, target: prev.path }) },
+      { label: "아래로", icon: "arrow-down", disabled: !next && "맨 아래예요", run: () => opts.onMove(n.path, parentPath, { before: false, target: next.path }) },
+      { separator: true },
+      { label: "한 단계 바깥으로", icon: "outdent", disabled: !(level >= 3 && grand?.parent) && "상위 트리 안에서만 옮겨요", run: () => opts.onMove(n.path, grand.parent.path, { before: false, target: fam.parent.path }) },
+      { label: "앞 페이지 안으로", icon: "indent", disabled: !prev && "앞에 페이지가 없어요", run: () => opts.onMove(n.path, prev.path, Infinity) },
+    ];
   return [
     [
       { label: "열기", icon: "open", keys: "Enter", run: () => { location.hash = toHash(n.path); } },
       { label: "새 하위 페이지", icon: "page-plus", run: () => opts.onAdd(n.path) },
       n.children.length ? { label: collapsed.has(n.path) ? "펼치기" : "접기", icon: "chev", keys: collapsed.has(n.path) ? "→" : "←", run: () => toggle(n.path, true) } : null,
     ],
-    fixed ? null : [
-      { label: "이름 변경", icon: "edit", disabled: kind ? `${kind}는 이름을 바꿀 수 없어요` : false, run: () => startRename(row, n, opts) },
-      {
-        label: "이동", icon: "move-to",
-        items: [
-          { label: "위로", icon: "arrow-up", disabled: !prev && "맨 위예요", run: () => opts.onMove(n.path, parentPath, { before: true, target: prev.path }) },
-          { label: "아래로", icon: "arrow-down", disabled: !next && "맨 아래예요", run: () => opts.onMove(n.path, parentPath, { before: false, target: next.path }) },
-          { separator: true },
-          { label: "한 단계 바깥으로", icon: "outdent", disabled: !(level >= 3 && grand?.parent) && "상위 트리 안에서만 옮겨요", run: () => opts.onMove(n.path, grand.parent.path, { before: false, target: fam.parent.path }) },
-          { label: "앞 페이지 안으로", icon: "indent", disabled: !prev && "앞에 페이지가 없어요", run: () => opts.onMove(n.path, prev.path, Infinity) },
-        ],
-      },
+    [
+      { label: system ? "표시 이름 바꾸기" : "이름 변경", icon: "edit", disabled: kind ? `${kind}는 이름을 바꿀 수 없어요` : false, run: () => startRename(row, n, opts, spec) },
+      { label: "이동", icon: "move-to", items: moveItems },
     ],
     [
       { label: "경로 복사", icon: "copy", run: () => navigator.clipboard?.writeText(n.path) },
     ],
-    fixed ? null : [
+    [
       { label: "휴지통으로 이동", icon: "trash", danger: true, disabled: noDelete, run: () => opts.onTrash(n) },
     ],
-  ].filter(Boolean);
+  ];
 }
 
 // Rename in place: the label becomes a field; Enter saves, Esc / blur-with-no-change cancels.
-function startRename(row, n, opts) {
+function startRename(row, n, opts, spec) {
   const label = row.querySelector(".label");
   if (!label || row.querySelector(".tree-edit")) return;
   const input = document.createElement("input");
   input.type = "text";
   input.className = "tree-edit";
-  input.value = n.title;
-  input.setAttribute("aria-label", "페이지 이름");
+  input.value = shownTitle(n, spec, opts);
+  input.setAttribute("aria-label", spec?.system ? "표시 이름" : "페이지 이름");
   let done = false;
   const finish = (save) => {
     if (done) return;
@@ -206,7 +209,7 @@ function startRename(row, n, opts) {
     const v = input.value.trim();
     input.replaceWith(label);
     row.focus({ preventScroll: true });
-    if (save && v && v !== n.title) opts.onRename(n.path, v);
+    if (save && v && v !== shownTitle(n, spec, opts)) (spec?.system ? opts.onRenameDisplay : opts.onRename)(n.path, v);
   };
   input.addEventListener("keydown", (e) => {
     e.stopPropagation();
@@ -285,19 +288,27 @@ const clearDrop = () => document.querySelectorAll(".drop-in,.drop-before,.drop-a
 const parentOf = (p) => p.split("/").slice(0, -1).join("/");
 
 function attachDrag(row, n, spec, opts) {
-  if (!spec) {
-    row.draggable = true;
-    row.addEventListener("dragstart", (e) => {
-      drag = n.path;
-      row.classList.add("dragging");
-      e.dataTransfer.effectAllowed = "move";
-      e.dataTransfer.setData("text/plain", n.path);
-    });
-    row.addEventListener("dragend", () => { row.classList.remove("dragging"); clearDrop(); drag = null; });
-  }
+  row.draggable = true;
+  row.addEventListener("dragstart", (e) => {
+    drag = n.path;
+    row.classList.add("dragging");
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", n.path);
+  });
+  row.addEventListener("dragend", () => { row.classList.remove("dragging"); clearDrop(); drag = null; });
+  // A top-level tree only changes its order among the other top-level trees; a page dropped on a tree becomes its child.
+  const zone = (e) => {
+    if (isRoot(drag)) {
+      if (!spec) return null;
+      const r = row.getBoundingClientRect();
+      return e.clientY - r.top < r.height / 2 ? "before" : "after";
+    }
+    return zoneOf(e, row, !spec);
+  };
   row.addEventListener("dragover", (e) => {
     if (!drag || drag === n.path || n.path.startsWith(drag + "/")) return;
-    const z = zoneOf(e, row, !spec); // the six top-level trees accept children only
+    const z = zone(e);
+    if (!z) return;
     e.preventDefault();
     clearDrop();
     row.classList.add("drop-" + z);
@@ -305,8 +316,9 @@ function attachDrag(row, n, spec, opts) {
   row.addEventListener("dragleave", () => row.classList.remove("drop-in", "drop-before", "drop-after"));
   row.addEventListener("drop", (e) => {
     if (!drag) return;
+    const z = zone(e);
+    if (!z) return;
     e.preventDefault();
-    const z = zoneOf(e, row, !spec);
     clearDrop();
     const from = drag;
     drag = null;
