@@ -58,6 +58,8 @@ const FLOW = {
   updated: "2026-11-28",
   phases: [
     { id: "V", name: "VOC (사용자 의견)", goal: "쌓인 의견을 우선순위 1→5 순으로 먼저 처리한다 (docs/VOC.md)", tasks: [
+      { id: "V-024", title: "[버그·우선1] 페이지 노트 불렛 접기·펼치기", tool: "Sonnet", size: "S", done: false,
+        desc: "회귀 아님, 미구현(노트 접기는 제목 전용). 하위가 있는 불렛·할일·번호 줄을 더블클릭/▸▾로 접기, ⋯ n줄 표시, 접힘은 보기 설정에만 저장. 합성 Edge 19건 확인, 독립 리뷰 대기." },
       { id: "V-023", title: "[기능추가·우선2] 일지에서 [[ 링크 (페이지·이슈 연결)", tool: "Sonnet", size: "M", done: false,
         desc: "오늘·주간·월간 일지에서 [[ 후보(페이지+이슈, 최근 2주 우선)로 [[제목]] 삽입 또는 → 할일 #id 연결, 보기 Ctrl+클릭 열기. 합성 Edge 확인, 독립 리뷰 대기. 저장 형식 불변." },
       { id: "V-022", title: "[버그/개선·우선1] 일지 불렛 계층별 모양", tool: "Sonnet", size: "S", done: false,

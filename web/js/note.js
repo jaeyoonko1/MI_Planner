@@ -145,9 +145,25 @@ export function mountEditor(cfg) {
   let folded = new Set();
   const kids = () => [...ed.children];
   const info = (c) => ({ level: /^H[1-3]$/.test(c.tagName) ? +c.tagName[1] : 0, text: c.textContent });
+  // Bullet / number / checklist lines that have sub-lines fold like headings: state outside the text, keys start with "l|".
+  const isLineKey = (k) => k.startsWith("l|");
+  function lineParents() {
+    const seen = new Map();
+    return [...ed.querySelectorAll("li")].flatMap((li) => {
+      const lists = [...li.children].filter((c) => c.matches("ul,ol") && c.querySelector("li"));
+      if (!lists.length) return [];
+      const own = [...li.childNodes].filter((n) => !(n.nodeType === 1 && n.matches("ul,ol"))).map((n) => n.textContent).join("").trim().slice(0, 60);
+      const base = `l|${own}`;
+      const n = seen.get(base) || 0;
+      seen.set(base, n + 1);
+      return [{ li, lists, key: `${base}|${n}`, count: lists.reduce((sum, l) => sum + l.querySelectorAll("li").length, 0) }];
+    });
+  }
   const persistFolds = () => {
     if (!cfg.foldScope) return;
-    folded = pruneFolds(kids().map(info), folded);
+    const live = new Set(lineParents().map((p) => p.key));
+    const heads = pruneFolds(kids().map(info), new Set([...folded].filter((k) => !isLineKey(k))));
+    folded = new Set([...heads, ...[...folded].filter((k) => isLineKey(k) && live.has(k))]);
     setFolds(cfg.foldScope, folded);
   };
   let foldBtn = null;
@@ -166,6 +182,14 @@ export function mountEditor(cfg) {
         delete c.dataset.fk;
       }
     });
+    ed.querySelectorAll("[data-lk]").forEach((li) => { delete li.dataset.lk; delete li.dataset.lf; });
+    ed.querySelectorAll(".li-fold-c").forEach((l) => { l.classList.remove("li-fold-c"); delete l.dataset.n; });
+    for (const { li, lists, key, count } of lineParents()) {
+      const on = folded.has(key);
+      li.dataset.lk = key;
+      li.dataset.lf = on ? "1" : "0";
+      lists.forEach((l) => { l.classList.toggle("li-fold-c", on); if (on) l.dataset.n = String(count); });
+    }
     if (foldBtn) {
       const keys = plan.filter((p) => p.key && p.count);
       foldBtn.hidden = keys.length === 0;
@@ -189,6 +213,23 @@ export function mountEditor(cfg) {
       if (!ed.contains(s.anchorNode) || closest(".fold-hid")) { s.removeAllRanges(); s.addRange(r); }
     }
   };
+  const toggleLine = (li, to) => {
+    const k = li.dataset.lk;
+    if (!k) return;
+    const on = to ?? !folded.has(k);
+    on ? folded.add(k) : folded.delete(k);
+    applyFolds();
+    persistFolds();
+    const s = getSelection();
+    if (on && s?.rangeCount && li.querySelector(".li-fold-c") && !ed.contains(s.anchorNode)) return;
+    if (on && s?.anchorNode && [...li.querySelectorAll(".li-fold-c")].some((l) => l.contains(s.anchorNode))) {
+      const r = document.createRange(); // the caret was in a line that is hidden now: back to the parent line's end
+      r.setStartBefore(li.querySelector(".li-fold-c"));
+      r.collapse(true);
+      s.removeAllRanges();
+      s.addRange(r);
+    }
+  };
   const foldAll = () => {
     const heads = kids().filter((c) => c.dataset.fk);
     const allOn = heads.length && heads.every((h) => h.dataset.fold === "1");
@@ -199,6 +240,8 @@ export function mountEditor(cfg) {
   const foldAtCaret = (to) => {
     const n = getSelection().anchorNode;
     const e = n && (n.nodeType === 3 ? n.parentElement : n);
+    const line = e && ed.contains(e) ? e.closest("li[data-lk]") : null;
+    if (line && ed.contains(line)) { toggleLine(line, to); return; }
     let top = e && ed.contains(e) ? e : null;
     while (top && top.parentElement !== ed) top = top.parentElement;
     if (!top) return;
@@ -467,11 +510,24 @@ export function mountEditor(cfg) {
     if (t.matches("li[data-m]") && e.offsetX >= -24 && e.offsetX < 0) {
       t.dataset.m = t.dataset.m === "x" ? " " : "x";
       schedule();
+    } else if (e.detail <= 1 && t.matches("li[data-lk]") && e.offsetX >= -48 && e.offsetX < -24) {
+      toggleLine(t);
     } else if (e.detail <= 1 && onHeadingChevron(e)) {
       toggleFold(t);
     }
   });
+  // the second press of a double click on a line with sub-lines folds it; it must not also select the word (and open the format bar)
+  ed.addEventListener("mousedown", (e) => {
+    const line = e.detail >= 2 && e.target.closest?.("li");
+    if (line && ed.contains(line) && line.dataset.lk && !e.target.closest("a[data-md],[data-raw]")) e.preventDefault();
+  });
   ed.addEventListener("dblclick", (e) => {
+    const line = e.target.closest?.("li");
+    if (line && ed.contains(line) && line.dataset.lk && !e.target.closest("a[data-md],[data-raw]")) { // a line with sub-lines: fold; others keep word selection
+      e.preventDefault();
+      toggleLine(line);
+      return;
+    }
     const heading = e.target.closest(foldableHeading);
     if (heading?.parentElement !== ed || onHeadingChevron(e)) return;
     e.preventDefault();
