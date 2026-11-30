@@ -232,19 +232,24 @@ export function mountEditor(cfg) {
       if (!ed.contains(s.anchorNode) || closest(".fold-hid")) { s.removeAllRanges(); s.addRange(r); }
     }
   };
-  // Safety net: the sub-lines of every folded line, as of the last time the user folded, unfolded or loaded. If an edit makes
-  // any of them vanish without having been unfolded (a path the guards missed, e.g. IME composition), it is undone.
-  let hiddenSnap = new Map();
+  // Safety net. Its list is rebuilt from the lists that are really hidden on screen (`.li-fold-c`) after every check that
+  // passed, so a fold that came undone (renamed parent, key mismatch) simply drops out. A hidden list is "lost" when it was
+  // removed, or a line it held is gone; extra lines are fine. Nothing here is kept apart from that screen state.
+  const listItems = (list) => [...list.querySelectorAll("li")].map((li) => {
+    let depth = 0;
+    for (let up = li.parentElement?.closest("li"); up && list.contains(up); up = up.parentElement?.closest("li")) depth++;
+    return JSON.stringify([depth, rawOwnText(li)]);
+  });
+  let hiddenSnap = [];
   const takeSnap = () => {
-    hiddenSnap = new Map();
-    for (const p of lineParents()) if (folded.has(p.key)) hiddenSnap.set(p.fp, (hiddenSnap.get(p.fp) || 0) + 1);
+    hiddenSnap = [...ed.querySelectorAll(".li-fold-c")].map((list) => ({ list, items: listItems(list) }));
   };
-  const hiddenLost = () => {
-    if (!hiddenSnap.size) return [];
-    const now = new Map();
-    for (const p of lineParents()) now.set(p.fp, (now.get(p.fp) || 0) + 1);
-    return [...hiddenSnap].filter(([fp, n]) => (now.get(fp) || 0) < n).map(([fp]) => fp);
-  };
+  const hiddenLost = () => hiddenSnap.filter(({ list, items }) => {
+    if (!list.isConnected) return true;
+    const have = new Map();
+    for (const k of listItems(list)) have.set(k, (have.get(k) || 0) + 1);
+    return items.some((k) => { const n = have.get(k) || 0; have.set(k, n - 1); return n <= 0; });
+  });
   let goodMd = last;
   let goodTimer = 0;
   const noteGood = () => {
@@ -255,11 +260,12 @@ export function mountEditor(cfg) {
     clearTimeout(goodTimer);
     clearTimeout(timer);
     timer = null;
+    const gone = new Set(lost.map(({ items }) => JSON.stringify(items)));
     loadInto(ed, goodMd ?? last, cfg.fileUrl);
     noteTables.refresh();
     markEmpty();
     applyFolds();
-    for (const p of lineParents()) if (lost.includes(p.fp) && folded.has(p.key)) toggleLine(p.li, false);
+    for (const p of lineParents()) if (folded.has(p.key) && p.lists.some((l) => gone.has(JSON.stringify(listItems(l))))) toggleLine(p.li, false);
     takeSnap();
     toast("접힌 하위 줄이 사라지는 변경이라 되돌리고 펼쳤어요. 다시 선택해 편집하세요.", { ms: 5000 });
     schedule();
@@ -267,7 +273,7 @@ export function mountEditor(cfg) {
   function checkHidden() {
     if (composing) return true; // an IME composition is settled first (compositionend)
     const lost = hiddenLost();
-    if (!lost.length) { noteGood(); return true; }
+    if (!lost.length) { takeSnap(); noteGood(); return true; }
     revertLost(lost);
     return false;
   }
