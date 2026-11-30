@@ -260,7 +260,7 @@ export function mountLineEditor(host, opts) {
       }
       gutter.contentEditable = "false";
       row.append(gutter);
-      // one fixed marker column for every kind (bullet, box, star, urgent) and every level: levels differ by indent only
+      // one fixed marker column for every kind (bullet, box, star, urgent) and every level: levels differ by indent, and the bullet glyph follows the page (disc, circle, square)
       const mk = el("span", "le-mk");
       if (p.mark) {
         const m = el("button", "le-mark m" + ({ " ": "todo", x: "done", "*": "star", "!": "urgent" })[p.mark]);
@@ -271,7 +271,11 @@ export function mountLineEditor(host, opts) {
         else if (p.mark === "*") m.append(icon("star", true));
         else if (p.mark === "!") m.textContent = "!";
         mk.append(m);
-      } else if (p.bullet) mk.append(el("span", "le-dot"));
+      } else if (p.bullet) {
+        const dot = el("span", "le-dot");
+        dot.dataset.lv = String(Math.min(Math.floor(p.ind / 2), 2)); // same disc / circle / square cycle the page's <ul> uses
+        mk.append(dot);
+      }
       if (/^\d/.test(p.list) && !p.mark) {
         mk.replaceChildren(el("span", "le-number", p.list.trim()));
         mk.classList.add("numbered");

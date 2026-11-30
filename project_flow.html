@@ -58,6 +58,8 @@ const FLOW = {
   updated: "2026-11-28",
   phases: [
     { id: "V", name: "VOC (사용자 의견)", goal: "쌓인 의견을 우선순위 1→5 순으로 먼저 처리한다 (docs/VOC.md)", tasks: [
+      { id: "V-022", title: "[버그/개선·우선1] 일지 불렛 계층별 모양", tool: "Sonnet", size: "S", done: false,
+        desc: "오늘·주간·월간 일지 불렛을 페이지처럼 계층별 ●○■로 표시. 합성 Edge 나란히 확인, 독립 리뷰 대기. 저장 형식 불변." },
       { id: "V-015", title: "[개선·우선1] 업무구조에서 배치에 따른 상위 경로 자동 반영", tool: "Codex", size: "M", done: true,
         desc: "V-011·V-014 후속. 실제 조상 경로를 이슈 계층·공유 상세에 표시하고, 이슈 ID로 하위 가지를 찾는다. 상위 이동·이름 변경·되돌리기와 저장 분류·일지·페이지 연결 보존을 합성 Chromium에서 확인." },
       { id: "V-012", title: "[개선·우선1(추정)] 엑셀 원본 서식·리본 전체 기능·표 기반 그래프", tool: "Codex", size: "L", done: false,

@@ -30,7 +30,7 @@
 .le-view.empty:not(:focus) .le-line { visibility: hidden; }
 .le-line { position: relative; display: flex; align-items: flex-start; gap: 2px; padding-left: calc(var(--d, 0) * var(--le-step)); min-height: 1.65em; line-height: 1.65; }
 .le-line.blank { min-height: .8em; }
-/* indent guides: one hairline per level under each ancestor's marker; levels differ by indent only, never by glyph */
+/* indent guides: one hairline per level under each ancestor's marker; levels differ by indent and by bullet glyph, like a note page */
 .le-line.nested::before { content: ""; position: absolute; top: 0; bottom: 0; left: calc(var(--le-gut) + 2px + var(--le-mk) / 2 - .5px); width: calc(var(--d) * var(--le-step)); pointer-events: none;
   background: repeating-linear-gradient(90deg, var(--le-guide) 0 1px, transparent 1px var(--le-step)); }
 .le-gut { flex: none; width: var(--le-gut); height: 1.65em; display: inline-flex; align-items: center; justify-content: center; }
@@ -43,6 +43,9 @@
 .le-mk { flex: none; width: var(--le-mk); height: 1.65em; display: inline-flex; align-items: center; justify-content: center; }
 .le-mk.numbered { width: auto; min-width: var(--le-mk); font-variant-numeric: tabular-nums; }
 .le-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--dim); opacity: .85; }
+/* V-022: same glyph per level as a note page's nested <ul> (disc, circle, square; deeper levels stay square) */
+.le-dot[data-lv="1"] { background: none; box-sizing: border-box; border: 1.2px solid var(--dim); width: 6px; height: 6px; }
+.le-dot[data-lv="2"] { border-radius: 0; width: 5px; height: 5px; }
 .le-mark { flex: none; width: 17px; height: 17px; padding: 0; border-radius: 5px; border: 1.6px solid var(--check-bd); background: none; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font: 700 11px/1 inherit; transition: transform .1s, background .12s; }
 .le-mark:hover { transform: scale(1.12); }
 .le-mark svg { width: 12px; height: 12px; fill: none; stroke: #fff; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
