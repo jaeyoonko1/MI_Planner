@@ -209,6 +209,13 @@ class Vault:
         content = content_file.read_bytes().decode("utf-8") if content_file.is_file() else ""
         return {"path": self._rel(page), "meta": meta, "content": content}
 
+    def content_mtime(self, rel: str) -> float | None:
+        """Modification time (epoch seconds) of a page's body file, None when it has none."""
+        page = self._dir(rel)
+        meta = self._read_meta(page)
+        path = page / _content_file(meta.get("type", "note"))
+        return path.stat().st_mtime if path.is_file() else None
+
     def write(self, rel: str, content: str, expected: str | None = None, *,
               rollback: ExitStack | None = None, extra_meta: dict[str, Any] | None = None) -> dict[str, Any]:
         # The caller must hold content_lock through the lifetime of a rollback stack.

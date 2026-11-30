@@ -3,10 +3,11 @@ from __future__ import annotations
 import re
 import sqlite3
 import unicodedata
+from datetime import date, datetime, timedelta
 from html.parser import HTMLParser
 from typing import Callable, Iterator
 
-from app import excel_table_search
+from app import excel_table_search, journal
 from app.inline_format import strip_inline
 from app.repositories import tasks
 from app.vault import Vault, VaultError
@@ -193,3 +194,47 @@ def backlinks(vault: Vault, path: str) -> list[dict]:
         if any(resolve(token) == target["path"] for token in _wiki_targets(_body(vault, page["path"]))):
             linked.append({"title": page["title"], "path": page["path"]})
     return sorted(linked, key=lambda page: (_key(page["title"]), _key(page["path"])))
+
+
+def recent_link_pages(vault: Vault, today: date, days: int = 14) -> dict[str, str]:
+    """{page path: ISO date} of pages linked with [[ ]] from a journal day, or whose body changed, in the last `days` days
+    (newest date wins). Only the order of the journal `[[` suggestions uses it."""
+    since = today - timedelta(days=days)
+    pages = [p for p in _pages(vault.tree()) if p["type"] != "html"]
+    by_path = {_key(p["path"]): p["path"] for p in pages}
+    by_title: dict[str, list[str]] = {}
+    for p in pages:
+        by_title.setdefault(_key(p["title"]), []).append(p["path"])
+    found: dict[str, str] = {}
+
+    def note(path: str, when: date) -> None:
+        if when >= since and when.isoformat() > found.get(path, ""):
+            found[path] = when.isoformat()
+
+    month = date(since.year, since.month, 1)
+    while month <= today:
+        label = month.strftime("%Y-%m")
+        if vault.exists(journal.month_path(label)):
+            _, bodies = journal.parse(_body(vault, journal.month_path(label)))
+            for day, text in bodies.items():
+                try:
+                    when = date.fromisoformat(day)
+                except ValueError:
+                    continue
+                if when < since or when > today:
+                    continue
+                for token in _wiki_targets(text):
+                    hits = [by_path[token]] if token in by_path else by_title.get(token, [])
+                    if len(hits) == 1:
+                        note(hits[0], when)
+        month = date(month.year + (month.month == 12), month.month % 12 + 1, 1)
+    for p in pages:
+        if p["auto"] or p["type"] == "journal" or p["path"] == journal.JOURNAL_ROOT or p["path"].startswith(journal.JOURNAL_ROOT + "/"):
+            continue
+        try:
+            stamp = vault.content_mtime(p["path"])
+        except (VaultError, OSError):
+            continue
+        if stamp is not None:
+            note(p["path"], datetime.fromtimestamp(stamp).date())
+    return found

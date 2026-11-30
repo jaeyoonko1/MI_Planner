@@ -12,6 +12,8 @@ import { KEYS, tip } from "./note-format-core.js";
 import { readJournalSelection, placeJournalSelection } from "./lineeditor-selection.js";
 import { isMenuOpen, registerContext, textGroup } from "./contextmenu.js";
 import { toast } from "./toast.js";
+import { bindJournalSuggest } from "./journal-suggest.js";
+import { bindWikiLinkView } from "./wikilinks.js";
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -145,6 +147,7 @@ export function mountLineEditor(host, opts) {
   let closeSheet = null;
   const cleanups = [];
   let composition = null;
+  let suggest = null; // `[[` page / issue suggestions (V-023)
   let fmt = null; // inline formatting chips of the full bar or of the strip under a day cell
   const emit = (kind, msg) => { if (!closeSheet) opts.onState?.(kind, msg); };
 
@@ -665,6 +668,7 @@ export function mountLineEditor(host, opts) {
 
   // -- inline formatting chips (V-003): the note toolbar's presets and shortcuts, as toggle chips (D-12)
   function fmtSync() {
+    suggest?.update();
     if (!fmt) return;
     const st = stateOf();
     fmt.sync(st ? styleAt(st) : null);
@@ -838,6 +842,16 @@ export function mountLineEditor(host, opts) {
     return groups;
   }
   cleanups.push(registerContext(host, menuGroups));
+
+  // -- `[[` links (V-023): suggestions while editing, highlight and Ctrl+click in every mode; the stored text stays plain Markdown
+  suggest = bindJournalSuggest(view, host, {
+    value: () => value,
+    state: stateOf,
+    composing: () => !!composition,
+    commit: (next, before) => commit(next, before),
+    notify: (message) => (opts.sheet ? emit("error", message) : toast(message, { ms: 4500 })),
+  });
+  cleanups.push(() => suggest.destroy(), bindWikiLinkView(view));
 
   // -- expand side sheet (double click)
   function openSheet(caret) {

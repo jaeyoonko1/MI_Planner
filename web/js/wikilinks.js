@@ -66,6 +66,58 @@ function textRange(node, start, end) {
   return range;
 }
 
+// ---- shared with the journal line editor (V-023): same catalog, same [[title]] / [[folder/page]] reference rule ----
+export const wikiReference = reference;
+export const wikiKey = key;
+/** Pages a `[[` suggestion may offer (generated pages, journal months and unusable titles are left out). */
+export function wikiPages() {
+  return pages.filter(page => !page.auto && page.type !== "journal" && page.path !== "일지" && !page.path.startsWith("일지/") && !/[\[\]\r\n]/.test(reference(page)));
+}
+
+/** Highlights resolvable [[links]] in a view and opens them with Ctrl+click, without touching its DOM. */
+export function bindWikiLinkView(view) {
+  const ranges = [];
+  let frame = 0;
+  const paint = () => {
+    frame = 0;
+    if (!globalThis.CSS?.highlights || !globalThis.Highlight) return;
+    if (!CSS.highlights.has(HIGHLIGHT)) CSS.highlights.set(HIGHLIGHT, new Highlight());
+    const group = CSS.highlights.get(HIGHLIGHT);
+    for (const range of ranges.splice(0)) group.delete(range);
+    const walker = document.createTreeWalker(view, NodeFilter.SHOW_TEXT);
+    for (let node; (node = walker.nextNode());) {
+      for (const match of linkSpans(node)) {
+        const range = textRange(node, match.start, match.end);
+        ranges.push(range);
+        group.add(range);
+      }
+    }
+  };
+  const enqueue = () => { if (!frame) frame = requestAnimationFrame(paint); };
+  const onClick = (event) => {
+    if (!(event.ctrlKey || event.metaKey)) return;
+    const caret = document.caretRangeFromPoint?.(event.clientX, event.clientY);
+    const hit = caret && linkSpans(caret.startContainer)
+      .find(({ start, end }) => caret.startOffset >= start && caret.startOffset <= end);
+    if (!hit || !view.contains(caret.startContainer)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    location.hash = pageHash(hit.page.path);
+  };
+  view.addEventListener("click", onClick, true);
+  document.addEventListener("wiki-catalog", enqueue);
+  const observer = new MutationObserver(enqueue);
+  observer.observe(view, { subtree: true, characterData: true, childList: true });
+  enqueue();
+  return () => {
+    cancelAnimationFrame(frame);
+    for (const range of ranges) globalThis.CSS?.highlights?.get(HIGHLIGHT)?.delete(range);
+    view.removeEventListener("click", onClick, true);
+    document.removeEventListener("wiki-catalog", enqueue);
+    observer.disconnect();
+  };
+}
+
 export function bindWikiEditor(editor, host) {
   const popup = document.createElement("div");
   popup.className = "wiki-suggest";

@@ -153,3 +153,25 @@ def test_excel_search_skips_invalid_unsupported_and_ambiguous_tables(tmp_path: P
             assert [item["id"] for item in result["tasks"]] == [task["id"]]
             assert [item["id"] for item in client.get("/api/todos", params={"q": marker}).json()["items"]] == [task["id"]]
         assert client.get("/api/search/backlinks", params={"path": target_path}).json() == {"pages": []}
+
+
+def test_journal_day_with_wiki_link_is_a_backlink_and_recent_links_rank_pages(tmp_path: Path) -> None:
+    """V-023: a `[[page]]` typed in a journal day shows up in the page's backlinks and in the recent-links list."""
+    from datetime import date, timedelta
+
+    today = date.today()
+    old = today - timedelta(days=40)
+    with TestClient(create_app(tmp_path / "db.sqlite", tmp_path / "vault")) as client:
+        target = _page(client, "평가A")
+        other = _page(client, "평가B")
+        stale = _page(client, "오래된 문서")
+        for day, text in ((today, "- 계획 [[평가A]]"), (old, "- 예전 [[오래된 문서]]")):
+            month, dd = day.isoformat()[:7], day.day
+            assert client.put(f"/api/journal/{month}/{dd}", json={"content": text}).status_code == 200
+        backlinks = client.get("/api/search/backlinks", params={"path": target}).json()["pages"]
+        assert [p["path"] for p in backlinks] == [f"일지/{today.year}/{today.isoformat()[:7]}"]
+        recent = client.get("/api/search/recent-links").json()["pages"]
+        assert recent[target] == today.isoformat()
+        assert other in recent  # edited today
+        # the 40-day-old journal link does not count, and the page itself was only created a moment ago
+        assert recent[stale] == today.isoformat() and not any(p.startswith("일지/") for p in recent)

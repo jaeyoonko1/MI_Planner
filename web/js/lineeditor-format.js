@@ -236,6 +236,11 @@ const lineBounds = (v, s, e) => {
   return [a, b];
 };
 
+/** Plain text as a line body: characters that would read as markup are escaped, so it shows exactly as written. */
+export function escapePlain(text) {
+  return serialize(text.split("").map((ch) => ({ ch, st: { ...EMPTY } }))).text;
+}
+
 /** Splits a raw line into {head (indent/bullet/mark), body, tail (task link)}. */
 export function splitLine(raw) {
   const p = parseLine(raw);

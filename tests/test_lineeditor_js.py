@@ -201,3 +201,13 @@ def test_lineeditor_paste_cases():
         capture_output=True, text=True, encoding="utf-8", timeout=60,
     )
     assert res.returncode == 0, res.stdout + res.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_journal_suggest_cases():
+    """V-023: `[[` trigger, page + issue ranking and the linked issue line (web/test/run_journal_suggest.mjs)."""
+    res = subprocess.run(
+        ["node", str(ROOT / "web" / "test" / "run_journal_suggest.mjs")],
+        capture_output=True, text=True, encoding="utf-8", timeout=60,
+    )
+    assert res.returncode == 0, res.stdout + res.stderr

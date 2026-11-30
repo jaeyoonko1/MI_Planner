@@ -37,6 +37,7 @@ export const api = {
     const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== "" && v != null && v !== false));
     return request("GET", `/api/todos?${qs}`);
   },
+  recentLinkPages: () => request("GET", "/api/search/recent-links").then((d) => d.pages),
   getTodo: (id) => request("GET", `/api/todos/${id}`),
   todoFields: () => request("GET", "/api/todos/fields?include_archived=false").then((d) => d.items),
   fieldsAll: () => request("GET", "/api/todos/fields?include_archived=true").then((d) => d.items),

@@ -1,5 +1,10 @@
 # WORKLOG
 
+## 2026-11-30 · 개발자 소넷 · V-023 일지 [[ 링크
+- 한 일. 오늘·주간·월간 일지에서 `[[`로 페이지·이슈 후보를 띄운다(`web/js/journal-suggest.js`, 최근 2주 우선은 `GET /api/search/recent-links`). 페이지는 `[[제목]]`/`[[폴더/페이지]]`, 이슈는 기존 ` → 할일 #id` 줄로 연결한다. 보기에서 링크를 강조하고 Ctrl+클릭으로 연다(`wikilinks.js` 재사용). 저장 형식은 그대로다.
+- 테스트. pytest 전체, `web/test/run_journal_suggest.mjs`, 합성 Edge 44건(세 화면).
+- 미실행. 실제 한·영 입력 로캘·물리 IME, 독립 리뷰, push.
+
 ## 2026-11-30 · 개발자 소넷 · V-022 일지 불렛 계층별 모양
 - 한 일. 오늘·주간·월간 일지의 불렛 점에 들여쓰기 단계를 주고 페이지처럼 ●○■로 그린다(`web/js/lineeditor.js`, `web/css/lineeditor.css`). 저장 형식과 다른 동작은 바꾸지 않았다.
 - 테스트. `python -m pytest -q` 489건 통과(Python 3.12 가상환경). 합성 데이터 Edge 헤드리스로 페이지와 일지(보기·편집) 나란히 확인.

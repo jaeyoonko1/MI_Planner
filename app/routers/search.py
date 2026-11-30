@@ -1,3 +1,4 @@
+from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -21,3 +22,9 @@ def find(
 @router.get("/backlinks")
 def backlinks(request: Request, path: Annotated[str, Query(min_length=1)]) -> dict:
     return {"pages": search.backlinks(request.app.state.vault, path)}
+
+
+@router.get("/recent-links")
+def recent_links(request: Request) -> dict:
+    """Pages linked from a journal day or edited in the last two weeks (orders the journal `[[` suggestions)."""
+    return {"pages": search.recent_link_pages(request.app.state.vault, date.today())}
