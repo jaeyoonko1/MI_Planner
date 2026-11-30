@@ -1,6 +1,6 @@
 // Candidate Markdown storage for editable Excel tables. Unknown blocks stay in the Markdown source.
 import { joinBlocks, segment } from "./mdblocks.js";
-import { clipboardTableText, parseClipboardTable } from "./note-table-model.js";
+import { clipboardTableText, compareTableValues, parseClipboardTable } from "./note-table-model.js";
 import { isExcelDimension, isExcelFillPattern, isExcelNumber, isExcelStyle } from "./paste-excel.js";
 
 const OPEN = /^(`{3,}|~{3,})mi-excel-table[ \t]*$/;
@@ -200,6 +200,83 @@ export function reorderExcelRows(table, rowIds) {
     }
   }
   return { ...table, rows };
+}
+
+/** Sort body rows by the selected column, keeping the first row and stable row IDs. */
+export function sortExcelRows(table, column, direction) {
+  if (!isSupported(table) || !table.columns.includes(column) || (direction !== 1 && direction !== -1)) return null;
+  const index = table.columns.indexOf(column);
+  const sortValue = row => {
+    const cell = row.cells[index];
+    return cell?.value?.type === "number" ? cell.value.raw : cell?.displayText ?? "";
+  };
+  const rows = table.rows.slice(1).sort((a, b) => compareTableValues(sortValue(a), sortValue(b), direction));
+  if (rows.every((row, index) => row === table.rows[index + 1])) return table;
+  return reorderExcelRows(table, [table.rows[0].id, ...rows.map(row => row.id)]);
+}
+
+/** Insert or remove a contiguous band, leaving surviving row and column IDs in place. */
+export function resizeExcelAxis(table, { axis, index, count, ids }) {
+  if ((axis !== "row" && axis !== "column") || !isSupported(table)) return { error: "invalid" };
+  const byRow = axis === "row";
+  const inserting = ids !== undefined;
+  const oldIds = byRow ? table.rows.map(row => row.id) : table.columns;
+  if (!Number.isInteger(index) || !Number.isInteger(count) || count < 1 || index < 0
+    || index + (inserting ? 0 : count) > oldIds.length) return { error: "invalid" };
+  const length = oldIds.length + (inserting ? count : -count);
+  if (length === 0) return { error: "last" };
+  if (!validSize(byRow ? length : table.rows.length, byRow ? table.columns.length : length)) {
+    return { error: "limit" };
+  }
+  if (inserting && (!Array.isArray(ids) || ids.length !== count
+    || ![...ids].every(isExcelTableId) || new Set([...oldIds, ...ids]).size !== length)) {
+    return { error: "invalid" };
+  }
+
+  const spanKey = byRow ? "rowSpan" : "colSpan";
+  const rows = [];
+  for (const [y, row] of table.rows.entries()) {
+    const cells = [...row.cells];
+    for (const [x, cell] of cells.entries()) {
+      if (!cell) continue;
+      const start = byRow ? y : x;
+      const span = cell[spanKey] ?? 1;
+      const end = start + span;
+      if (inserting && start < index && index < end) {
+        cells[x] = { ...cell, [spanKey]: span + count };
+      } else if (!inserting && start < index + count && index < end
+        && (start < index || end > index + count)) {
+        return { error: "merge" };
+      }
+    }
+    if (!byRow) cells.splice(index, inserting ? 0 : count, ...Array(inserting ? count : 0).fill(null));
+    rows.push({ ...row, cells });
+  }
+
+  const result = { ...table, rows };
+  if (byRow) {
+    const added = inserting ? ids.map(id => ({ id, cells: Array(table.columns.length).fill(null) })) : [];
+    rows.splice(index, inserting ? 0 : count, ...added);
+  } else {
+    const columns = [...table.columns];
+    columns.splice(index, inserting ? 0 : count, ...(ids ?? []));
+    result.columns = columns;
+    if (table.columnWidths) {
+      const widths = { ...table.columnWidths };
+      if (inserting) {
+        const near = Math.min(index, oldIds.length - 1);
+        const neighbor = [oldIds[near], oldIds[near - 1]]
+          .find(id => id !== undefined && Object.hasOwn(widths, id));
+        if (neighbor !== undefined) {
+          for (const id of ids) widths[id] = widths[neighbor];
+        }
+      } else {
+        for (const id of oldIds.slice(index, index + count)) delete widths[id];
+      }
+      result.columnWidths = widths;
+    }
+  }
+  return serializeExcelTable(result) === null ? { error: "limit" } : { table: result };
 }
 
 function withCellValue(cell, displayText, value) {

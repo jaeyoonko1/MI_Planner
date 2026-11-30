@@ -232,18 +232,18 @@ export function toggleTableHeader(table) {
 const collator = new Intl.Collator("ko", { numeric: true, sensitivity: "base" });
 const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
 
+export function compareTableValues(first, second, direction) {
+  if (!first || !second) return Number(!first) - Number(!second);
+  const firstNumber = NUMBER.test(first) && Number.isFinite(Number(first));
+  const secondNumber = NUMBER.test(second) && Number.isFinite(Number(second));
+  if (firstNumber && secondNumber) return (Number(first) - Number(second)) * direction;
+  if (firstNumber !== secondNumber) return (Number(secondNumber) - Number(firstNumber)) * direction;
+  return collator.compare(first, second) * direction;
+}
+
 export function sortTableRows(table, column, direction, read = cellText) {
   const previous = table.rows.slice(1);
-  const ordered = [...previous].sort((a, b) => {
-    const first = read(a.cells[column]);
-    const second = read(b.cells[column]);
-    if (!first || !second) return Number(!first) - Number(!second);
-    const firstNumber = NUMBER.test(first) && Number.isFinite(Number(first));
-    const secondNumber = NUMBER.test(second) && Number.isFinite(Number(second));
-    if (firstNumber && secondNumber) return (Number(first) - Number(second)) * direction;
-    if (firstNumber !== secondNumber) return (Number(secondNumber) - Number(firstNumber)) * direction;
-    return collator.compare(first, second) * direction;
-  });
+  const ordered = [...previous].sort((a, b) => compareTableValues(read(a.cells[column]), read(b.cells[column]), direction));
   if (ordered.every((row, index) => row === previous[index])) return false;
   table.rows.splice(1, previous.length, ...ordered);
   return true;

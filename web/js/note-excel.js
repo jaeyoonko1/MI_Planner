@@ -1,6 +1,6 @@
 import {
   clearExcelRange, copyExcelRange, editExcelCell, EXCEL_RANGE_TYPE, fillExcelRange,
-  pasteCopiedExcelRange, pasteExcelRange, pasteExcelTextRange, readExcelTable, replaceExcelTable,
+  pasteCopiedExcelRange, pasteExcelRange, pasteExcelTextRange, readExcelTable, replaceExcelTable, resizeExcelAxis, sortExcelRows,
 } from "./excel-table-block.js";
 import { registerContext } from "./contextmenu.js";
 import { mdToHtml } from "./mdconv.js";
@@ -13,10 +13,33 @@ const directions = {
   ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
 };
 
+const structureCommands = [
+  [
+    { key: "ArrowUp", hint: "↑", label: "위에 행 삽입", icon: "row-above", axis: "row", side: "before" },
+    { key: "ArrowDown", hint: "↓", label: "아래에 행 삽입", icon: "row-below", axis: "row", side: "after" },
+    { key: "Delete", hint: "Delete", label: "행 삭제", icon: "trash", axis: "row" },
+  ],
+  [
+    { key: "ArrowLeft", hint: "←", label: "왼쪽에 열 삽입", icon: "col-left", axis: "column", side: "before" },
+    { key: "ArrowRight", hint: "→", label: "오른쪽에 열 삽입", icon: "col-right", axis: "column", side: "after" },
+    { key: "Backspace", hint: "Backspace", label: "열 삭제", icon: "trash", axis: "column" },
+  ],
+];
+
 function cellBounds(cell) {
   const r0 = cell.parentElement.rowIndex;
   const c0 = Number(cell.dataset.excelX);
   return { r0, c0, r1: r0 + cell.rowSpan - 1, c1: c0 + cell.colSpan - 1 };
+}
+
+function gridCellAt(table, row, column) {
+  for (let r = row; r >= 0; r--) {
+    for (const cell of table.rows[r].cells) {
+      const left = Number(cell.dataset.excelX);
+      if (left <= column && column < left + cell.colSpan && row < r + cell.rowSpan) return cell;
+    }
+  }
+  return null;
 }
 
 const intersects = (a, b) => a.r0 <= b.r1 && a.r1 >= b.r0 && a.c0 <= b.c1 && a.c1 >= b.c0;
@@ -145,7 +168,7 @@ export function mountNoteExcel(block, { documentMarkdown, changed }) {
     painted = selected;
   }
 
-  function show(source, { position, range = false, start = position, layout = false }, focus = true) {
+  function show(source, { position, range = false, start = position, layout = false, coords }, focus = true) {
     const template = document.createElement("template");
     template.innerHTML = mdToHtml(source);
     const selector = selectorFor(position);
@@ -178,7 +201,8 @@ export function mountNoteExcel(block, { documentMarkdown, changed }) {
     fitExcelText(range || layout ? table : table.querySelector(selector));
     block.querySelector(":scope > pre > code").textContent = template.content.querySelector("pre > code").textContent;
     block.dataset.src = source;
-    if (range || layout || focus) select(table.querySelector(selector), focus, table.querySelector(selectorFor(start)));
+    if (coords) select(gridCellAt(table, ...coords), focus);
+    else if (range || layout || focus) select(table.querySelector(selector), focus, table.querySelector(selectorFor(start)));
     changed();
   }
 
@@ -195,7 +219,54 @@ export function mountNoteExcel(block, { documentMarkdown, changed }) {
     if (!entry || block.dataset.src !== expected || !readExcelTable(documentMarkdown(), id)) return;
     from.pop();
     to.push(entry);
-    show(reverse ? entry.before : entry.after, entry);
+    show(reverse ? entry.before : entry.after, reverse ? { ...entry, coords: null } : entry);
+  }
+
+  function editStructure({ axis, side }) {
+    const table = readExcelTable(documentMarkdown(), id);
+    if (!table || field) return;
+    const byRow = axis === "row";
+    const { r0, r1, c0, c1 } = selection;
+    const first = byRow ? r0 : c0;
+    const last = byRow ? r1 : c1;
+    const index = side === "after" ? last + 1 : first;
+    const count = last - first + 1;
+    const ids = side ? Array.from({ length: count }, () => crypto.randomUUID()) : undefined;
+    const result = resizeExcelAxis(table, { axis, index, count, ids });
+    const before = block.dataset.src;
+    const after = result.table && replaceExcelTable(before, id, result.table);
+    if (!after) {
+      const message = {
+        last: "표에는 행과 열이 하나 이상 있어야 해요.",
+        merge: "병합 셀에 걸친 행이나 열을 모두 선택해 주세요.",
+        limit: "표의 크기 한도를 넘었어요.",
+      }[result.error] ?? "행이나 열 변경을 저장할 수 없어요.";
+      toast(message, { error: true });
+      return;
+    }
+    const bounds = cellBounds(active);
+    const coords = byRow ? [Math.min(index, result.table.rows.length - 1), bounds.c0]
+      : [bounds.r0, Math.min(index, result.table.columns.length - 1)];
+    remember({ before, after, position: location(active), start: location(anchor), layout: true, coords });
+  }
+
+  function sortRows(column, direction) {
+    const table = readExcelTable(documentMarkdown(), id);
+    if (!table || field) return;
+    const sorted = sortExcelRows(table, table.columns[column], direction);
+    if (!sorted) {
+      toast("정렬하면 세로 병합 셀이 나뉘어요. 병합을 확인해 주세요.", { error: true });
+      return;
+    }
+    if (sorted === table) return;
+    const before = block.dataset.src;
+    const after = replaceExcelTable(before, id, sorted);
+    if (!after) {
+      toast("정렬한 표를 저장할 수 없어요.", { error: true });
+      return;
+    }
+    // Keep the same active cell, and collapse the selection because sorted rows can separate it.
+    remember({ before, after, position: location(active), range: true });
   }
 
   function autoFitColumns() {
@@ -364,7 +435,20 @@ export function mountNoteExcel(block, { documentMarkdown, changed }) {
     const cell = target.closest("td[data-excel-row]");
     if (!cell || field || !block.hasAttribute("data-excel-visible")) return null;
     if (!intersects(selection, cellBounds(cell))) select(cell);
-    return [[{ label: "열 너비 자동 맞춤", run: autoFitColumns }]];
+    const groups = structureCommands.map(group => group.map(command => ({
+      label: command.label, icon: command.icon, keys: "Alt+Shift+" + command.hint,
+      danger: !command.side, run: () => editStructure(command),
+    })));
+    const column = cellBounds(cell).c0;
+    const sort = {
+      label: `${column + 1}열 정렬 · 첫 행 고정`, icon: "sort-asc",
+      disabled: grid().rows.length < 3 && "정렬할 본문 행이 부족해요",
+      items: [
+        { label: "오름차순", icon: "sort-asc", run: () => sortRows(column, 1) },
+        { label: "내림차순", icon: "sort-desc", run: () => sortRows(column, -1) },
+      ],
+    };
+    return [[{ label: "열 너비 자동 맞춤", run: autoFitColumns }, sort], ...groups];
   });
   block.addEventListener("focusin", event => {
     if (event.target !== active && event.target.matches("td[data-excel-row]")) select(event.target, false);
@@ -501,8 +585,17 @@ export function mountNoteExcel(block, { documentMarkdown, changed }) {
     const cell = event.target.closest("td[data-excel-row]");
     if (!cell || !block.hasAttribute("data-excel-visible")) return;
     event.stopPropagation();
-    if (event.isComposing || event.keyCode === 229 || event.altKey) return;
+    if (event.isComposing || event.keyCode === 229) return;
     const mod = event.ctrlKey || event.metaKey;
+    if (event.altKey) {
+      const command = event.shiftKey && !mod && !field && structureCommands.flat()
+        .find(item => item.key === event.key);
+      if (command) {
+        event.preventDefault();
+        editStructure(command);
+      }
+      return;
+    }
     const key = event.key.toLowerCase();
     const fill = mod && !event.shiftKey && (key === "d" || key === "r");
     if (mod && !fill) return;
@@ -537,15 +630,10 @@ export function mountNoteExcel(block, { documentMarkdown, changed }) {
       const [dx, dy] = directions[event.key];
       const x = Number(cell.dataset.excelX) + dx * (dx > 0 ? cell.colSpan : 1);
       const y = cell.parentElement.rowIndex + dy * (dy > 0 ? cell.rowSpan : 1);
-      const rows = grid().rows;
-      if (x < 0 || y < 0 || y >= rows.length) return;
-      for (let r = y; r >= 0; r--) {
-        const target = [...rows[r].cells].find(candidate => {
-          const left = Number(candidate.dataset.excelX);
-          return left <= x && x < left + candidate.colSpan && y < r + candidate.rowSpan;
-        });
-        if (target) { select(target, true, event.shiftKey ? anchor : target); break; }
-      }
+      const table = grid();
+      if (x < 0 || y < 0 || y >= table.rows.length) return;
+      const target = gridCellAt(table, y, x);
+      if (target) select(target, true, event.shiftKey ? anchor : target);
     }
   });
 }

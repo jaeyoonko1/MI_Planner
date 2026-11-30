@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import {
   clearExcelRange, copyExcelRange, copyExcelTable, editExcelCell, fillExcelRange, pasteCopiedExcelRange,
-  pasteExcelRange, pasteExcelTextRange, readExcelTable, reorderExcelRows, replaceExcelTable, serializeExcelTable,
+  pasteExcelRange, pasteExcelTextRange, readExcelTable, reorderExcelRows, replaceExcelTable, resizeExcelAxis, serializeExcelTable, sortExcelRows,
 } from "../js/excel-table-block.js";
+import { readExcelChartData } from "../js/excel-chart-data.js";
 import { joinBlocks, segment } from "../js/mdblocks.js";
 import { planPaste } from "../js/paste-doc.js";
 
@@ -37,6 +38,43 @@ assert.equal(formatted.richText[0][0].text, "검사");
 assert.equal(clearExcelRange(clearedSelection, clearSelection), clearedSelection, "repeated Delete records no change");
 assert.equal(clearExcelRange(table, { ...clearSelection, r1: 2 }), null);
 assert.equal(clearExcelRange(table, { r0: 0, r1: 0, c0: 1, c1: 1 }), table, "covered coordinate has no extra value");
+
+const chartSource = { tableId: table.id, xColumnId: "lot", yColumnIds: ["rate"], rowIds: ["sample"], xAxis: "category" };
+const chartData = readExcelChartData(source, chartSource);
+const insert = (table, axis, index, ...ids) => resizeExcelAxis(table, { axis, index, count: ids.length, ids });
+const remove = (table, axis, index, count = 1) => resizeExcelAxis(table, { axis, index, count });
+const expanded = insert({ ...table, columnWidths: { rate: "85px" } }, "column", 1, "new-col").table;
+assert.deepEqual(expanded.columns, ["lot", "new-col", "rate"]);
+assert.deepEqual(expanded.columnWidths, { "new-col": "85px", rate: "85px" });
+const sparseWidths = { ...table, columns: ["lot", "constructor"], columnWidths: { lot: "70px" } };
+assert.deepEqual(insert(sparseWidths, "column", 1, "extra").table?.columnWidths, { lot: "70px", extra: "70px" });
+assert.deepEqual(expanded.rows[0].cells, [{ ...table.rows[0].cells[0], colSpan: 3 }, null, null]);
+assert.deepEqual(readExcelChartData(serializeExcelTable(expanded), chartSource), chartData);
+assert.deepEqual(remove(expanded, "column", 1), { error: "merge" });
+assert.deepEqual(remove(expanded, "column", 0, 3), { error: "last" });
+const withRow = insert(expanded, "row", 1, "new-row").table;
+assert.deepEqual(withRow.rows[1], { id: "new-row", cells: [null, null, null] });
+const withoutSample = remove(withRow, "row", 2).table;
+assert.equal(readExcelChartData(serializeExcelTable(withoutSample), chartSource).status, "missing-reference");
+assert.deepEqual(readExcelChartData(serializeExcelTable(withRow), chartSource), chartData);
+const withMargin = insert(withRow, "column", 0, "margin").table;
+const withoutSeries = remove(withMargin, "column", 1, 3).table;
+assert.deepEqual(withoutSeries.columns, ["margin"]);
+assert.deepEqual(withoutSeries.columnWidths, {});
+assert.equal(readExcelChartData(serializeExcelTable(withoutSeries), chartSource).status, "missing-reference");
+const vertical = { ...table, rows: [
+  { id: "top", height: "30px", cells: [{ ...text("anchor"), rowSpan: 2 }, null] },
+  { id: "lower", cells: [null, text("other")] },
+  { id: "end", cells: [null, null] },
+] };
+const taller = insert(vertical, "row", 1, "new-row").table;
+assert.equal(taller.rows[0].cells[0].rowSpan, 3);
+assert.equal(taller.rows[0].height, "30px");
+assert.deepEqual(remove(taller, "row", 0, 2), { error: "merge" });
+assert.deepEqual(remove(taller, "row", 0, 3).table.rows, [vertical.rows[2]]);
+assert.deepEqual(insert(vertical, "row", 1, "top"), { error: "invalid" });
+assert.deepEqual(insert({ ...table, columns: Array.from({ length: 60 }, (_, i) => "col-" + i),
+  rows: [{ id: "sample", cells: Array(60).fill(null) }] }, "column", 60, "extra"), { error: "limit" });
 
 const ordered = structuredClone(table);
 ordered.rows.reverse();
@@ -144,6 +182,32 @@ for (const invalidOrder of [
   ["header", "blank", "sample"], ["sample", "header", "blank"],
   ["header", "sample", "sample"], ["header", "sample", "unknown"],
 ]) assert.equal(reorderExcelRows(withMerge, invalidOrder), null);
+
+const sortable = {
+  ...table,
+  columnWidths: { rate: "85px" },
+  rows: [
+    ...table.rows,
+    { id: "high", height: "32px", cells: [text("HIGH"), { displayText: "100,000%", value: { type: "number", raw: "1000" } }] },
+    { id: "low", cells: [text("LOW"), { displayText: "9%", value: { type: "number", raw: "0.09" } }] },
+    { id: "blank", cells: [text("BLANK"), text("")] },
+    { id: "equal", cells: [text("EQUAL"), table.rows[1].cells[1]] },
+  ],
+};
+const asc = sortExcelRows(sortable, "rate", 1);
+const desc = sortExcelRows(sortable, "rate", -1);
+assert.deepEqual(asc.rows.map(row => row.id), ["header", "low", "sample", "equal", "high", "blank"]);
+assert.deepEqual(desc.rows.map(row => row.id), ["header", "high", "sample", "equal", "low", "blank"]);
+assert.equal(sortExcelRows(asc, "rate", 1), asc, "sorting again adds no change");
+assert.equal(sortExcelRows(sortable, "missing", 1), null);
+assert.equal(desc.rows[1], sortable.rows[2], "sizes, cells and formats stay with stable IDs");
+assert.deepEqual(desc.columnWidths, sortable.columnWidths);
+assert.deepEqual(readExcelChartData(serializeExcelTable(asc), {
+  ...chartSource, rowIds: ["sample", "high", "low"], headerRowId: "header",
+}).rows.map(({ rowId, y }) => [rowId, y[0]]), [["low", 0.09], ["sample", 0.125], ["high", 1000]]);
+assert.equal(sortExcelRows({ ...withMerge, rows: [
+  ...withMerge.rows.slice(0, 2), { ...withMerge.rows[2], cells: [text("A"), text("1")] },
+] }, "rate", 1), null, "a sort cannot detach a vertical merge from its header anchor");
 
 assert.equal(editExcelCell(moved, "sample", "rate", text("covered")), null);
 assert.equal(editExcelCell(moved, "header", "rate", text("covered")), null);
