@@ -99,12 +99,14 @@ async function renamePage(path, title) {
   try {
     if (!path.includes("/")) { // a top-level tree: show what the new folder name leaves dangling, then ask (V-025)
       const impact = await api.renameImpact(path, title);
-      if (impact.links || impact.rules) {
+      if (impact.links || impact.retargeted || impact.rules) {
         const lines = [el("p", "", `‘${impact.title}’ → ‘${impact.new_title}’`)];
-        if (impact.links) {
-          lines.push(el("p", "", `옛 이름이 들어간 [[링크]] ${impact.links}개(페이지 ${impact.pages_count}개)가 끊겨요. 본문은 자동으로 고치지 않아요.`));
+        if (impact.links) lines.push(el("p", "", `[[링크]] ${impact.links}개가 끊겨요.`));
+        if (impact.retargeted) lines.push(el("p", "", `[[링크]] ${impact.retargeted}개는 다른 페이지를 가리키게 돼요.`));
+        if (impact.links || impact.retargeted) {
+          lines.push(el("p", "", `본문은 자동으로 고치지 않아요. (페이지 ${impact.pages_count}개)`));
           const list = el("ul", "");
-          for (const p of impact.pages) list.append(el("li", "", `${p.title} · ${p.count}개`));
+          for (const p of impact.pages) list.append(el("li", "", `${p.title} · 끊김 ${p.count}개${p.retargeted ? ` · 대상 바뀜 ${p.retargeted}개` : ""}`));
           lines.push(list);
         }
         if (impact.rules) lines.push(el("p", "", `페이지 위치 규칙 ${impact.rules}개가 옛 이름을 가리켜요. 규칙은 자동으로 바뀌지 않아요.`));
@@ -160,6 +162,8 @@ async function trashPage(node) {
         const back = await api.restorePage(trashed, node.path);
         await refreshTree();
         location.hash = toHash(back.path);
+        const skipped = back.refs?.skipped || []; // rows that could not be attached safely are told, never attached by guess
+        if (skipped.length) toast(`되돌렸지만 이슈·평가 ${skipped.length}개의 페이지 연결은 복원하지 못했어요: ${skipped.map((r) => `${r.table === "tasks" ? "이슈" : "평가"} #${r.id}`).join(", ")}`, { ms: 12000 });
       } },
     });
   } catch (e) {

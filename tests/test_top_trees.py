@@ -246,7 +246,8 @@ def test_rename_impact_counts_only_links_that_really_break(client: TestClient) -
     make(client, "링크 모음", body=body)
     impact = client.get("/api/pages/rename-impact", params={"path": tree, "title": "R&D"}).json()
     assert impact["links"] == 3 and impact["pages_count"] == 1
-    assert impact["pages"] == [{"path": "링크 모음", "title": "링크 모음", "count": 3}]
+    assert impact["pages"] == [{"path": "링크 모음", "title": "링크 모음", "count": 3, "retargeted": 0}]
+    assert impact["retargeted"] == 0
     # a tree nobody links to reports nothing
     other = make(client, "스터디")
     assert client.get("/api/pages/rename-impact", params={"path": other, "title": "스터디2"}).json()["links"] == 0
@@ -260,3 +261,57 @@ def test_fold_state_follows_a_tree_rename(client: TestClient) -> None:
     assert client.patch("/api/pages", params={"path": tree}, json={"title": "R&D"}).status_code == 200
     folds = json.loads(client.get("/api/settings").json()["settings"]["memo_folds"])
     assert folds == {"p:R&D/계획": ["h1|a|0"], "t:5": ["x"]}
+
+
+def test_rename_impact_also_reports_links_elsewhere_that_change_their_target(client: TestClient) -> None:
+    """V-025 review: [[R&D]] in another tree points at 스터디/R&D today; after the rename the tree's folder 'R&D' wins."""
+    make(client, "일지")
+    tree = make(client, "연구 개발")
+    make(client, "스터디")
+    make(client, "R&D", parent="스터디")  # unique title "R&D": that is where [[R&D]] resolves today
+    make(client, "읽기 노트", parent="스터디", body="[[R&D]] 와 [[연구 개발]] 그리고 [[스터디/R&D]]")
+    impact = client.get("/api/pages/rename-impact", params={"path": tree, "title": "R&D"}).json()
+    assert impact["links"] == 1          # [[연구 개발]] no longer resolves
+    assert impact["retargeted"] == 1     # [[R&D]] silently points at the renamed tree now; [[스터디/R&D]] is a path: unchanged
+    assert impact["pages"] == [{"path": "스터디/읽기 노트", "title": "읽기 노트", "count": 1, "retargeted": 1}]
+    assert impact["pages_count"] == 1
+
+
+def test_restore_does_not_attach_a_page_to_a_new_row_that_reused_the_id(client: TestClient) -> None:
+    """V-025 review: the id of a deleted issue is handed to a new one; the old page must not become that new issue's page."""
+    from app import db  # noqa: PLC0415
+
+    make(client, "일지")
+    make(client, "남는 트리")
+    tree = make(client, "연구 개발")
+    old = client.post("/api/todos", json={"title": "옛 이슈"}).json()
+    page = client.post(f"/api/todos/{old['id']}/page", json={"override": {"kind": "folder", "path": tree}}).json()["path"]
+    trashed = client.delete("/api/pages", params={"path": tree}).json()["trashed"]
+    conn = db.connect(client.app.state.db_path)  # the old issue is deleted, the next one takes its id (no AUTOINCREMENT)
+    conn.execute("DELETE FROM tasks WHERE id = ?", (old["id"],))
+    conn.execute("INSERT INTO tasks (id, title, created_at, updated_at) VALUES (?, '새 이슈', '2030-01-01T00:00:00', '2030-01-01T00:00:00')",
+                 (old["id"],))
+    conn.commit()
+    conn.close()
+    back = client.post("/api/pages/restore", json={"trashed": trashed, "original": tree}).json()
+    assert back["refs"]["reconnected"] == 0
+    assert [(r["table"], r["id"]) for r in back["refs"]["skipped"]] == [("tasks", old["id"])]
+    assert _db_paths(client)["tasks"] == [(old["id"], None)]   # the new issue got no page
+    assert client.get("/api/pages", params={"path": page}).status_code == 200  # the page itself is back, unattached
+
+
+def test_restore_reconnects_only_rows_that_are_still_the_same_and_empty(client: TestClient) -> None:
+    make(client, "일지")
+    make(client, "남는 트리")
+    tree = make(client, "연구 개발")
+    a = client.post("/api/todos", json={"title": "하나"}).json()
+    b = client.post("/api/todos", json={"title": "둘"}).json()
+    pa = client.post(f"/api/todos/{a['id']}/page", json={"override": {"kind": "folder", "path": tree}}).json()["path"]
+    pb = client.post(f"/api/todos/{b['id']}/page", json={"override": {"kind": "folder", "path": tree}}).json()["path"]
+    trashed = client.delete("/api/pages", params={"path": tree}).json()["trashed"]
+    other = make(client, "다른 곳")
+    client.post(f"/api/todos/{b['id']}/page", json={"override": {"kind": "folder", "path": other}})  # b got a page of its own meanwhile
+    back = client.post("/api/pages/restore", json={"trashed": trashed, "original": tree}).json()
+    assert back["refs"]["reconnected"] == 1 and [r["id"] for r in back["refs"]["skipped"]] == [b["id"]]
+    paths = dict(_db_paths(client)["tasks"])
+    assert paths[a["id"]] == pa and paths[b["id"]].startswith(other + "/") and pb

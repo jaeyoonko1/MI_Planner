@@ -188,5 +188,9 @@ def restore_page(request: Request, body: PageRestore) -> dict:
     """Undo a page delete (V-010 sidebar menu): put the trashed folder back next to where it was."""
     vault = _vault(request)
     restored = vault.restore_page(body.trashed, body.original)
-    _relink(request, lambda c: top_trees.restore_refs(c, body.trashed, body.original, restored))
-    return vault.read(restored)
+    refs: dict = {}
+
+    def reconnect(c):
+        refs.update(top_trees.restore_refs(c, body.trashed, body.original, restored))
+    _relink(request, reconnect)
+    return {**vault.read(restored), "refs": refs}

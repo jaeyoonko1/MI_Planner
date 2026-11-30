@@ -104,27 +104,33 @@ def rename_impact(vault: Vault, conn: sqlite3.Connection, path: str, new_title: 
 
     before = _resolver([(p["path"], p["title"]) for p in pages])
     after = _resolver([(moved(p["path"]), new_name if p["path"] == path else p["title"]) for p in pages])
-    in_tree = lambda p: p == path or p.startswith(path + "/")  # noqa: E731
-    broken = []
-    total = 0
-    for page in pages:
+    affected = []
+    total = retargeted = 0
+    for page in pages:  # every link of the whole vault, not only the ones that point into the tree
         if page["type"] == "html":
             continue
-        hits = 0
+        cut = moves = 0
         for token in search._wiki_targets(search._body(vault, page["path"])):
             target = before(token)
-            if target and in_tree(target) and after(token) != moved(target):
-                hits += 1
-        if hits:
-            total += hits
-            broken.append({"path": page["path"], "title": page["title"], "count": hits})
+            if target is None:
+                continue  # dangling today: nothing to lose
+            now = after(token)
+            if now is None:
+                cut += 1
+            elif now != moved(target):
+                moves += 1  # still resolves, but to another page than before
+        if cut or moves:
+            total += cut
+            retargeted += moves
+            affected.append({"path": page["path"], "title": page["title"], "count": cut, "retargeted": moves})
     rules = sum(
         1 for rule in tf.get_rules(conn)
         if isinstance(rule, dict) and (str(rule.get("path", "")) == path or str(rule.get("path", "")).startswith(path + "/"))
     )
     return {
-        "path": path, "title": tree["title"], "new_title": new_name, "links": total,
-        "pages": sorted(broken, key=lambda p: (-p["count"], p["path"]))[:10], "pages_count": len(broken), "rules": rules,
+        "path": path, "title": tree["title"], "new_title": new_name, "links": total, "retargeted": retargeted,
+        "pages": sorted(affected, key=lambda p: (-(p["count"] + p["retargeted"]), p["path"]))[:10], "pages_count": len(affected),
+        "rules": rules,
         "descendants": count_descendants(tree),
     }
 
@@ -133,6 +139,15 @@ def rename_impact(vault: Vault, conn: sqlite3.Connection, path: str, new_title: 
 # Tables that hold a vault page path: tasks.page_path (issue pages) and evaluations.page_path (evaluation boards). The
 # other path columns (plans.source_path, doi file/thumb paths, recipes remote/rel/cache paths) point at files, not pages.
 PAGE_PATH_TABLES = ("tasks", "evaluations")
+# What makes a row "the same row" after its id may have been handed to a new one: creation time + title for an issue, name +
+# stages for an evaluation (evaluations have no timestamp).
+_IDENTITY = {"tasks": ("created_at", "title"), "evaluations": ("name", "stages")}
+
+
+def _identity(conn: sqlite3.Connection, table: str, row_id: int) -> list | None:
+    cols = _IDENTITY[table]
+    row = conn.execute(f"SELECT {', '.join(cols)} FROM {table} WHERE id = ?", (row_id,)).fetchone()
+    return None if row is None else [row[c] for c in cols]
 
 
 def stash_refs(conn: sqlite3.Connection, trashed: str, path: str) -> None:
@@ -141,8 +156,8 @@ def stash_refs(conn: sqlite3.Connection, trashed: str, path: str) -> None:
     for table in PAGE_PATH_TABLES:
         for row in conn.execute(
             f"SELECT id, page_path FROM {table} WHERE page_path = ? OR substr(page_path, 1, ?) = ?", (path, len(path) + 1, path + "/")
-        ):
-            refs.append({"table": table, "id": row["id"], "path": row["page_path"]})
+        ).fetchall():
+            refs.append({"table": table, "id": row["id"], "path": row["page_path"], "who": _identity(conn, table, row["id"])})
     if not refs:
         return
     stash = _stash(conn)
@@ -150,24 +165,33 @@ def stash_refs(conn: sqlite3.Connection, trashed: str, path: str) -> None:
     _save_stash(conn, stash)
 
 
-def restore_refs(conn: sqlite3.Connection, trashed: str, original: str, restored: str) -> int:
-    """Point the remembered rows at the restored subtree (it may have got a ' (2)' name). Rows that already point somewhere else
-    stay as they are. Returns how many rows were reconnected."""
+def restore_refs(conn: sqlite3.Connection, trashed: str, original: str, restored: str) -> dict:
+    """Point the remembered rows at the restored subtree (it may have got a ' (2)' name), but only rows that are still the same
+    row (identity matches) and have no page now. A row whose id was reused by a new one, a row that has a page of its own, and
+    a path somebody else holds are left alone and reported: wrongly attaching a page is worse than not attaching it."""
     stash = _stash(conn)
     entry = stash.pop(trashed, None)
+    out: dict = {"reconnected": 0, "skipped": []}
     if not entry:
-        return 0
-    n = 0
+        return out
     for ref in entry["refs"]:
         if ref["table"] not in PAGE_PATH_TABLES:
             continue
         target = restored + ref["path"][len(original):]
-        taken = conn.execute(f"SELECT 1 FROM {ref['table']} WHERE page_path = ? AND id != ?", (target, ref["id"])).fetchone()
-        if taken:
+        note = {"table": ref["table"], "id": ref["id"], "path": target}
+        if ref.get("who") is None or _identity(conn, ref["table"], ref["id"]) != ref["who"]:
+            out["skipped"].append({**note, "why": "그 사이 같은 번호의 다른 항목이 생겼거나 바뀌었어요"})
             continue
-        n += conn.execute(f"UPDATE {ref['table']} SET page_path = ? WHERE id = ? AND page_path IS NULL", (target, ref["id"])).rowcount
+        if conn.execute(f"SELECT 1 FROM {ref['table']} WHERE page_path = ? AND id != ?", (target, ref["id"])).fetchone():
+            out["skipped"].append({**note, "why": "이 경로를 이미 다른 항목이 쓰고 있어요"})
+            continue
+        done = conn.execute(f"UPDATE {ref['table']} SET page_path = ? WHERE id = ? AND page_path IS NULL", (target, ref["id"])).rowcount
+        if done:
+            out["reconnected"] += 1
+        else:
+            out["skipped"].append({**note, "why": "이미 다른 페이지에 연결돼 있어요"})
     _save_stash(conn, stash)
-    return n
+    return out
 
 
 def _stash(conn: sqlite3.Connection) -> dict:
