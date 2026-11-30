@@ -159,7 +159,10 @@ def update_page(request: Request, path: str, body: PageUpdate) -> dict:
     with vault.content_lock():
         page = vault.update(path, title=title, parent=body.parent, order=body.order)
         if page["path"] != path:  # issue links follow the folder (their page identity is task_id anyway)
-            _relink(request, lambda c: placement.repoint(c, path, page["path"]))
+            def follow(c):
+                placement.repoint(c, path, page["path"])
+                top_trees.repoint_folds(c, path, page["path"])
+            _relink(request, follow)
     return page
 
 
@@ -172,7 +175,11 @@ def delete_page(request: Request, path: str) -> dict:
         raise VaultError("최상위 트리는 최소 1개 남아야 해요.")
     with vault.content_lock():
         trashed = vault.delete(path)
-        _relink(request, lambda c: placement.unlink(c, path))
+
+        def detach(c):
+            top_trees.stash_refs(c, trashed, path)  # the trash keeps the DB references, a restore reconnects them
+            placement.unlink(c, path)
+        _relink(request, detach)
     return {"trashed": trashed}
 
 
@@ -180,4 +187,6 @@ def delete_page(request: Request, path: str) -> dict:
 def restore_page(request: Request, body: PageRestore) -> dict:
     """Undo a page delete (V-010 sidebar menu): put the trashed folder back next to where it was."""
     vault = _vault(request)
-    return vault.read(vault.restore_page(body.trashed, body.original))
+    restored = vault.restore_page(body.trashed, body.original)
+    _relink(request, lambda c: top_trees.restore_refs(c, body.trashed, body.original, restored))
+    return vault.read(restored)

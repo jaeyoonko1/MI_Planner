@@ -154,3 +154,109 @@ def test_display_names_only_change_the_sidebar_name_and_system_features_keep_wor
     # empty or the real name resets the display name
     assert client.put("/api/settings/root_titles", json={"value": json.dumps({"일지": "일지", "MI 공정업무": ""})}).status_code == 200
     assert json.loads(client.get("/api/settings").json()["settings"]["root_titles"]) == {}
+
+
+def _db_paths(client: TestClient) -> dict[str, list]:
+    from app import db  # noqa: PLC0415
+
+    conn = db.connect(client.app.state.db_path)
+    try:
+        return {
+            "tasks": [(r["id"], r["page_path"]) for r in conn.execute("SELECT id, page_path FROM tasks ORDER BY id")],
+            "evaluations": [(r["id"], r["page_path"]) for r in conn.execute("SELECT id, page_path FROM evaluations ORDER BY id")],
+        }
+    finally:
+        conn.close()
+
+
+def _evaluation(client: TestClient, parent: str) -> dict:
+    res = client.post("/api/evaluations", json={
+        "name": "합성 평가", "template_id": 1, "parent": parent,
+        "equipment": [{"name": "EQ-A01"}], "lots": [{"lot_no": "LOT-TEST-001", "wafers": ["01"]}], "excluded": [],
+    })
+    assert res.status_code == 201, res.text
+    return res.json()["evaluation"]
+
+
+def test_trashing_and_restoring_a_tree_reconnects_database_page_paths(client: TestClient) -> None:
+    """V-025 review: issue pages and evaluation boards keep their page_path through trash and restore (and follow renames)."""
+    make(client, "일지")
+    tree = make(client, "연구 개발")
+    sub = make(client, "평가 모음", parent=tree)
+    task = client.post("/api/todos", json={"title": "이슈 하나"}).json()
+    made = client.post(f"/api/todos/{task['id']}/page", json={"override": {"kind": "folder", "path": sub}}).json()
+    evaluation = _evaluation(client, sub)
+    before = _db_paths(client)
+    assert before["tasks"][0][1] == made["path"] and before["evaluations"][0][1] == evaluation["page_path"]
+    assert made["path"].startswith(sub + "/") and evaluation["page_path"].startswith(sub + "/")
+    # rename: the references follow the folder
+    assert client.patch("/api/pages", params={"path": tree}, json={"title": "R&D"}).status_code == 200
+    renamed = _db_paths(client)
+    assert renamed["tasks"][0][1] == made["path"].replace("연구 개발", "R&D", 1)
+    assert renamed["evaluations"][0][1] == evaluation["page_path"].replace("연구 개발", "R&D", 1)
+    # trash: cleared; restore: reconnected to the very same paths
+    trashed = client.delete("/api/pages", params={"path": "R&D"}).json()["trashed"]
+    assert _db_paths(client) == {"tasks": [(task["id"], None)], "evaluations": [(evaluation["id"], None)]}
+    back = client.post("/api/pages/restore", json={"trashed": trashed, "original": "R&D"})
+    assert back.status_code == 200
+    assert _db_paths(client) == renamed
+
+
+def test_restore_under_a_new_name_points_the_references_at_the_new_path(client: TestClient) -> None:
+    make(client, "일지")
+    tree = make(client, "메모 트리")
+    task = client.post("/api/todos", json={"title": "이슈"}).json()
+    made = client.post(f"/api/todos/{task['id']}/page", json={"override": {"kind": "folder", "path": tree}}).json()
+    trashed = client.delete("/api/pages", params={"path": tree}).json()["trashed"]
+    make(client, "메모 트리")  # the name is taken again while the old one is in the trash
+    back = client.post("/api/pages/restore", json={"trashed": trashed, "original": "메모 트리"}).json()
+    assert back["path"] == "메모 트리 (2)"
+    assert _db_paths(client)["tasks"] == [(task["id"], made["path"].replace("메모 트리", "메모 트리 (2)", 1))]
+
+
+def test_rename_only_by_case_keeps_the_name_without_a_suffix(client: TestClient) -> None:
+    make(client, "일지")
+    make(client, "Notes")
+    res = client.patch("/api/pages", params={"path": "Notes"}, json={"title": "NOTES"})
+    assert res.status_code == 200 and res.json()["path"] == "NOTES"
+    assert roots(client) == ["일지", "NOTES"]
+    assert client.patch("/api/pages", params={"path": "NOTES"}, json={"title": "일지"}).status_code == 400  # another tree, any case
+    assert client.patch("/api/pages", params={"path": "NOTES"}, json={"title": "notes"}).json()["path"] == "notes"
+
+
+def test_rename_impact_counts_only_links_that_really_break(client: TestClient) -> None:
+    """V-025 review: dangling, ambiguous, code, escaped and plain-title links are not counted; every real occurrence is."""
+    make(client, "일지")
+    tree = make(client, "연구 개발")
+    make(client, "계획", parent=tree)
+    make(client, "고유", parent=tree)
+    make(client, "다른 곳")
+    make(client, "계획", parent="다른 곳")  # two pages titled 계획: [[계획]] is ambiguous either way
+    body = "\n".join([
+        "[[연구 개발/계획]]",            # breaks (path link)
+        "[[연구 개발/계획]] 또 한 번",    # breaks, counted again (each occurrence)
+        "[[연구 개발]]",                 # breaks (the tree's own title)
+        "[[고유]]",                      # still resolves by its unique title: not counted
+        "[[계획]]",                      # ambiguous before and after: not counted
+        "[[연구 개발/없는 페이지]]",       # already dangling: not counted
+        "`[[연구 개발/계획]]`",           # code
+        "\\[[연구 개발/계획]]",          # escaped
+        "~~~md\n[[연구 개발/계획]]\n~~~", # fence
+    ])
+    make(client, "링크 모음", body=body)
+    impact = client.get("/api/pages/rename-impact", params={"path": tree, "title": "R&D"}).json()
+    assert impact["links"] == 3 and impact["pages_count"] == 1
+    assert impact["pages"] == [{"path": "링크 모음", "title": "링크 모음", "count": 3}]
+    # a tree nobody links to reports nothing
+    other = make(client, "스터디")
+    assert client.get("/api/pages/rename-impact", params={"path": other, "title": "스터디2"}).json()["links"] == 0
+
+
+def test_fold_state_follows_a_tree_rename(client: TestClient) -> None:
+    make(client, "일지")
+    tree = make(client, "연구 개발")
+    leaf = make(client, "계획", parent=tree)
+    client.put("/api/settings/memo_folds", json={"value": json.dumps({"p:" + leaf: ["h1|a|0"], "t:5": ["x"]})})
+    assert client.patch("/api/pages", params={"path": tree}, json={"title": "R&D"}).status_code == 200
+    folds = json.loads(client.get("/api/settings").json()["settings"]["memo_folds"])
+    assert folds == {"p:R&D/계획": ["h1|a|0"], "t:5": ["x"]}

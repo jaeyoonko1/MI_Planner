@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import shutil
+import uuid
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from datetime import datetime
@@ -372,7 +373,14 @@ class Vault:
             if order is not None:
                 meta["order"] = order
             dest = page
-            if target_parent != page.parent or name != page.name:
+            if target_parent == page.parent and name != page.name and name.casefold() == page.name.casefold():
+                # Only the case differs: on a case-insensitive disk the new name "exists" (it is this page), so the page goes
+                # through a temporary name instead of getting a " (2)" suffix.
+                temp = self._unique_dir(page.parent, f".rename-{uuid.uuid4().hex[:8]}")
+                shutil.move(str(page), str(temp))
+                dest = page.parent / name
+                shutil.move(str(temp), str(dest))
+            elif target_parent != page.parent or name != page.name:
                 dest = self._unique_dir(target_parent, name)
                 shutil.move(str(page), str(dest))
             self._write_meta(dest, meta)

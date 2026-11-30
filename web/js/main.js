@@ -102,7 +102,7 @@ async function renamePage(path, title) {
       if (impact.links || impact.rules) {
         const lines = [el("p", "", `‘${impact.title}’ → ‘${impact.new_title}’`)];
         if (impact.links) {
-          lines.push(el("p", "", `옛 이름이 들어간 [[링크]] ${impact.links}개가 끊겨요. 본문은 자동으로 고치지 않아요.`));
+          lines.push(el("p", "", `옛 이름이 들어간 [[링크]] ${impact.links}개(페이지 ${impact.pages_count}개)가 끊겨요. 본문은 자동으로 고치지 않아요.`));
           const list = el("ul", "");
           for (const p of impact.pages) list.append(el("li", "", `${p.title} · ${p.count}개`));
           lines.push(list);
