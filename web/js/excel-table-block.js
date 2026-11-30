@@ -1,6 +1,6 @@
 // Candidate Markdown storage for editable Excel tables. Unknown blocks stay in the Markdown source.
 import { joinBlocks, segment } from "./mdblocks.js";
-import { clipboardTableText, compareTableValues, parseClipboardTable } from "./note-table-model.js";
+import { clipboardTableText, compareTableValues, parseClipboardTable, tableSortValue } from "./note-table-model.js";
 import { isExcelDimension, isExcelFillPattern, isExcelNumber, isExcelStyle } from "./paste-excel.js";
 
 const OPEN = /^(`{3,}|~{3,})mi-excel-table[ \t]*$/;
@@ -206,11 +206,11 @@ export function reorderExcelRows(table, rowIds) {
 export function sortExcelRows(table, column, direction) {
   if (!isSupported(table) || !table.columns.includes(column) || (direction !== 1 && direction !== -1)) return null;
   const index = table.columns.indexOf(column);
-  const sortValue = row => {
+  const rows = table.rows.slice(1).map(row => {
     const cell = row.cells[index];
-    return cell?.value?.type === "number" ? cell.value.raw : cell?.displayText ?? "";
-  };
-  const rows = table.rows.slice(1).sort((a, b) => compareTableValues(sortValue(a), sortValue(b), direction));
+    const text = cell?.value?.type === "number" ? cell.value.raw : cell?.displayText ?? "";
+    return { row, key: tableSortValue(text, cell?.value?.type === "text") };
+  }).sort((a, b) => compareTableValues(a.key, b.key, direction)).map(({ row }) => row);
   if (rows.every((row, index) => row === table.rows[index + 1])) return table;
   return reorderExcelRows(table, [table.rows[0].id, ...rows.map(row => row.id)]);
 }

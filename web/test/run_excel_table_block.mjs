@@ -200,6 +200,21 @@ assert.deepEqual(asc.rows.map(row => row.id), ["header", "low", "sample", "equal
 assert.deepEqual(desc.rows.map(row => row.id), ["header", "high", "sample", "equal", "low", "blank"]);
 assert.equal(sortExcelRows(asc, "rate", 1), asc, "sorting again adds no change");
 assert.equal(sortExcelRows(sortable, "missing", 1), null);
+
+const mixed = { ...sortable, rows: [
+  sortable.rows[0],
+  { id: "text-code", cells: [text("CODE"), { displayText: "0012", value: { type: "text", raw: "0012" } }] },
+  sortable.rows[2],
+  { id: "legacy-number", cells: [text("LEGACY"), text("12")] },
+  sortable.rows[3],
+  sortable.rows[4],
+] };
+assert.deepEqual(sortExcelRows(mixed, "rate", 1).rows.map(row => row.id),
+  ["header", "low", "legacy-number", "high", "text-code", "blank"]);
+assert.deepEqual(sortExcelRows(mixed, "rate", -1).rows.map(row => row.id),
+  ["header", "text-code", "high", "legacy-number", "low", "blank"]);
+assert.deepEqual(readExcelTable(serializeExcelTable(sortExcelRows(mixed, "rate", 1)), table.id).rows[4],
+  mixed.rows[1], "explicit text and leading zeros survive a Markdown round trip");
 assert.equal(desc.rows[1], sortable.rows[2], "sizes, cells and formats stay with stable IDs");
 assert.deepEqual(desc.columnWidths, sortable.columnWidths);
 assert.deepEqual(readExcelChartData(serializeExcelTable(asc), {

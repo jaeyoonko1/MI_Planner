@@ -232,18 +232,24 @@ export function toggleTableHeader(table) {
 const collator = new Intl.Collator("ko", { numeric: true, sensitivity: "base" });
 const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
 
+export function tableSortValue(text, textOnly = false) {
+  const number = !textOnly && NUMBER.test(text) ? Number(text) : NaN;
+  return { text, number: Number.isFinite(number) ? number : null };
+}
+
 export function compareTableValues(first, second, direction) {
-  if (!first || !second) return Number(!first) - Number(!second);
-  const firstNumber = NUMBER.test(first) && Number.isFinite(Number(first));
-  const secondNumber = NUMBER.test(second) && Number.isFinite(Number(second));
-  if (firstNumber && secondNumber) return (Number(first) - Number(second)) * direction;
-  if (firstNumber !== secondNumber) return (Number(secondNumber) - Number(firstNumber)) * direction;
-  return collator.compare(first, second) * direction;
+  if (!first.text || !second.text) return Number(!first.text) - Number(!second.text);
+  const firstIsNumber = first.number !== null;
+  const secondIsNumber = second.number !== null;
+  if (firstIsNumber && secondIsNumber) return (first.number - second.number) * direction;
+  if (firstIsNumber !== secondIsNumber) return (Number(secondIsNumber) - Number(firstIsNumber)) * direction;
+  return collator.compare(first.text, second.text) * direction;
 }
 
 export function sortTableRows(table, column, direction, read = cellText) {
   const previous = table.rows.slice(1);
-  const ordered = [...previous].sort((a, b) => compareTableValues(read(a.cells[column]), read(b.cells[column]), direction));
+  const ordered = previous.map(row => ({ row, key: tableSortValue(read(row.cells[column])) }))
+    .sort((a, b) => compareTableValues(a.key, b.key, direction)).map(({ row }) => row);
   if (ordered.every((row, index) => row === previous[index])) return false;
   table.rows.splice(1, previous.length, ...ordered);
   return true;
