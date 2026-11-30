@@ -326,6 +326,10 @@ assert.deepEqual(singleColumn.table.rows.slice(0, 2).map(row => row.cells[1].dis
 assert.deepEqual(singleColumn.table.rows[2], unmerged.rows[2]);
 assert.deepEqual(singleColumn.table.rows[0].cells[1].styles, { color: "red" });
 assert.equal(singleColumn.table.rows[0].cells[1].value, null);
+const columnWithBlank = copyExcelRange(singleColumn.table, { r0: 0, r1: 2, c0: 1, c1: 1 });
+const filledColumn = editExcelCell(unmerged, "blank", "rate", text("previous value"));
+const columnRoundTrip = pasteExcelTextRange(filledColumn, "header", "rate", columnWithBlank.text).table;
+assert.deepEqual(columnRoundTrip.rows.map(row => row.cells[1]?.displayText), ["001", "12.5%\nsecond line", ""]);
 assert.deepEqual(pasteExcelTextRange(unmerged, "header", "rate", '"one\ncell"\r\n'), { error: "single-cell" });
 assert.deepEqual(pasteExcelTextRange(unmerged, "blank", "rate", "one\r\ntwo"), { error: "bounds" });
 assert.deepEqual(pasteExcelTextRange(unmerged, "blank", "rate", "\t".repeat(10000)), { error: "source" });

@@ -24,6 +24,9 @@ assert.deepEqual(table.rows.slice(1).map(row => row.cells[1]), ["12", "2", undef
 
 const cells = [["측정", '"A"\tB\nC'], ["둥근 값", "끝"], ["", ""]];
 assert.deepEqual(parseClipboardTable(clipboardTableText(cells)), cells);
+for (const column of [[["first"], [""]], [["first"], [""], [""]], [[""], [""]], [[""]]]) {
+  assert.deepEqual(parseClipboardTable(clipboardTableText(column)), column);
+}
 assert.deepEqual(parseClipboardTable("A\tB\r\n1\t2\r\n"), [["A", "B"], ["1", "2"]]);
 assert.deepEqual(parseClipboardTable('"한 열\n두 줄"\t"따옴표 ""포함"""\n'), [["한 열\n두 줄", '따옴표 "포함"']]);
 assert.equal(pasteTableCells(table, 4, 1, cells), true);

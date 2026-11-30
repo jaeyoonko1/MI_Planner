@@ -288,6 +288,10 @@ export function parseClipboardTable(text, maxCells = Infinity) {
 }
 
 export function clipboardTableText(rows) {
-  return rows.map(row => row.map(value => /["\r\n\t]/.test(value)
-    ? '"' + value.replace(/"/g, '""') + '"' : value).join("\t")).join("\r\n");
+  return rows.map((row, index) => {
+    // Without quotes, the last blank one-cell row looks like a trailing record separator.
+    if (rows.length > 1 && index === rows.length - 1 && row.length === 1 && row[0] === "") return '""';
+    return row.map(value => /["\r\n\t]/.test(value)
+      ? '"' + value.replace(/"/g, '""') + '"' : value).join("\t");
+  }).join("\r\n");
 }
