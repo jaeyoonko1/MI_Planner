@@ -1,5 +1,10 @@
 # WORKLOG
 
+## 2026-11-30 · Codex · V-014 구조 통합 검증 완료
+- 한 일. V-015를 포함한 master에서 이슈 수준 통합의 수용 기준을 재검증하고 VOC·FLOW를 완료로 동기화했다. 바뀐 파일은 `docs/{VOC,CURRENT,WORKLOG}.md`와 `project_flow.html`이다.
+- 검증. 합성 DB·vault의 격리 Edge에서 세 보기의 이슈 추가, 행 한 번 클릭과 키보드 탐색, 에픽→유형→이슈 전환, 값·자식·일지 연결 유지, 상위 편집, 실행 취소·다시 적용, 재열기와 같은 ID의 휴지통 복원을 확인했다. V-015에서 상위 경로 버튼에 수준명이 붙어 기존 검증 스크립트의 기대 문구를 갱신했다.
+- Python 3.11 pytest 489건(기존 Starlette 경고 1건), Node 검사 30개, 최종 Flow Python 3건·Node 4건 통과. 실제 사용자 DB·vault와 한글 IME는 미실행이다. 다음은 V-012다.
+
 > 새 항목은 **맨 위**에 추가. 형식은 AGENTS.md 6장 참고.
 
 ## 2026-11-30 · Claude Code · WS-03 이식형 규약 적용
