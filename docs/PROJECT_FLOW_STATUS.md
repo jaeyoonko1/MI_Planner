@@ -2,9 +2,9 @@
 
 > 🔒 **이 문서는 비공개 GitHub 저장소 안에서만 볼 수 있습니다.** GitHub Pages에 공개하지 않습니다.
 
-**최종 갱신:** 2026. 11. 30. 21:18 (KST)　·　**원본 FLOW:** 2026-11-28　·　**커밋:** [4d90a41](https://github.com/jaeyoonko1/MI_Planner/commit/4d90a41f8a070f6c11e42201f2e8895fedd97679)
+**최종 갱신:** 2026. 12. 01. 13:38 (KST)　·　**원본 FLOW:** 2026-11-28　·　**커밋:** [645df2d](https://github.com/jaeyoonko1/MI_Planner/commit/645df2dcd2540652ca5ae97bd0d04771c5510d99)
 
-**최신 작업:** [V-025] 할일 page_path는 잠금 안에서 존재 확인
+**최신 작업:** Add LICENSE from the new repository
 
 ## 전체 진행률
 
