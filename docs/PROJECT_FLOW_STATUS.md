@@ -2,9 +2,9 @@
 
 > 🔒 **이 문서는 비공개 GitHub 저장소 안에서만 볼 수 있습니다.** GitHub Pages에 공개하지 않습니다.
 
-**최종 갱신:** 2026. 12. 03. 07:05 (KST)　·　**원본 FLOW:** 2026-11-28　·　**커밋:** [bfb5a70](https://github.com/jaeyoonko1/MI_Planner/commit/bfb5a7068f27f4b6015a57ed2ee968ef252042d5)
+**최종 갱신:** 2026. 12. 03. 07:07 (KST)　·　**원본 FLOW:** 2026-11-28　·　**커밋:** [03b8c6f](https://github.com/jaeyoonko1/MI_Planner/commit/03b8c6f6bdaba8e0c9808fef4b954281ee83c52a)
 
-**최신 작업:** [V-019] Record migration scope and page ownership blockers
+**최신 작업:** README: 화면 스크린샷과 한 장짜리 소개 페이지 추가
 
 ## 전체 진행률
 
