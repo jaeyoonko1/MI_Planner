@@ -58,6 +58,10 @@
 .nb-tx { font-size: 12px; font-weight: 700; letter-spacing: -.01em; }
 .nb.num { min-width: 0; padding: 0 6px; }
 .nb.num .nb-tx { font-weight: 600; font-variant-numeric: tabular-nums; }
+.nb-point { display: inline-flex; align-items: center; gap: 4px; height: var(--nb); margin-left: 4px; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--panel-2); color: var(--muted); font-size: 12px; cursor: text; }
+.nb-point:focus-within { outline: 2px solid var(--blue-s); outline-offset: 1px; }
+.nb-point input { width: 8ch; padding: 0; border: 0; outline: none; background: transparent; color: var(--text); font: inherit; font-variant-numeric: tabular-nums; }
+.nb-point input::placeholder { color: var(--muted); }
 .nb.sw { min-width: 0; width: calc(var(--nb) - 4px); padding: 0; }
 .nb.sw::before { content: ""; width: 14px; height: 14px; border-radius: 50%; background: var(--c, var(--text)); box-shadow: inset 0 0 0 1px rgba(128, 138, 160, .45); transition: box-shadow .12s, transform .12s; }
 .nb.sw:hover::before { transform: scale(1.12); }

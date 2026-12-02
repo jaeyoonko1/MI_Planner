@@ -1,6 +1,7 @@
 // P3-04: pure toolbar logic (presets, size stepping, shortcut mapping). Run: node web/test/run_note_format.mjs
 import assert from "node:assert/strict";
-import { KEYS, formatKeyAction, presetIndex, rgbToHex, sizeIndex, stepSizeIndex, tip } from "../js/note-format-core.js";
+import { KEYS, formatKeyAction, noteSizeInPoints, presetIndex, rgbToHex, sizeIndex, stepSizeIndex, tip } from "../js/note-format-core.js";
+import { inlineToHtml, SIZES as NOTE_PRESETS } from "../js/mdconv.js";
 
 const SIZES = [11, 13, 15, 18, 22, 28];
 const COLORS = ["#1f2430", "#d93025", "#e8710a", "#188038", "#1a73e8", "#7b1fa2", "#6b7280"];
@@ -24,6 +25,15 @@ assert.equal(stepSizeIndex(28, 1, SIZES), 5);
 assert.equal(stepSizeIndex(11, -1, SIZES), 0);
 assert.equal(stepSizeIndex(40, -1, SIZES), 4); // above the top preset: step down from the end
 assert.equal(stepSizeIndex(24, 1, SIZES), 5); // between presets: next larger preset
+
+assert.equal(noteSizeInPoints("4"), 4);
+assert.equal(noteSizeInPoints("10.25"), 10.25);
+assert.equal(noteSizeInPoints("21.00") * 4 / 3, NOTE_PRESETS.at(-1));
+for (const invalid of ["", "3.99", "21.01", "4.001", "4e0", "4pt"]) {
+  assert.equal(noteSizeInPoints(invalid), null);
+}
+assert.equal(inlineToHtml('<span style="font-size:4.00pt">x</span>'), '<span style="font-size:4pt">x</span>');
+assert.equal(inlineToHtml('<span style="font-size:3.99pt">x</span>'), '<span>x</span>');
 
 // shortcuts follow the editor-shortcut switch (P2B-02)
 assert.deepEqual(formatKeyAction(ev({ altKey: true, key: "2", code: "Digit2" }), true), { type: "block", value: "2" });

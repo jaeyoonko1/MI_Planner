@@ -1,10 +1,12 @@
 // Formatting toolbar for the note editor (P3-04, redone against the final design).
-// Toggle chips and icon buttons only (D-12), inline SVG only (offline), colors from theme tokens.
-// The saved format stays preset-only (D-15): every command here ends in a value htmlToMd() accepts
-// (SIZES, COLORS, HLS) or in a tag it ignores. Anything else is dropped when the file is written.
+// Preset chips and icon buttons use offline SVG and theme tokens.
+// Every command ends in a value htmlToMd() accepts: presets or a bounded point size (V-020).
 import { BASE_PX, COLORS, HLS, SIZES } from "./mdconv.js";
 import { editorKeys } from "./lineeditor.js";
-import { KEYS, formatKeyAction, presetIndex, rgbToHex, sizeIndex, stepSizeIndex, tip } from "./note-format-core.js";
+import {
+  KEYS, NOTE_SIZE_PT_MAX, NOTE_SIZE_PT_MIN, formatKeyAction, noteSizeInPoints,
+  presetIndex, rgbToHex, sizeIndex, stepSizeIndex, tip,
+} from "./note-format-core.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const SIZE_NAMES = ["극소", "소", "보통", "중", "대", "특대"];
@@ -76,31 +78,87 @@ export function mountFormatBar(ed, bar, o) {
     const cur = caretEl()?.closest("h1,h2,h3");
     run("formatBlock", cur && cur.tagName === tag.toUpperCase() ? "div" : tag);
   };
-  const setSize = (px) => {
-    run("fontSize", 7);
-    ed.querySelectorAll('span[style*="xxx-large"], font[size="7"]').forEach((node) => {
-      let t = node;
-      if (node.tagName === "FONT") {
-        t = document.createElement("span");
-        t.innerHTML = node.innerHTML;
-        node.replaceWith(t);
-      }
-      t.style.fontSize = px === BASE_PX ? "" : px + "px";
-      if (!t.getAttribute("style")) t.removeAttribute("style");
-    });
+  const sizeNodes = new WeakSet();
+  const redoSizes = [];
+  let undoChanges = null;
+  const sizeChanges = new MutationObserver((changes) => {
+    if (undoChanges) undoChanges = undoChanges.concat(changes);
+  });
+  o.cleanups.push(() => sizeChanges.disconnect());
+  const replaceSizeMarker = (getSize) => {
+    let replaced = false;
+    for (const node of ed.querySelectorAll('[style*="xxx-large"], font[size="7"]')) {
+      if (node.style.fontSize !== "xxx-large" && node.getAttribute("size") !== "7") continue;
+      const size = getSize(node);
+      if (size === undefined) continue;
+      if (node.tagName === "FONT") node.removeAttribute("size");
+      node.style.fontSize = size;
+      if (!node.getAttribute("style")) node.removeAttribute("style");
+      sizeNodes.add(node);
+      replaced = true;
+    }
+    sizeChanges.takeRecords();
+    return replaced;
   };
-  // The saved size is a preset from SIZES; text without one renders at the editor's own size (BASE_PX).
+  // With a collapsed selection Chromium inserts the marker on the next typed input.
+  let pendingSize = null;
+  ed.addEventListener("beforeinput", (e) => {
+    if (e.target !== ed || e.inputType !== "historyUndo") return;
+    sizeChanges.takeRecords();
+    undoChanges = [];
+  });
+  ed.addEventListener("input", (e) => {
+    if (e.target !== ed) return;
+    const changes = [...(undoChanges || []), ...sizeChanges.takeRecords()];
+    undoChanges = null;
+    if (e.inputType === "historyUndo") {
+      // Native redo can replay an in-place style change as xxx-large. Keep the size
+      // from immediately before this undo, in the same order as Chromium's history.
+      const before = new Map();
+      const style = document.createElement("span").style;
+      for (const { target, oldValue } of changes) {
+        if (!sizeNodes.has(target) || before.has(target)) continue;
+        style.cssText = oldValue || "";
+        before.set(target, style.fontSize);
+      }
+      redoSizes.push(before);
+    } else if (e.inputType === "historyRedo") {
+      const before = redoSizes.pop();
+      if (before?.size) replaceSizeMarker((node) => before.get(node));
+    } else {
+      redoSizes.length = 0;
+      if (pendingSize !== null && replaceSizeMarker(() => pendingSize)) pendingSize = null;
+    }
+  });
+  const setSize = (size) => {
+    sizeChanges.observe(ed, { subtree: true, attributeFilter: ["style"], attributeOldValue: true });
+    pendingSize = null;
+    const collapsed = getSelection().isCollapsed;
+    if (!run("fontSize", 7)) return;
+    if (!replaceSizeMarker(() => size) && collapsed) pendingSize = size;
+  };
+  const setPresetSize = (px) => setSize(px === BASE_PX ? "" : `${px}px`);
+  const caretSize = () => inlineStyle(caretEl(), "fontSize");
   const curSizeIdx = () => {
     const e = caretEl();
     if (!e) return SIZES.indexOf(BASE_PX);
-    const px = parseFloat(inlineStyle(e, "fontSize"));
+    const size = caretSize();
+    if (size.endsWith("pt")) return SIZES.indexOf(parseFloat(size) * 4 / 3);
+    const px = parseFloat(size);
     if (px) return sizeIndex(px, SIZES);
     return e.closest("h1,h2,h3") ? -1 : SIZES.indexOf(BASE_PX);
   };
   const stepSize = (dir) => {
     if (!caretEl()) return;
     const i = curSizeIdx();
-    setSize(SIZES[stepSizeIndex(SIZES[i < 0 ? SIZES.indexOf(BASE_PX) : i], dir, SIZES)]);
+    const size = caretSize();
+    if (i < 0 && size.endsWith("pt")) {
+      const px = parseFloat(size) * 4 / 3;
+      const next = dir > 0 ? SIZES.find((z) => z > px) : SIZES.findLast((z) => z < px);
+      if (next !== undefined) setPresetSize(next);
+      return;
+    }
+    setPresetSize(SIZES[stepSizeIndex(i < 0 ? BASE_PX : SIZES[i], dir, SIZES)]);
   };
   const resetColor = () => {
     run("foreColor", MARKER);
@@ -171,6 +229,80 @@ export function mountFormatBar(ed, bar, o) {
   const sep = () => bar.append(Object.assign(el("span", "nb-sep"), { role: "separator" }));
   const blockIs = (tag) => (c) => (tag ? !!c.el?.closest(tag) : !c.el?.closest("h1,h2,h3"));
 
+  let savedSizeSelection = null;
+  const rememberSizeSelection = () => {
+    const sel = getSelection();
+    savedSizeSelection = null;
+    if (!ed.contains(sel.anchorNode) || !ed.contains(sel.focusNode) || noInline()) return;
+    const range = sel.getRangeAt(0).cloneRange();
+    savedSizeSelection = {
+      range, anchor: sel.anchorNode, focus: sel.focusNode,
+      backward: sel.anchorNode !== range.startContainer || sel.anchorOffset !== range.startOffset,
+    };
+  };
+  const currentSizeSelection = () => {
+    const saved = savedSizeSelection;
+    return saved && ed.contains(saved.anchor) && ed.contains(saved.focus) ? saved : null;
+  };
+  const restoreSizeSelection = ({ range, backward }) => {
+    ed.focus({ preventScroll: true });
+    const sel = getSelection();
+    if (backward) sel.setBaseAndExtent(range.endContainer, range.endOffset, range.startContainer, range.startOffset);
+    else sel.setBaseAndExtent(range.startContainer, range.startOffset, range.endContainer, range.endOffset);
+  };
+  const addPointSize = (parent) => {
+    const label = el("label", "nb-point");
+    const input = el("input");
+    input.type = "number";
+    input.min = NOTE_SIZE_PT_MIN;
+    input.max = NOTE_SIZE_PT_MAX;
+    input.step = "0.01";
+    input.placeholder = "직접";
+    input.setAttribute("aria-label", "글자 크기 직접 입력 (포인트)");
+    const hint = `${NOTE_SIZE_PT_MIN}~${NOTE_SIZE_PT_MAX}pt, 소수 둘째 자리까지 입력 후 Enter`;
+    input.title = hint;
+    const clearError = () => input.setCustomValidity("");
+    input.addEventListener("input", clearError);
+    input.addEventListener("blur", () => {
+      input.value = "";
+      clearError();
+    });
+    input.addEventListener("pointerdown", () => {
+      if (ed.contains(document.activeElement)) rememberSizeSelection();
+    });
+    input.addEventListener("keydown", (e) => {
+      if (e.isComposing || e.keyCode === 229 || !["Enter", "Escape"].includes(e.key)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const saved = currentSizeSelection();
+      if (e.key === "Escape") {
+        if (saved) restoreSizeSelection(saved);
+        else ed.focus({ preventScroll: true });
+        return;
+      }
+      const pt = noteSizeInPoints(input.value);
+      const protectedBlock = pt !== null && saved && [...ed.querySelectorAll("[data-raw], .note-table")]
+        .some((node) => saved.range.intersectsNode(node));
+      if (pt === null || !saved || protectedBlock) {
+        input.setCustomValidity(pt === null ? hint : "크기를 바꿀 수 있는 본문에 커서를 두거나 글자를 선택하세요.");
+        input.reportValidity();
+        return;
+      }
+      restoreSizeSelection(saved);
+      setSize(`${pt}pt`);
+      o.schedule();
+      sync();
+    });
+    label.append(input, el("span", "", "pt"));
+    parent.append(label);
+    ed.addEventListener("focusout", (e) => {
+      if (e.target === ed) rememberSizeSelection();
+    });
+    ed.addEventListener("focusin", (e) => {
+      if (e.target !== ed) savedSizeSelection = null;
+    });
+  };
+
   bar.setAttribute("role", "toolbar");
   bar.setAttribute("aria-label", "서식 도구 모음");
 
@@ -195,9 +327,10 @@ export function mountFormatBar(ed, bar, o) {
     g = group("글자 크기", "size");
     SIZES.forEach((px, i) => add(g, {
       text: String(px), cls: "num", label: `글자 크기 ${px}px (${SIZE_NAMES[i]})`, keys: i === 0 ? `${KEYS.sizeUp} / ${KEYS.sizeDown}` : "",
-      fn: () => setSize(curSizeIdx() === i ? BASE_PX : px),
+      fn: () => setPresetSize(curSizeIdx() === i ? BASE_PX : px),
       state: (c) => c.sizeIdx === i,
     }));
+    addPointSize(g);
     sep();
     g = group("글자색", "color");
     COLORS.forEach((c, i) => add(g, {
@@ -261,7 +394,10 @@ export function mountFormatBar(ed, bar, o) {
   }
   let raf = 0;
   const queue = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; sync(); }); };
-  const onSel = () => { if (ed.contains(getSelection().anchorNode)) queue(); };
+  const onSel = () => {
+    if (!o.compact && document.activeElement === ed) rememberSizeSelection();
+    if (ed.contains(getSelection().anchorNode)) queue();
+  };
   document.addEventListener("selectionchange", onSel);
   ed.addEventListener("focusin", queue);
   ed.addEventListener("focusout", queue);
@@ -334,7 +470,7 @@ export function mountFormatBar(ed, bar, o) {
         ] },
         ...(o.compact ? [] : [
           { label: "글자 크기", icon: "size", items: [
-            ...SIZES.map((px, i) => radio(`${px}px · ${SIZE_NAMES[i]}`, c.sizeIdx === i, () => setSize(curSizeIdx() === i ? BASE_PX : px))),
+            ...SIZES.map((px, i) => radio(`${px}px · ${SIZE_NAMES[i]}`, c.sizeIdx === i, () => setPresetSize(curSizeIdx() === i ? BASE_PX : px))),
             { separator: true },
             { label: "키우기", keys: keys(KEYS.sizeUp), disabled: off, run: go(() => stepSize(1)) },
             { label: "줄이기", keys: keys(KEYS.sizeDown), disabled: off, run: go(() => stepSize(-1)) },

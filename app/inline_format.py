@@ -12,19 +12,20 @@ import re
 _TAG = re.compile(
     r'<(?P<slash>/?)(?P<name>u|mark|span)(?:\s+style="(?P<css>[^"]*)")?\s*>'
 )
-# presets of web/js/mdconv.js (D-15): anything else is plain text, exactly as the editor reads it
+# Presets from web/js/mdconv.js, plus V-020 point sizes for note search.
 _COLORS = {"#1f2430", "#d93025", "#e8710a", "#188038", "#1a73e8", "#7b1fa2", "#6b7280"}
 _SIZES = {11, 13, 15, 18, 22, 28}
 _HLS = {"#fff176", "#a5f3a5", "#a5d8ff", "#ffc9de", "#ffd8a8"}
 _MARK_CSS = re.compile(r"^background:\s*(#[0-9a-fA-F]{6})\s*;?$")
 _COLOR = re.compile(r"(?:^|;)\s*color:\s*(#[0-9a-fA-F]{6})\s*(?=;|$)")
 _SIZE = re.compile(r"(?:^|;)\s*font-size:\s*(\d{1,2})px\s*(?=;|$)")
+_NOTE_POINT_SIZE = re.compile(r"(?:^|;)\s*font-size:\s*([0-9]{1,2}(?:\.[0-9]{1,2})?)pt\s*(?=;|$)")
 _REST = re.compile(r"(?:^|;)\s*(?:color|font-size):\s*[^;]*")
 _ESCAPABLE = "\\*`~<>[]!#-.+_)|"
 _KIND = {"u": "u", "mark": "hl", "span": "span"}
 
 
-def _valid_open(name: str, css: str | None) -> bool:
+def _valid_open(name: str, css: str | None, note_sizes: bool) -> bool:
     if name == "u":
         return css is None
     if name == "mark":
@@ -37,13 +38,19 @@ def _valid_open(name: str, css: str | None) -> bool:
     if re.sub(r"[;\s]", "", _REST.sub("", css)):
         return False
     color, size = _COLOR.search(css), _SIZE.search(css)
-    return bool((color and color.group(1).lower() in _COLORS) or (size and int(size.group(1)) in _SIZES))
+    point_size = _NOTE_POINT_SIZE.search(css) if note_sizes else None
+    return bool(
+        (color and color.group(1).lower() in _COLORS)
+        or (size and int(size.group(1)) in _SIZES)
+        or (point_size and 4 <= float(point_size.group(1)) <= 21)
+    )
 
 
-def strip_inline(text: str) -> str:
-    """Visible text of a line body: formatting markers removed, escapes resolved."""
+def strip_inline(text: str, *, note_sizes: bool = False) -> str:
+    """Visible text of a journal line or note, without inline formatting and escapes."""
     out: list[tuple[str, int, int]] = []  # (kind, a, z): kind "" is a literal char, else a marker
     open_: dict[str, int] = {}  # marker kind -> index in `out`
+    span_depth = 0
     n = len(text)
 
     def toggle(kind: str, a: int, z: int, can_open: bool, can_close: bool) -> None:
@@ -92,17 +99,25 @@ def strip_inline(text: str) -> str:
         if ch == "<":
             m = _TAG.match(text, i)
             if m:
-                kind = _KIND[m.group("name")]
+                name = m.group("name")
+                closing = bool(m.group("slash"))
+                nested_span = note_sizes and name == "span"
+                depth = span_depth if closing else span_depth + 1
+                kind = f"span:{depth}" if nested_span else _KIND[name]
                 a, z = m.start(), m.end()
-                if m.group("slash"):
+                if closing:
                     if kind in open_:
                         out.append((kind, a, z))
                         del open_[kind]
+                        if nested_span:
+                            span_depth -= 1
                         i = z
                         continue
-                elif _valid_open(m.group("name"), m.group("css")) and kind not in open_:
+                elif _valid_open(name, m.group("css"), note_sizes) and kind not in open_:
                     open_[kind] = len(out)
                     out.append((kind, a, z))
+                    if nested_span:
+                        span_depth += 1
                     i = z
                     continue
         out.append(("", i, i + 1))

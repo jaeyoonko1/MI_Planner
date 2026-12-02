@@ -215,7 +215,7 @@ for (const name of ["code fence", "table", "quote", "html comment"]) {
 
 // ---- security and cleanup
 const d = document.createElement("div");
-d.innerHTML = '<div><span style="color:#123456;font-size:20px">x</span><font face="a">y</font><a href="http://e.com">z</a><a href="javascript:void(0)">w</a></div>';
+d.innerHTML = '<div><span style="color:#123456;font-size:20px">x</span><font face="a">y</font><a href="http://e.com">z</a><a href="javascript:void(0)" style="font-size:4pt">w</a></div>';
 const dropped = htmlToMd(d);
 ok(dropped === "xy[z](http://e.com)w\n", "disallowed styling and unsafe URLs are dropped, safe links are retained", show(dropped));
 const h = mdToHtml('<scr' + 'ipt>alert(1)</scr' + 'ipt> <img src=x onerror=1> <span style="color:red;x:y">q</span>');
@@ -317,6 +317,7 @@ ok(!hostile.querySelector("script,img,b") && ![...hostile.querySelectorAll("*")]
   editor.remove();
 }
 // ---- P3-04: the toolbar writes only preset formats and the saved file round-trips unchanged
+// ---- P3-04 / V-020: toolbar formats round-trip in the saved file
 {
   const wait = async () => fmt.syncNow(); // rAF does not run in a hidden pane
   const host = document.createElement("div");
@@ -365,6 +366,122 @@ ok(!hostile.querySelector("script,img,b") && ![...hostile.querySelectorAll("*")]
   ok(mixed === htmlToMd(load(mixed)) && mixed === rt(rt(mixed)), "toolbar: combined formats save the same after reopen", show(mixed));
   ok(/<span style="color:#1a73e8;font-size:28px">/.test(mixed) && mixed.includes("**") && mixed.includes("#ffd8a8"), "toolbar: combined formats keep every preset", show(mixed));
   ok(!/rgb\(|xxx|<font|font-weight|text-decoration/i.test(mixed), "toolbar: no browser-specific markup in the file", show(mixed));
+  const point = bar.querySelector('input[type="number"]');
+  const pointKey = (key) => point.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  const focusPoint = () => {
+    point.dispatchEvent(new PointerEvent("pointerdown"));
+    point.focus();
+  };
+  const pointSource = 'before <span style="color:#d93025;font-size:22px">**mixed**</span> after\n';
+  reload(pointSource);
+  pick("mixed");
+  focusPoint();
+  point.value = "4";
+  pointKey("Enter");
+  const pointMd = htmlToMd(ed);
+  const pointSpan = [...ed.querySelectorAll("span")].find((s) => s.style.fontSize === "4pt");
+  ok(pointSpan && Math.abs(parseFloat(getComputedStyle(pointSpan).fontSize) - 16 / 3) < 0.001
+    && document.activeElement === ed && getSelection().toString() === "mixed",
+  "toolbar: 4pt renders at 5⅓px and keeps focus and selection");
+  ok(pointMd.includes("font-size:4pt") && pointMd.includes("#d93025") && pointMd.includes("**mixed**")
+    && htmlToMd(load(pointMd)) === pointMd, "toolbar: point size keeps color and bold after reopen", show(pointMd));
+  document.execCommand("undo");
+  ok(htmlToMd(ed) === pointSource, "toolbar: one undo restores the preset size");
+  document.execCommand("redo");
+  ok(htmlToMd(ed) === pointMd, "toolbar: one redo restores 4pt");
+  focusPoint();
+  point.value = "3.99";
+  pointKey("Enter");
+  ok(!point.validity.valid && document.activeElement === point && htmlToMd(ed) === pointMd,
+    "toolbar: out of range input leaves the original formatting");
+  pointKey("Escape");
+  ok(document.activeElement === ed && getSelection().toString() === "mixed", "toolbar: Escape returns to the selection");
+  reload("before `code` after\n");
+  pick("co");
+  focusPoint();
+  point.value = "4";
+  pointKey("Enter");
+  const codePoint = 'before <span style="font-size:4pt">`co`</span>`de` after\n';
+  ok(htmlToMd(ed) === codePoint && htmlToMd(load(codePoint)) === codePoint,
+    "toolbar: a sized part of inline code saves as code", show(htmlToMd(ed)));
+  const linkUrl = "https://example.invalid/note?a=1&b=2";
+  const linkMd = `before [link label](${linkUrl}) after\n`;
+  const legacyLink = `<span style="font-size:22px">[**link label**](${linkUrl})</span>\n`;
+  ok(rt(legacyLink) === legacyLink && rw(legacyLink) === legacyLink, "toolbar: existing stored links keep their formatting and address");
+  const applyPoint = (value) => {
+    focusPoint();
+    point.value = String(value);
+    pointKey("Enter");
+  };
+  const linkState = (md) => {
+    const link = load(md).querySelector("a");
+    return link?.getAttribute("href") === linkUrl && link.dataset.md === "1"
+      && link.title === "Ctrl+클릭으로 열기" ? link : null;
+  };
+  reload(linkMd);
+  pick("link label");
+  applyPoint(4);
+  const smallLink = htmlToMd(ed);
+  const reopenedSmall = linkState(smallLink);
+  ok(ed.querySelector("a").style.fontSize === "4pt" && document.activeElement === ed
+    && getSelection().toString() === "link label" && reopenedSmall?.querySelector("span")?.style.fontSize === "4pt"
+    && reopenedSmall.textContent === "link label", "toolbar: a whole link retains its 4pt size, label and destination", show(smallLink));
+  document.execCommand("undo");
+  ok(htmlToMd(ed) === linkMd, "toolbar: one undo restores the unformatted link");
+  document.execCommand("redo");
+  ok(htmlToMd(ed) === smallLink && smallLink.includes("font-size:4pt"), "toolbar: one redo restores the saved link size", show(htmlToMd(ed)));
+  const bracketLabel = String.raw`label \[v2\] end`;
+  const bracketLink = `before [${bracketLabel}](${linkUrl}) after\n`;
+  reload(bracketLink);
+  pick("label [v2] end");
+  applyPoint(4);
+  const savedBracketLink = htmlToMd(ed);
+  const reopenedBracketLink = linkState(savedBracketLink);
+  ok(rt(bracketLink) === bracketLink && savedBracketLink === `before [<span style="font-size:4pt">${bracketLabel}</span>](${linkUrl}) after\n`
+    && reopenedBracketLink?.textContent === "label [v2] end"
+    && reopenedBracketLink.querySelector("span")?.style.fontSize === "4pt",
+    "toolbar: sizing an entire link preserves escaped brackets, destination and title", show(savedBracketLink));
+  const complexLabel = String.raw`**\[v2\]** \\\[path\\\] \* \~ \<u> !\[sample\] \[\[wiki\]\]` + " \\` `code [x]`";
+  const complexText = "[v2] \\[path\\] * ~ <u> ![sample] [[wiki]] ` code [x]";
+  reload(`before [${complexLabel}](${linkUrl}) after\n`);
+  ed.focus();
+  getSelection().selectAllChildren(ed.querySelector("a"));
+  applyPoint(4);
+  const savedComplexLink = htmlToMd(ed);
+  const reopenedComplex = linkState(savedComplexLink);
+  ok(reopenedComplex?.textContent === complexText && reopenedComplex.querySelector("b")?.textContent === "[v2]"
+    && reopenedComplex.querySelector("code")?.textContent === "code [x]" && !reopenedComplex.querySelector("u, img, a")
+    && reopenedComplex.querySelector("span")?.style.fontSize === "4pt" && rw(savedComplexLink) === savedComplexLink,
+    "toolbar: a link label keeps backslashes, Markdown punctuation and allowed formatting", show(savedComplexLink));
+  reload(linkMd);
+  pick("label");
+  applyPoint(21);
+  const partialLink = linkState(htmlToMd(ed));
+  ok(partialLink?.querySelector("span")?.style.fontSize === "21pt"
+    && partialLink.querySelector("span").textContent === "label" && partialLink.textContent === "link label",
+    "toolbar: part of a link round-trips at 21pt", show(htmlToMd(ed)));
+  reload(`before [**link** <mark>label</mark>](${linkUrl}) after\n`);
+  ed.focus();
+  const linkPara = ed.firstElementChild;
+  getSelection().setBaseAndExtent(linkPara.lastChild, 3, linkPara.firstChild, 3);
+  const mixedSelection = getSelection().toString();
+  applyPoint(4);
+  const mixedLink = htmlToMd(ed);
+  const reopenedMixed = linkState(mixedLink);
+  ok(getSelection().toString() === mixedSelection && reopenedMixed?.querySelector("b")?.textContent === "link"
+    && reopenedMixed?.querySelector("mark")?.textContent === "label"
+    && (reopenedMixed?.closest('[style*="4pt"]') || reopenedMixed?.querySelector('[style*="4pt"]')),
+    "toolbar: link plus plain-text selection keeps its size, bold and highlight", show(mixedLink));
+  for (const [px, name] of [[11, "극소"], [13, "소"], [15, "보통"], [18, "중"], [22, "대"], [28, "특대"]]) {
+    reload(px === 15 ? `[<span style="font-size:22px">link label</span>](${linkUrl})\n` : linkMd);
+    pick("link label");
+    btn(`글자 크기 ${px}px (${name})`).click();
+    const md = htmlToMd(ed);
+    const saved = linkState(md);
+    const savedSize = saved?.querySelector("span")?.style.fontSize;
+    ok(saved?.textContent === "link label" && savedSize === (px === 15 ? undefined : `${px}px`),
+      `toolbar: link size preset ${px}px round-trips`, show(md));
+  }
   // state follows the caret
   reload("가 **굵게** 보통 <span style=\"font-size:22px\">큰글자</span> <span style=\"color:#d93025\">빨강</span>\n");
   pick("굵게"); await wait();

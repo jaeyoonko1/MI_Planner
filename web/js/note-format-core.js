@@ -1,5 +1,13 @@
 // Pure helpers for the note formatting toolbar (P3-04). No DOM here, so Node can test them.
-// Saved format stays preset-only (D-15): sizes, text colors and highlights come from the lists in mdconv.js.
+
+export const NOTE_SIZE_PT_MIN = 4;
+export const NOTE_SIZE_PT_MAX = 21; // 28 CSS px, the largest note preset
+
+export function noteSizeInPoints(value) {
+  if (!/^\d{1,2}(?:\.\d{1,2})?$/.test(value)) return null;
+  const pt = Number(value);
+  return pt >= NOTE_SIZE_PT_MIN && pt <= NOTE_SIZE_PT_MAX ? pt : null;
+}
 
 export const KEYS = {
   bold: "Ctrl+B", italic: "Ctrl+I", underline: "Ctrl+U", strike: "Ctrl+-",

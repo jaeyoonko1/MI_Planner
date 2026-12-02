@@ -58,7 +58,7 @@ _FORMAT_HINT = re.compile(r"[*~<\\]")
 
 def _markdown_plain(text: str) -> str:
     # Inline formatting (V-003) must not split a word the user searches for.
-    return "\n".join(strip_inline(line) if _FORMAT_HINT.search(line) else line for line in text.split("\n"))
+    return "\n".join(strip_inline(line, note_sizes=True) if _FORMAT_HINT.search(line) else line for line in text.split("\n"))
 
 
 def _plain(text: str, kind: str) -> str:

@@ -21,7 +21,7 @@ def test_search_titles_live_bodies_and_tasks(tmp_path: Path) -> None:
     vault = tmp_path / "vault"
     with TestClient(create_app(tmp_path / "db.sqlite", vault)) as client:
         _page(client, "Needle")
-        body = _page(client, "기록", "접두사 needle 접미사")
+        body = _page(client, "기록", '접두사 nee<span style="font-size:4pt"><span style="color:#d93025">dle</span></span> 접미사')
         _page(client, "HTML 자료", "<p>NEEdle 엔진</p><script>var hiddenNeedle = 1</script>", kind="html")
         deleted = _page(client, "삭제 예정", "needle")
         assert client.delete("/api/pages", params={"path": deleted}).status_code == 200
@@ -36,7 +36,7 @@ def test_search_titles_live_bodies_and_tasks(tmp_path: Path) -> None:
         assert response.status_code == 200
         results = response.json()
         assert results["pages"][0]["title"] == "Needle"
-        assert any(p["path"] == body and "needle" in p["snippet"] for p in results["pages"])
+        assert any(p["path"] == body and p["snippet"] == "접두사 needle 접미사" for p in results["pages"])
         assert any(t["id"] == task["id"] and t["path"] == linked and "live" in t["snippet"] for t in results["tasks"])
         assert any(t["id"] == standalone["id"] and t["path"] is None for t in results["tasks"])
         assert all(p["path"] != deleted for p in results["pages"])

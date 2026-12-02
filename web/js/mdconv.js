@@ -5,6 +5,7 @@
 //            ![alt](files/name.png) images, optional width {size=small} {size=orig} {width=480} (P2B-10)
 //   inline : **bold** *italic* ~~strike~~ `code`, and ONLY these HTML tags:
 //            <u>, <mark style="background:#rrggbb">, <span style="color:#rrggbb;font-size:NNpx">
+//            Note sizes entered directly use a bounded point value in the same font-size declaration (V-020).
 // Anything else is dropped on save (serializer) or shown as plain text (reader).
 // Links (V-007): [text](url) is shown as a link (Ctrl+click opens it) and written back the same way; only http(s),
 // mailto, onenote and ftp addresses count, anything else stays plain text.
@@ -20,6 +21,7 @@ import { IMG_ATTR_RE, imgCssWidth, imgSuffix, parseImgAttr } from "./memocore.js
 import { listTree, segment } from "./mdblocks.js";
 import { inspectExcelTableBlock } from "./excel-table-block.js";
 import { STEP } from "./lineeditor-core.js";
+import { noteSizeInPoints } from "./note-format-core.js";
 import { cellText, parseNoteTable } from "./note-table-model.js";
 
 export const SIZES = [11, 13, 15, 18, 22, 28]; // px presets (6 steps)
@@ -40,6 +42,11 @@ export function markdownUrl(href) {
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const WIKI_TOKEN = /\[\[[^\x00\[\]\\\r\n]+\]\]/g;
 const escAttr = (s) => esc(s).replace(/"/g, "&quot;").replace(/\r/g, "&#13;");
+
+function pointFontSize(value) {
+  const pt = value?.endsWith("pt") ? noteSizeInPoints(value.slice(0, -2)) : null;
+  return pt === null ? "" : `${pt}pt`;
+}
 
 // ---------------------------------------------------------------- reader --
 export function inlineToHtml(text, fileUrl) {
@@ -69,8 +76,9 @@ export function inlineToHtml(text, fileUrl) {
   s = s.replace(/<\/mark>/gi, () => put("</mark>"));
   s = s.replace(/<span style="([^"]*)">/gi, (_, css) => {
     const color = /color:\s*(#[0-9a-fA-F]{6})/.exec(css);
-    const size = /font-size:\s*(\d{1,2})px/.exec(css);
-    const decl = [color && `color:${color[1]}`, size && `font-size:${size[1]}px`].filter(Boolean).join(";");
+    const value = /(?:^|;)\s*font-size:\s*([^;]+)\s*(?=;|$)/.exec(css)?.[1].trim();
+    const size = /^\d{1,2}px$/.test(value) ? value : pointFontSize(value);
+    const decl = [color && `color:${color[1]}`, size && `font-size:${size}`].filter(Boolean).join(";");
     return put(decl ? `<span style="${decl}">` : "<span>");
   });
   s = s.replace(/<\/span>/gi, () => put("</span>"));
@@ -359,9 +367,14 @@ function hex(c) {
   return "#" + [m[1], m[2], m[3]].map((v) => (+v).toString(16).padStart(2, "0")).join("");
 }
 
-const escPlain = (t) =>
-  t.replace(/\u00a0/g, " ").replace(/([\\*`~<])/g, "\\$1").replace(/!\[/g, "\\!\\[");
-function escText(text) {
+function escPlain(text, linkLabel = false) {
+  const escaped = text.replace(/\u00a0/g, " ").replace(/[\\*`~<]/g, "\\$&");
+  return linkLabel ? escaped.replace(/[\[\]]/g, "\\$&") : escaped.replace(/!\[/g, "\\!\\[");
+}
+
+function escText(text, linkLabel) {
+  // Link delimiters are parsed after escapes, so literal brackets can stay inside the label.
+  if (linkLabel) return escPlain(text, true);
   let out = "", offset = 0;
   for (const match of text.matchAll(WIKI_TOKEN)) {
     const prefix = text.slice(offset, match.index);
@@ -374,11 +387,35 @@ function escText(text) {
   return out + escPlain(text.slice(offset));
 }
 
-function inl(node) {
+// Markdown code is literal. A point size applied inside it needs its own code run.
+function inlineCodeMd(node, linkLabel) {
+  const text = node.textContent;
+  if (!text || text.includes("`")) return escText(text, linkLabel);
+  const runs = [];
+  function collect(parent, inheritedSize) {
+    const size = pointFontSize(parent.style?.fontSize) || inheritedSize;
+    for (const child of parent.childNodes) {
+      if (child.nodeType === 1) {
+        collect(child, size);
+      } else if (child.nodeType === 3 && child.data) {
+        const last = runs.at(-1);
+        if (last?.size === size) last.text += child.data;
+        else runs.push({ text: child.data, size });
+      }
+    }
+  }
+  collect(node, "");
+  return runs.map(({ text, size }) => {
+    const code = `\`${text}\``;
+    return size ? `<span style="font-size:${size}">${code}</span>` : code;
+  }).join("");
+}
+
+function inl(node, linkLabel = false) {
   let s = "";
   for (const n of node.childNodes) {
     if (n.nodeType === 3) {
-      s += escText(n.textContent);
+      s += escText(n.textContent, linkLabel);
       continue;
     }
     if (n.nodeType !== 1) continue;
@@ -397,23 +434,20 @@ function inl(node) {
       continue;
     }
     if (t === "code") {
-      const c = n.textContent;
-      if (c && !c.includes("`")) s += `\`${c}\``;
-      else s += escText(c);
+      s += inlineCodeMd(n, linkLabel);
       continue;
     }
     if (/^(ul|ol|div|p|h[1-6]|li)$/.test(t)) {
-      s += inl(n); // stray nested block inside an inline run
+      s += inl(n, linkLabel); // stray nested block inside an inline run
       continue;
     }
-    let inner = inl(n);
+    const href = t === "a" ? n.getAttribute("href") || "" : "";
+    if (t === "a" && !LINK_HREF.test(href)) {
+      s += inl(n, linkLabel);
+      continue;
+    }
+    let inner = inl(n, linkLabel || Boolean(href));
     if (!inner) continue;
-    if (t === "a") {
-      const href = n.getAttribute("href") || "";
-      if (LINK_HREF.test(href)) inner = `[${inner.replace(/[\[\]]/g, (ch) => (ch === "[" ? "(" : ")"))}](${markdownUrl(href)})`;
-      s += inner;
-      continue;
-    }
     const st = n.style || {};
     const fw = st.fontWeight;
     if (t === "b" || t === "strong" || fw === "bold" || +fw >= 600) inner = `**${inner}**`;
@@ -427,11 +461,14 @@ function inl(node) {
       inner = bg === HLS[0] && !n.hasAttribute("data-s") ? `<mark>${inner}</mark>` : `<mark style="background:${bg}">${inner}</mark>`;
     }
     const col = hex(st.color);
-    const fs = parseFloat(st.fontSize);
+    const fs = /^(\d{1,2})px$/.exec(st.fontSize)?.[1];
+    const size = SIZES.includes(+fs) && +fs !== BASE_PX ? st.fontSize : pointFontSize(st.fontSize);
     const css = [];
     if (col && COLORS.includes(col) && col !== COLORS[0]) css.push(`color:${col}`);
-    if (fs && SIZES.includes(fs) && fs !== BASE_PX) css.push(`font-size:${fs}px`);
+    if (size) css.push(`font-size:${size}`);
     if (css.length) inner = `<span style="${css.join(";")}">${inner}</span>`;
+    // Chromium can style the anchor itself when the entire label is selected.
+    if (href) inner = `[${inner}](${markdownUrl(href)})`;
     s += inner;
   }
   return s;
