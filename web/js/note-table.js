@@ -7,13 +7,15 @@ import {
   PAYLOAD_TYPE, cellHtml, cellPlain, clearRange, fillDown, fillRight, isRichCell, moveCursor, nextSortDirection,
   normalizeRange, parsePayload, pasteIntoRange, rangeToHtml, rangeToPayload, rangeToTsv, restoreRowOrder, tabTarget,
 } from "./note-table-range.js";
-import { blockSources, clipboardToTable, pasteNotes, tableBlockToSource } from "./paste-html.js";
+import { blockSources, clipboardToTable, escapeInline, pasteNotes, tableBlockToSource } from "./paste-html.js";
 import { excelTableFromPaste, serializeExcelTable } from "./excel-table-block.js";
 import { mdToHtml, refreshExcelTableViews } from "./mdconv.js";
 import { hidePasteChip, showPasteChip } from "./paste-chip.js";
 import { toast } from "./toast.js";
 import { inMenu, pasteClipboard, registerContext } from "./contextmenu.js";
 import { fitExcelText, mountNoteExcel } from "./note-excel.js";
+
+const plainCellSource = text => cellSource(escapeInline(text));
 
 // Inside a table cell the innermost scope wins: these keys edit the table, not the note columns (V-008).
 export const TABLE_KEY_HELP = [
@@ -451,7 +453,10 @@ function mountTable(block, table, host) {
   // The grid to paste: our own payload, then clipboard HTML table, then tab separated text.
   function clipboardGrid(data, format) {
     const payload = parsePayload(data.getData(PAYLOAD_TYPE));
-    if (payload) return { grid: format ? payload : payload.map(row => row.map(source => cellSource(cellPlain(source)))), notes: [], formatted: format };
+    if (payload) {
+      const grid = format ? payload : payload.map(row => row.map(source => plainCellSource(cellPlain(source))));
+      return { grid, notes: [], formatted: format };
+    }
     const hit = clipboardToTable({ html: data.getData("text/html"), text: data.getData("text/plain") });
     if (hit) return { grid: blockSources(hit.block, format), notes: pasteNotes(hit.block), formatted: format && hit.block.hasFormat };
     return null;
@@ -502,7 +507,7 @@ function mountTable(block, table, host) {
     if (!text) return;
     event.preventDefault();
     commitEdit();
-    pasteGrid(parseClipboardTable(text).map(row => row.map(cellSource)), []);
+    pasteGrid(parseClipboardTable(text).map(row => row.map(plainCellSource)), []);
   });
 
   // ---- rendering ----

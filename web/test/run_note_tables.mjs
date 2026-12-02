@@ -29,6 +29,14 @@ for (const column of [[["first"], [""]], [["first"], [""], [""]], [[""], [""]], 
 }
 assert.deepEqual(parseClipboardTable("A\tB\r\n1\t2\r\n"), [["A", "B"], ["1", "2"]]);
 assert.deepEqual(parseClipboardTable('"한 열\n두 줄"\t"따옴표 ""포함"""\n'), [["한 열\n두 줄", '따옴표 "포함"']]);
+assert.deepEqual(parseClipboardTable('"LOT" suffix\t42\r\n"\t"ok"\r\n'), [
+  ['"LOT" suffix', '42'], ['"', 'ok'],
+]);
+assert.deepEqual(parseClipboardTable('"unterminated\tfirst\r\nsecond" text\tlast'), [
+  ['"unterminated', 'first'], ['second" text', 'last'],
+]);
+assert.deepEqual(parseClipboardTable('""""\t""\r\n', 2), [['"', '']]);
+assert.equal(parseClipboardTable('""""\t""\r\n', 1), null);
 assert.equal(pasteTableCells(table, 4, 1, cells), true);
 assert.equal(table.rows.length, 7);
 assert.equal(table.width, 3);

@@ -10,7 +10,7 @@ export const PAYLOAD_TYPE = "application/x-mi-planner-cells";
 
 // ---------------------------------------------------------------- rich cell rendering --
 // A cell is rich when its text uses the note's inline markup (see mdconv.js). Plain cells are shown as typed.
-const RICH = /\*|~~|`|<u>|<mark|<span |\\[\\*`~<]/;
+const RICH = /\*|~~|`|<u>|<mark|<span |\\[\\*`~<\[]/;
 export const isRichCell = (source) => RICH.test(cellText(source));
 
 /** Sanitized HTML of one cell (mdconv's reader: only <b> <i> <s> <u> <mark> <span style="color"> <code> and text). */

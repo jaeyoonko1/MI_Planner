@@ -255,21 +255,30 @@ export function sortTableRows(table, column, direction, read = cellText) {
   return true;
 }
 
+function quotedFieldEnd(text, start) {
+  let end = text.indexOf('"', start + 1);
+  while (end !== -1 && text[end + 1] === '"') {
+    end = text.indexOf('"', end + 2);
+  }
+  // Only a complete quoted field may consume tabs or newlines as cell content.
+  return end !== -1 && (end + 1 === text.length || /[\t\r\n]/.test(text[end + 1])) ? end : -1;
+}
+
 export function parseClipboardTable(text, maxCells = Infinity) {
   const grid = [[]];
   let cellCount = 0;
   let value = "";
-  let quoted = false;
   for (let index = 0; index < text.length; index++) {
     const char = text[index];
-    if (char === '"' && quoted && text[index + 1] === '"') {
-      value += '"';
-      index++;
-    } else if (char === '"' && quoted) {
-      quoted = false;
-    } else if (char === '"' && !value && text.indexOf('"', index + 1) !== -1) {
-      quoted = true;
-    } else if (!quoted && /[\t\r\n]/.test(char)) {
+    if (char === '"' && !value) {
+      const end = quotedFieldEnd(text, index);
+      if (end !== -1) {
+        value = text.slice(index + 1, end).replaceAll('""', '"');
+        index = end;
+        continue;
+      }
+    }
+    if (/[\t\r\n]/.test(char)) {
       if (++cellCount > maxCells) return null;
       grid.at(-1).push(value);
       value = "";

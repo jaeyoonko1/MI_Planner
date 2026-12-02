@@ -263,6 +263,59 @@ ok(!hostile.querySelector("script,img,b") && ![...hostile.querySelectorAll("*")]
        "table edit changes only the selected row");
   }
 }
+{
+  const editor = load("| A | B |\n| --- | --- |\n| old | old |");
+  document.body.append(editor);
+  const binding = bindNoteTables(editor, () => {});
+  binding.refresh();
+  const first = () => editor.querySelector('textarea[data-row="1"][data-column="0"]');
+  function paste(data, textOnly = false) {
+    const field = first();
+    field.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+    field.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
+    if (textOnly) {
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "V", ctrlKey: true, shiftKey: true, bubbles: true }));
+    }
+    field.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  }
+  const views = () => [...editor.querySelectorAll("tbody .note-table-view")];
+  const plain = new DataTransfer();
+  plain.setData("text/plain", '*표시*\t"<u>값</u>"');
+  paste(plain);
+  ok(views().map(view => view.textContent).join("|") === "*표시*|<u>값</u>",
+    "GFM paste: one-row TSV preserves literal emphasis and underline markers");
+
+  const links = new DataTransfer();
+  links.setData("text/plain", '*표시* [검사](https://example.invalid)\t[[설비]]');
+  paste(links);
+  ok(views().map(view => view.textContent).join("|") === "*표시* [검사](https://example.invalid)|[[설비]]"
+    && views().every(view => !view.querySelector("a")),
+    "GFM paste: plain TSV preserves Markdown and wiki link notation");
+
+  links.setData("text/plain", String.raw`\[[설비]]` + "\t![그림](files/test.png)");
+  paste(links);
+  ok(views().map(view => view.textContent).join("|") === String.raw`\[[설비]]|![그림](files/test.png)`
+    && !views()[1].querySelector("img"),
+    "GFM paste: plain TSV preserves existing backslashes and image notation");
+
+  const imported = new DataTransfer();
+  imported.setData("text/html", '<table><tr><td><b>[검사](https://example.invalid)</b></td>'
+    + '<td><b><a href="https://example.invalid">실제 링크 [검사](https://example.invalid)</a></b></td></tr></table>');
+  paste(imported);
+  ok(views()[0].textContent === "[검사](https://example.invalid)" && !views()[0].querySelector("a")
+    && views()[1].querySelector("a")?.textContent === "실제 링크 (검사)(https://example.invalid)",
+    "GFM paste: imported HTML distinguishes link notation from formatted hyperlinks");
+  const copied = new DataTransfer();
+  copied.setData("application/x-mi-planner-cells", JSON.stringify({ v: 1, rows: [["<u>\\*표시\\*</u>"]] }));
+  paste(copied);
+  ok(views()[0].querySelector("u")?.textContent === "*표시*",
+    "GFM paste: internal clipboard retains formatting by default");
+  paste(copied, true);
+  ok(views()[0].textContent === "*표시*" && !views()[0].querySelector("u, i"),
+    "GFM paste: text-only internal paste preserves literal markers while removing formatting");
+  binding.destroy();
+  editor.remove();
+}
 // ---- P3-04: the toolbar writes only preset formats and the saved file round-trips unchanged
 {
   const wait = async () => fmt.syncNow(); // rAF does not run in a hidden pane

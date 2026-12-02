@@ -321,6 +321,9 @@ assert.deepEqual(pasteExcelTextRange(withMerge, "header", "lot", "a\tb\na\tb"), 
 assert.deepEqual(pasteExcelTextRange(withMerge, "header", "lot", "a\t"), { error: "merge" });
 assert.deepEqual(pasteExcelTextRange(unmerged, "header", "lot", "a\tb\nc"), { error: "source" });
 assert.deepEqual(pasteExcelTextRange(unmerged, "blank", "rate", "a\tb"), { error: "bounds" });
+const literalQuoteRange = pasteExcelTextRange(unmerged, "header", "lot", '"LOT" suffix\t42\r\n"\t"ok"\r\n');
+assert.deepEqual(literalQuoteRange.table?.rows.slice(0, 2).map(row => row.cells.map(cell => cell.displayText)),
+  [['"LOT" suffix', '42'], ['"', 'ok']]);
 const singleColumn = pasteExcelTextRange(unmerged, "header", "rate", '001\r\n"12.5%\nsecond line"\r\n');
 assert.deepEqual(singleColumn.table.rows.slice(0, 2).map(row => row.cells[1].displayText), ["001", "12.5%\nsecond line"]);
 assert.deepEqual(singleColumn.table.rows[2], unmerged.rows[2]);

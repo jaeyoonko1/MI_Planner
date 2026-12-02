@@ -388,13 +388,15 @@ export function runsToLines(runs, stylesMatch = sameStyle) {
 }
 
 const ESCAPABLE_TAG = /<(?=\/?(?:u|mark|span)[\s>])/g;
+const LINK_OPENER = /\[(?=\[|[^\[\]\r\n]*\]\((?:https?:|mailto:|onenote:|ftp:|files\/))/gi;
 /** Text that must not be read as markup when it is stored verbatim inside a cell. */
 export function escapeInline(text) {
   return text
-    .replace(/\\(?=[\\*`~<])/g, "\\\\")
+    .replace(/\\(?=[\\*`~<\[])/g, "\\\\")
     .replace(/([*`])/g, "\\$1")
     .replace(/~(?=~)|(?<=~)~/g, "\\~")
-    .replace(ESCAPABLE_TAG, "\\<");
+    .replace(ESCAPABLE_TAG, "\\<")
+    .replace(LINK_OPENER, "\\[");
 }
 
 function wrapRun(run) {
@@ -421,9 +423,11 @@ function linkMarkdown(runs, format) {
   const raw = runs.map((run) => run.text).join("");
   if (!raw.trim()) return "";
   const [, lead, , trail] = /^(\s*)([\s\S]*?)(\s*)$/.exec(raw);
-  const text = runs.map((run) => runMarkdown(run, format)).join("").trim();
+  const text = runs.map((run) => runMarkdown({
+    ...run, text: run.text.replace(/[[\]]/g, (ch) => (ch === "[" ? "(" : ")")),
+  }, format)).join("").trim();
   if (raw.trim() === href.trim()) return lead + escapeInline(href.trim()) + trail; // the link text is the address
-  return lead + `[${text.replace(/[\[\]]/g, (ch) => (ch === "[" ? "(" : ")"))}](${markdownUrl(href)})` + trail;
+  return lead + `[${text}](${markdownUrl(href)})` + trail;
 }
 
 function imageMarkdown(image, refs) {
