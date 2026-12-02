@@ -237,29 +237,30 @@ def sync_day(
             continue
         seen.add(tid)
         patch: dict[str, Any] = {}
-        title = clean_title(p["title"])
-        # A link that is new in this save never renames the issue (V-023): the line is shown with the issue's current title.
+        # A new link uses the current issue state; existing links still apply edits from the journal.
         fresh_link = tid not in already_linked
-        if title and title != task["title"] and not fresh_link:
-            patch["title"] = title
-        sym = p["sym"]
-        if sym == "x":
-            if task["status"] != "done":
-                patch["status"] = "done"
-        else:
-            if task["status"] == "done":
-                patch["status"] = "todo"
-                if sym == " " and task["mark"]:  # un-checking a starred task restores its star
-                    sym = _MARK_TO_SYMBOL[task["mark"]]
-            if _SYMBOL_TO_MARK[sym] != task["mark"]:
-                patch["mark"] = _SYMBOL_TO_MARK[sym]
+        title = clean_title(p["title"])
+        if not fresh_link:
+            if title and title != task["title"]:
+                patch["title"] = title
+            sym = p["sym"]
+            if sym == "x":
+                if task["status"] != "done":
+                    patch["status"] = "done"
+            else:
+                if task["status"] == "done":
+                    patch["status"] = "todo"
+                    if sym == " " and task["mark"]:  # un-checking a starred task restores its star
+                        sym = _MARK_TO_SYMBOL[task["mark"]]
+                if _SYMBOL_TO_MARK[sym] != task["mark"]:
+                    patch["mark"] = _SYMBOL_TO_MARK[sym]
         if task["planned_date"] != day:
             patch["planned_date"] = day
             moved_here.append(tid)
         if patch:
             updated[tid] = repo.update(conn, tid, patch)
         cur = updated.get(tid, task)
-        shown = p["title"] if clean_title(p["title"]) and not fresh_link else escape_title(cur["title"])
+        shown = p["title"] if title and not fresh_link else escape_title(cur["title"])
         out.append(build_line(p["ind"], symbol(cur["status"], cur["mark"]), shown, tid, p["bullet"]))
     # links that disappeared from this day: the plan on this day is gone, the task stays
     for tid in set(link_ids(old_body)) - seen:

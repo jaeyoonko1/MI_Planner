@@ -185,7 +185,7 @@ def test_new_link_keeps_literal_marks_of_the_title_through_later_saves(tmp_path)
     from app.journal_links import clean_title, escape_title
     from app.main import create_app
 
-    for title in ("a *b* c", "~~x~~", "<u>t</u>", "a\*b", "**굵게**"):
+    for title in ("a *b* c", "~~x~~", "<u>t</u>", r"a\*b", "**굵게**"):
         assert clean_title(escape_title(title)) == title
     with TestClient(create_app(tmp_path / "db.sqlite", tmp_path / "vault")) as client:
         tid = client.post("/api/todos", json={"title": "a *b* c"}).json()["id"]
@@ -194,3 +194,15 @@ def test_new_link_keeps_literal_marks_of_the_title_through_later_saves(tmp_path)
         second = client.put("/api/journal/2026-11/30", json={"content": first + "\n- [ ] 다른 줄"}).json()["content"]
         assert client.get(f"/api/todos/{tid}").json()["title"] == "a *b* c"
         assert second.startswith(first)
+
+
+def test_fresh_link_keeps_current_issue_completion_and_mark(client) -> None:
+    task = add(client, title="Updated issue", mark="urgent")
+    tid = task["id"]
+    assert client.patch(f"/api/todos/{tid}", json={"status": "done"}).status_code == 200
+
+    saved = put_day(client, D1, f"- [*] Stale candidate → 할일 #{tid}")
+
+    assert saved["content"] == f"- [x] Updated issue → 할일 #{tid}"
+    current = client.get(f"/api/todos/{tid}").json()
+    assert (current["status"], current["mark"], current["planned_date"]) == ("done", "urgent", D1)

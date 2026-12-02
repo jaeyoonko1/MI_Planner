@@ -50,6 +50,9 @@ assert.equal(linkedLine("", { id: 9, title: "a *b* c", status: "todo" }).text, "
   const again = "- 가 → 할일 #5\n- 나 [[평";
   assert.ok(issueLinkRefusal(again, openTrigger(again, again.length), 5), "the same issue twice in a day is refused");
   assert.equal(issueLinkRefusal("- 나 [[평", openTrigger("- 나 [[평", 8), 5), "");
+  const withSpace = "- [ ] First → 할일 #5  \n- Second [[";
+  assert.ok(issueLinkRefusal(withSpace, openTrigger(withSpace, withSpace.length), 5));
+  assert.equal(withoutFragment(closed, openTrigger(closed, 6)), null, "cancelling inside a saved link preserves it");
   const esc = "계획 [[평가";
   assert.equal(withoutFragment(esc, openTrigger(esc, esc.length)).v, "계획 ");
 }

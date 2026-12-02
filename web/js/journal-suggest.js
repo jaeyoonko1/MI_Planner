@@ -7,7 +7,7 @@ import { escapePlain, replaceRendered } from "./lineeditor-format.js";
 import { wikiKey, wikiPages, wikiReference } from "./wikilinks.js";
 
 const INCOMPLETE = /(^|[^\\\[])\[\[([^\[\]\r\n]*)$/;
-const TAIL = /→ 할일 #\d+\s*$/;
+const TAIL = /→ 할일 #(\d+)\s*$/;
 const RECENT_DAYS = 14;
 const FRESH_MS = 30000;
 const PER_KIND = 6;
@@ -86,6 +86,7 @@ export function relocateTrigger(now, then, trigger) {
 
 /** The state without the half-typed `[[...` (a refused or cancelled pick leaves the line as it was before it was typed). */
 export function withoutFragment(value, trigger) {
+  if (value.slice(trigger.start, trigger.end).endsWith("]]")) return null;
   return replaceRendered({ v: value, s: trigger.start, e: trigger.end }, "");
 }
 
@@ -94,7 +95,7 @@ export function issueLinkRefusal(value, trigger, id) {
   if (TAIL.test(value.slice(trigger.lineStart, trigger.lineEnd))) {
     return "이미 이슈에 연결된 줄이에요. 연결을 바꾸려면 줄 끝의 → 할일 부분을 먼저 지워 주세요.";
   }
-  if (new RegExp(`→ 할일 #${id}\s*$`, "m").test(value)) return `이슈 #${id}는 이 일지에 이미 연결돼 있어요.`;
+  if (value.split("\n").some((line) => Number(TAIL.exec(line)?.[1]) === id)) return `이슈 #${id}는 이 일지에 이미 연결돼 있어요.`;
   return "";
 }
 
@@ -230,7 +231,7 @@ export function bindJournalSuggest(view, host, io) {
     if (next) io.commit(next, st);
   }
 
-  async function linkIssue(task, trigger, before) {
+  async function linkIssue(task, trigger) {
     const value = io.value();
     const refusal = issueLinkRefusal(value, trigger, task.id);
     if (refusal) {
@@ -243,11 +244,13 @@ export function bindJournalSuggest(view, host, io) {
     try {
       current = await api.getTodo(task.id);
     } catch {
+      if (document.activeElement !== view || io.composing()) return;
       dropFragment(trigger, value); // only the typed piece, and only if its line is still exactly as it was
       io.notify("이슈를 불러오지 못해 연결하지 않았어요.");
       return;
     }
     // The editor went on while waiting: write only where the line can be found again, never at the old offsets.
+    if (document.activeElement !== view || io.composing()) return;
     const now = io.value();
     const at = relocateTrigger(now, value, trigger);
     const st = io.state();
@@ -263,7 +266,7 @@ export function bindJournalSuggest(view, host, io) {
     const trigger = openTrigger(io.value(), st.s);
     if (!trigger) return hide();
     hide();
-    if (item.kind === "task") return linkIssue(item.task, trigger, st);
+    if (item.kind === "task") return linkIssue(item.task, trigger);
     const next = replaceRendered({ v: io.value(), s: trigger.start, e: trigger.end }, `[[${wikiReference(item.page)}]]`);
     if (next) io.commit(next, st);
   }
