@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src * data:; base-uri 'none'; form-action 'none'">
+<title>MI_Planner · 업무용 로컬 워크스페이스</title>
+<style>
+:root{
+  --bg:#02040a; --bg-2:#070c18; --panel:#0d1421; --panel-2:#111a2a;
+  --line:rgba(145,174,255,.14); --line-2:rgba(132,166,255,.32);
+  --text:#edf4ff; --text-2:#c3d0e6; --muted:#9aa9c3; --dim:#6f7f9a;
+  --blue:#729eff; --cyan:#5ee6f4; --green:#64e4ae; --red:#ff8ba1; --yellow:#ffd27b;
+  --font:"Segoe UI Variable Text","Segoe UI","Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif;
+  --mono:"Cascadia Code","Cascadia Mono",Consolas,monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:72px}
+body{word-break:keep-all;overflow-wrap:break-word;margin:0;background:var(--bg);color:var(--text);font:16px/1.7 var(--font);letter-spacing:-.012em;-webkit-font-smoothing:antialiased}
+body:before{content:"";position:fixed;inset:0;pointer-events:none;z-index:-1;background:radial-gradient(ellipse 70% 40% at 80% -5%,rgba(51,82,164,.16),transparent 70%)}
+a{color:inherit;text-decoration:none}
+:focus-visible{outline:2px solid var(--cyan);outline-offset:3px;border-radius:6px}
+.wrap{width:min(1120px,100% - 48px);margin:0 auto}
+h1,h2,h3,p{margin:0}
+code,pre,kbd{font-family:var(--mono)}
+
+/* top bar */
+.bar{position:sticky;top:0;z-index:10;background:rgba(2,4,10,.86);backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+.bar .wrap{height:56px;display:flex;align-items:center;gap:28px}
+.logo{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:-.04em}
+.logo i{width:28px;height:28px;border:1px solid var(--line-2);border-radius:8px;display:grid;place-items:center;color:var(--blue);background:rgba(114,158,255,.1)}
+.logo svg,.ic{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.bar nav{display:flex;gap:22px;margin-left:auto;font-size:14px;color:var(--muted)}
+.bar nav a:hover{color:var(--text)}
+
+/* hero */
+.hero{padding:88px 0 56px}
+.eyebrow{display:flex;align-items:center;gap:12px;color:var(--cyan);font-size:13px;font-weight:600;letter-spacing:.04em}
+.eyebrow:before{content:"";width:28px;height:1px;background:var(--cyan)}
+.hero h1{font-size:clamp(30px,6vw,64px);line-height:1.12;letter-spacing:-.05em;margin:18px 0 20px;max-width:14em}
+.hero p.lead{font-size:18px;color:var(--text-2);max-width:40em}
+.cta{display:flex;gap:12px;margin-top:32px;flex-wrap:wrap}
+.btn{height:44px;padding:0 20px;border-radius:10px;border:1px solid var(--line-2);display:inline-flex;align-items:center;gap:8px;font-weight:600;font-size:15px;color:var(--text-2)}
+.btn:hover{background:var(--panel)}
+.btn.pri{background:var(--blue);border-color:var(--blue);color:#06101f}
+.btn.pri:hover{background:#8bb0ff}
+.facts{display:flex;gap:28px;flex-wrap:wrap;margin-top:40px;color:var(--muted);font-size:14px}
+.facts span{display:flex;align-items:center;gap:8px}
+.facts span:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--green)}
+
+/* browser frame */
+.shot{display:block;border:1px solid var(--line-2);border-radius:14px;overflow:hidden;background:var(--panel)}
+.shot .chrome{height:34px;display:flex;align-items:center;gap:7px;padding:0 14px;border-bottom:1px solid var(--line);background:var(--bg-2)}
+.shot .chrome i{width:9px;height:9px;border-radius:50%;background:#2a3550}
+.shot .chrome span{margin-left:10px;font:11.5px var(--mono);color:var(--dim)}
+.shot img{display:block;width:100%;height:auto}
+a.shot:hover{border-color:var(--blue)}
+.hero .shot{margin-top:56px}
+
+/* sections */
+section{padding:72px 0;border-top:1px solid var(--line)}
+.sec-head{max-width:640px;margin-bottom:44px}
+.sec-head h2{font-size:clamp(26px,3.6vw,38px);letter-spacing:-.045em;line-height:1.25}
+.sec-head p{color:var(--muted);margin-top:12px}
+.num{font:13px var(--mono);color:var(--blue);margin-bottom:10px;display:block}
+
+.row{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:48px;align-items:center;padding:36px 0}
+.row.flip{grid-template-columns:minmax(0,7fr) minmax(0,5fr)}
+.row.flip .txt{order:2}
+.txt h3{font-size:24px;letter-spacing:-.04em;line-height:1.3;margin-bottom:12px}
+.txt p{color:var(--text-2)}
+.txt ul{list-style:none;margin:18px 0 0;padding:0;display:grid;gap:8px;color:var(--muted);font-size:15px}
+.txt li{padding-left:20px;position:relative}
+.txt li:before{content:"";position:absolute;left:0;top:.72em;width:8px;height:1px;background:var(--blue)}
+
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:18px}
+.chip{font:12px var(--mono);padding:3px 9px;border:1px solid var(--line);border-radius:7px;color:var(--muted)}
+.chip.r{color:var(--red);border-color:rgba(255,139,161,.3)}
+.chip.y{color:var(--yellow);border-color:rgba(255,210,123,.3)}
+.chip.g{color:var(--green);border-color:rgba(100,228,174,.3)}
+
+/* sample data table */
+.tbl{width:100%;border-collapse:collapse;font-size:14.5px;border:1px solid var(--line);border-radius:12px;overflow:hidden;display:table}
+.tbl th,.tbl td{text-align:left;padding:11px 16px;border-bottom:1px solid var(--line);vertical-align:top}
+.tbl th{font-size:12px;letter-spacing:.06em;color:var(--dim);font-weight:600;background:var(--bg-2)}
+.tbl tr:last-child td{border-bottom:0}
+.tbl td:first-child{white-space:nowrap;font-weight:600}
+.tbl td code{color:var(--cyan);font-size:13px}
+
+/* steps */
+.steps{display:grid;gap:20px;counter-reset:s}
+.step{display:grid;grid-template-columns:44px minmax(0,1fr);gap:16px}
+.step:before{counter-increment:s;content:counter(s);width:36px;height:36px;border-radius:10px;border:1px solid var(--line-2);display:grid;place-items:center;font:600 14px var(--mono);color:var(--blue);background:rgba(114,158,255,.08)}
+.step h3{font-size:17px;margin:4px 0 8px;letter-spacing:-.03em}
+pre{margin:8px 0 0;padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:auto;font-size:13.5px;line-height:1.7;color:var(--text-2)}
+pre .c{color:var(--dim)}
+p.note{font-size:14px;color:var(--muted);margin-top:8px}
+p.note code{color:var(--cyan)}
+
+/* usage cards */
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.card{padding:22px;border:1px solid var(--line);border-radius:14px;background:var(--panel)}
+.card h3{font-size:16px;margin-bottom:8px;letter-spacing:-.03em}
+.card p{font-size:14.5px;color:var(--muted)}
+.card kbd{font-size:11.5px;padding:2px 6px;border:1px solid var(--line-2);border-radius:5px;color:var(--text-2)}
+
+/* architecture */
+.arch{border:1px solid var(--line);border-radius:14px;background:var(--panel);padding:20px}
+.arch svg{display:block;width:100%;height:auto}
+.arch text{font-family:var(--font)}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px;margin-top:32px}
+.docs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.docs a{padding:16px 18px;border:1px solid var(--line);border-radius:12px;display:block}
+.docs a:hover{border-color:var(--blue);background:var(--panel)}
+.docs b{display:block;font-size:15px}
+.docs span{font-size:13.5px;color:var(--muted)}
+footer{padding:40px 0 64px;border-top:1px solid var(--line);color:var(--dim);font-size:13.5px}
+
+@media (max-width:860px){
+  .row,.row.flip{grid-template-columns:1fr;gap:24px}.row.flip .txt{order:0}
+  .grid3,.two,.docs{grid-template-columns:1fr}
+  .bar nav{display:none}.hero{padding-top:56px}
+}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+
+<header class="bar">
+  <div class="wrap">
+    <a class="logo" href="#top"><i><svg viewBox="0 0 24 24"><path d="M4 18V7l4.5 4.5L12 6l3.5 5.5L20 7v11"/><path d="M4 18h16"/></svg></i>MI_Planner</a>
+    <nav>
+      <a href="#screens">화면</a><a href="#data">예시 데이터</a><a href="#start">실행</a><a href="#usage">사용법</a><a href="#arch">구조</a>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+<div class="wrap">
+  <div class="hero">
+    <div class="eyebrow">LOCAL WORKSPACE FOR WINDOWS</div>
+    <h1>할일, 일지, 평가 현황을<br>한 화면에서.</h1>
+    <p class="lead">MI_Planner는 설비별 검사·리뷰 대기와 Lot별 평가 진행을 추적하고, 관련 할일과 기록을 한곳에 모아 두는 Windows용 로컬 워크스페이스입니다. 서버는 내 PC의 <code>127.0.0.1</code>에서만 열리고, 설치가 끝나면 인터넷 없이 동작합니다.</p>
+    <div class="cta">
+      <a class="btn pri" href="#start">바로 실행하기</a>
+      <a class="btn" href="#screens">화면 둘러보기</a>
+    </div>
+    <div class="facts"><span>Python 3.11+ · FastAPI · SQLite</span><span>빌드 단계 없는 HTML·CSS·JS</span><span>데이터는 내 PC의 폴더와 파일</span></div>
+    <a class="shot" href="01-today.png"><div class="chrome"><i></i><i></i><i></i><span>127.0.0.1:8765 · 오늘</span></div><img src="01-today.png" alt="오늘 화면: 밀린 단계, 오늘 일지, 지금 챙길 일" width="1440" height="900"></a>
+  </div>
+</div>
+
+<section id="screens">
+<div class="wrap">
+  <div class="sec-head"><span class="num">01 — SCREENS</span><h2>하루 업무가 지나가는 화면들</h2><p>아래 화면은 모두 합성 샘플 데이터로 찍었습니다. 화면을 누르면 원본 크기로 열립니다.</p></div>
+
+  <div class="row">
+    <div class="txt">
+      <h3>오늘</h3>
+      <p>열자마자 챙길 것이 보입니다. 오래 기다린 평가 칸, 오늘 일지, 납기 임박 할일을 한 화면에 놓았습니다.</p>
+      <ul><li>기준 시간을 넘긴 칸을 경고·심각으로 나눠 위에 올립니다</li><li>일지 줄을 한 번 눌러 그 자리에서 씁니다</li><li>납기·별표·오늘 일지 탭으로 할일을 바로 확인합니다</li><li>테마는 시스템·라이트·다크, 줄 간격은 컴팩트·기본·여유 중에서 고릅니다</li></ul>
+    </div>
+    <a class="shot" href="08-today-light.png"><img src="08-today-light.png" alt="오늘 화면 라이트 테마"></a>
+  </div>
+
+  <div class="row flip">
+    <div class="txt">
+      <h3>평가 현황판</h3>
+      <p>설비 × Lot·웨이퍼 표에서 칸마다 지금 어느 단계인지 봅니다. 단계가 바뀐 시각을 기록해 두어서 대기 시간이 저절로 계산됩니다.</p>
+      <ul><li>여러 칸을 골라 단계를 한 번에 바꿉니다</li><li>단계마다 경고 기준 시간을 따로 둡니다</li><li>현황을 Excel로 내보내고, 자주 쓰는 구성은 마스터로 저장합니다</li></ul>
+      <div class="chips"><span class="chip r">심각 5칸</span><span class="chip y">경고 3칸</span><span class="chip g">정리완료 4칸</span></div>
+    </div>
+    <a class="shot" href="06-board.png"><img src="06-board.png" alt="평가 현황판: 설비 3대와 Lot 2개의 단계별 현황"></a>
+  </div>
+
+  <div class="row">
+    <div class="txt">
+      <h3>구조</h3>
+      <p>에픽 아래에 이슈를 묶고 한 행에서 상태, 요청자, 납기를 봅니다. 그룹 옆에는 완료 수가 따라붙습니다.</p>
+      <ul><li>계층 이름·모양·색을 직접 편집합니다</li><li>분류 기준 보기와 자유 배치를 오갑니다</li><li>이슈를 페이지로 확장해 관련 기록을 붙입니다</li></ul>
+    </div>
+    <a class="shot" href="05-structure.png"><img src="05-structure.png" alt="구조 화면: 에픽과 이슈 계층"></a>
+  </div>
+
+  <div class="row flip">
+    <div class="txt">
+      <h3>주간 · 월간 일지</h3>
+      <p>같은 날짜의 본문은 오늘, 주간, 월간 어디서 열어도 같습니다. 할일을 날짜 칸으로 끌어다 놓으면 계획일이 바뀝니다.</p>
+      <ul><li>줄 앞의 체크, 별표, 느낌표가 곧 할일입니다</li><li>들여쓰기, 접기, 형광펜 같은 서식을 지원합니다</li><li>납기는 계획일과 별개로 표시됩니다</li></ul>
+    </div>
+    <div>
+      <a class="shot" href="03-week.png"><img src="03-week.png" alt="주간 일지"></a>
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="txt">
+      <h3>월간 일지</h3>
+      <p>열은 주차, 행은 요일입니다. 한 달의 기록과 납기를 한눈에 보고, 날짜 없는 할일은 오른쪽 트레이에서 칸으로 옮깁니다.</p>
+    </div>
+    <a class="shot" href="04-month.png"><img src="04-month.png" alt="월간 일지"></a>
+  </div>
+
+  <div class="row flip">
+    <div class="txt">
+      <h3>할일</h3>
+      <p>일지의 체크 줄, 여기서 추가한 할일, 상세 패널이 모두 같은 목록입니다. 한 줄로 쓰면 속성을 알아서 나눕니다.</p>
+      <div class="chips"><span class="chip">@요청자</span><span class="chip">~11-27</span><span class="chip">!</span><span class="chip">제품:제품A</span></div>
+    </div>
+    <a class="shot" href="02-todo.png"><img src="02-todo.png" alt="할일 목록과 필터"></a>
+  </div>
+
+  <div class="row">
+    <div class="txt">
+      <h3>페이지 트리 · 노트</h3>
+      <p>폴더 기반 트리에 노트, HTML 페이지, 첨부파일을 정리합니다. 제목, 목록, 표, 글자색 같은 서식을 갖춘 편집기가 들어 있습니다.</p>
+      <ul><li>페이지는 <code>vault/</code> 폴더의 일반 Markdown 파일입니다</li><li>시스템·라이트·다크 테마를 지원합니다</li></ul>
+    </div>
+    <a class="shot" href="07-note.png"><img src="07-note.png" alt="노트 편집기"></a>
+  </div>
+
+</div>
+</section>
+
+<section id="data">
+<div class="wrap">
+  <div class="sec-head"><span class="num">02 — SAMPLE DATA</span><h2>예시 데이터는 이렇게 생겼습니다</h2><p>위 화면의 값은 모두 지어낸 것입니다. 설비는 <code>EQ-A01</code>, Lot은 <code>LOT-TEST-001</code> 같은 시험용 이름만 씁니다.</p></div>
+  <table class="tbl">
+    <thead><tr><th>종류</th><th>예시 값</th><th>어디에 보이나</th></tr></thead>
+    <tbody>
+      <tr><td>설비</td><td><code>EQ-A01</code> · <code>EQ-B01</code> · <code>EQ-C01</code></td><td>평가 현황판의 열</td></tr>
+      <tr><td>Lot · 웨이퍼</td><td><code>LOT-TEST-001</code> (W01–W05) · <code>LOT-TEST-002</code> (W01–W04)</td><td>평가 현황판의 행</td></tr>
+      <tr><td>단계</td><td>검사대기 → 검사완료 → 리뷰대기 → 리뷰완료&amp;분류대기 → 분류완료 → 정리완료</td><td>칸 색, 상단 진행 막대</td></tr>
+      <tr><td>에픽 · 이슈</td><td>샘플 평가 진행 아래 이슈 5개, 레시피 개선 검토 아래 이슈 2개</td><td>구조, 할일, 월간 트레이</td></tr>
+      <tr><td>일지</td><td>2026-12-01 ~ 12-04의 체크 줄과 메모</td><td>오늘, 주간, 월간</td></tr>
+    </tbody>
+  </table>
+  <p class="note" style="margin-top:14px">내 PC에 같은 모습을 만들려면 <code>scripts/seed_sample.py</code>로 샘플 페이지를 넣고, 현황판의 <b>평가 만들기</b>에서 테스트 설비와 Lot을 추가하세요.</p>
+</div>
+</section>
+
+<section id="start">
+<div class="wrap">
+  <div class="sec-head"><span class="num">03 — GET STARTED</span><h2>실행하는 법</h2><p>Windows에 <b>Python 3.11 이상</b>과 Edge·Chrome·웨일 같은 Chromium 계열 브라우저가 있으면 됩니다.</p></div>
+  <div class="steps">
+    <div class="step"><div><h3>내려받고 설치합니다</h3>
+<pre><span class="c"># PowerShell</span>
+git clone https://github.com/jaeyoonko1/MI_Planner.git
+cd MI_Planner
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt</pre>
+    <p class="note">Python 3.11 대신 더 높은 버전만 설치했다면 <code>-3.11</code>을 설치된 버전으로 바꾸세요.</p></div></div>
+    <div class="step"><div><h3>실행합니다</h3>
+<pre>.\run.bat</pre>
+    <p class="note">다음부터는 <code>run.bat</code>을 더블클릭하면 됩니다. 브라우저가 열리지 않으면 주소창에 <code>http://127.0.0.1:8765</code>를 입력하세요.</p></div></div>
+    <div class="step"><div><h3>샘플로 둘러봅니다 <span style="color:var(--dim);font-weight:400">(선택)</span></h3>
+<pre>.\.venv\Scripts\python.exe scripts/seed_sample.py</pre>
+    <p class="note">같은 명령을 다시 실행해도 기존 페이지는 그대로 두고 빠진 샘플만 추가합니다. 다른 폴더에 만들려면 <code>--vault "C:\Temp\MI_Planner_sample"</code>을 붙이세요.</p></div></div>
+    <div class="step"><div><h3>포트가 겹치면</h3>
+<pre>.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8875 --no-proxy-headers</pre>
+    <p class="note">이 경우 <code>http://127.0.0.1:8875</code>를 여세요.</p></div></div>
+  </div>
+</div>
+</section>
+
+<section id="usage">
+<div class="wrap">
+  <div class="sec-head"><span class="num">04 — USAGE</span><h2>이렇게 쓰면 빠릅니다</h2></div>
+  <div class="grid3">
+    <div class="card"><h3>일지에 바로 쓰기</h3><p>오늘 화면에서 줄을 한 번 누르면 그 자리에서 씁니다. 줄 앞에 체크를 달면 할일이 되고, 더블클릭하면 그날 전체를 크게 엽니다.</p></div>
+    <div class="card"><h3>한 줄로 할일 추가</h3><p><kbd>N</kbd>을 눌러 <code>보고서 정리 @요청자 ~내일 !</code>처럼 씁니다. 요청자, 날짜, 긴급 표시를 속성으로 나눕니다.</p></div>
+    <div class="card"><h3>평가 칸 한 번에 옮기기</h3><p>현황판에서 칸을 여러 개 고른 뒤 단계를 지정합니다. 상태 시스템 화면의 내용을 붙여넣어 시각까지 반영할 수도 있습니다.</p></div>
+    <div class="card"><h3>검색과 이동</h3><p><kbd>/</kbd> 또는 <kbd>Ctrl</kbd>+<kbd>K</kbd>로 페이지, 이슈, 명령을 한 곳에서 찾습니다.</p></div>
+    <div class="card"><h3>목록 키보드 조작</h3><p><kbd>J</kbd> <kbd>K</kbd>로 이동, <kbd>X</kbd>로 완료, <kbd>Enter</kbd>로 상세를 엽니다. 글자를 입력하는 중에는 단축키가 끼어들지 않습니다.</p></div>
+    <div class="card"><h3>실수는 되돌리기</h3><p>할일 완료, 날짜 이동, 이슈 이동 직후에는 되돌리기가 나옵니다. 삭제한 이슈는 휴지통에서 복원합니다.</p></div>
+  </div>
+</div>
+</section>
+
+<section id="arch">
+<div class="wrap">
+  <div class="sec-head"><span class="num">05 — ARCHITECTURE</span><h2>구조는 단순합니다</h2><p>브라우저가 내 PC의 작은 서버와 이야기하고, 서버는 폴더와 데이터베이스 파일을 읽고 씁니다. 외부 서비스에 연결하지 않습니다.</p></div>
+  <div class="arch">
+    <svg viewBox="0 0 960 250" role="img" aria-label="브라우저, FastAPI 서버, vault 폴더와 SQLite 파일의 관계">
+      <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1l8 4-8 4" fill="none" stroke="#729eff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+      <rect x="20" y="70" width="230" height="110" rx="12" fill="#111a2a" stroke="#3a4b72"/>
+      <text x="40" y="104" fill="#edf4ff" font-size="17" font-weight="700">브라우저</text>
+      <text x="40" y="130" fill="#9aa9c3" font-size="13.5">web/ 의 HTML · CSS · JS</text>
+      <text x="40" y="152" fill="#9aa9c3" font-size="13.5">빌드 없이 그대로 제공</text>
+      <line x1="252" y1="125" x2="338" y2="125" stroke="#729eff" stroke-width="1.6" marker-end="url(#a)" marker-start="url(#a)"/>
+      <text x="295" y="114" fill="#6f7f9a" font-size="12" text-anchor="middle">HTTP</text>
+      <text x="295" y="148" fill="#6f7f9a" font-size="11.5" text-anchor="middle">127.0.0.1</text>
+      <rect x="340" y="40" width="270" height="170" rx="12" fill="#111a2a" stroke="#3a4b72"/>
+      <text x="362" y="74" fill="#edf4ff" font-size="17" font-weight="700">FastAPI 서버</text>
+      <text x="362" y="100" fill="#9aa9c3" font-size="13.5">app/routers  할일 · 평가 · 일지 · 구조</text>
+      <text x="362" y="122" fill="#9aa9c3" font-size="13.5">app/repositories  저장소 계층</text>
+      <text x="362" y="144" fill="#9aa9c3" font-size="13.5">app/vault.py  페이지 파일 입출력</text>
+      <text x="362" y="166" fill="#9aa9c3" font-size="13.5">parsers/  레시피 · Excel 읽기</text>
+      <text x="362" y="188" fill="#9aa9c3" font-size="13.5">migrations/  스키마 변경</text>
+      <line x1="612" y1="95" x2="698" y2="75" stroke="#729eff" stroke-width="1.6" marker-end="url(#a)" marker-start="url(#a)"/>
+      <line x1="612" y1="155" x2="698" y2="175" stroke="#729eff" stroke-width="1.6" marker-end="url(#a)" marker-start="url(#a)"/>
+      <rect x="700" y="26" width="240" height="84" rx="12" fill="#0d1421" stroke="#3a4b72"/>
+      <text x="720" y="58" fill="#edf4ff" font-size="16" font-weight="700">vault/</text>
+      <text x="720" y="82" fill="#9aa9c3" font-size="13">Markdown 노트·일지, HTML, 첨부</text>
+      <rect x="700" y="140" width="240" height="84" rx="12" fill="#0d1421" stroke="#3a4b72"/>
+      <text x="720" y="172" fill="#edf4ff" font-size="16" font-weight="700">data/mi_planner.db</text>
+      <text x="720" y="196" fill="#9aa9c3" font-size="13">SQLite: 할일 · 평가 · 레시피</text>
+    </svg>
+  </div>
+  <div class="two">
+    <div>
+      <table class="tbl">
+        <thead><tr><th>위치</th><th>내용</th></tr></thead>
+        <tbody>
+          <tr><td><code>vault/</code></td><td>폴더별 페이지 메타데이터, 노트·일지, HTML, 첨부파일</td></tr>
+          <tr><td><code>data/mi_planner.db</code></td><td>할일, 평가, 레시피 같은 정형 데이터</td></tr>
+          <tr><td><code>data/doi/</code></td><td>DOI 이미지 파일</td></tr>
+          <tr><td><code>config/local.json</code></td><td>이 PC의 연동 설정</td></tr>
+        </tbody>
+      </table>
+      <p class="note" style="margin-top:12px">위 경로는 Git에 올라가지 않습니다. 개발과 테스트에는 합성 자료를 씁니다.</p>
+    </div>
+    <div class="docs">
+      <a href="../SPEC.md"><b>기능 명세</b><span>화면, 데이터 모델, API</span></a>
+      <a href="../DESIGN.md"><b>UI 설계</b><span>오늘과 업무 구조, 입력 규칙</span></a>
+      <a href="../DECISIONS.md"><b>설계 결정</b><span>왜 이렇게 만들었는지</span></a>
+      <a href="../PROJECT_FLOW_STATUS.md"><b>진행 현황</b><span>단계별 로드맵</span></a>
+    </div>
+  </div>
+</div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">MI_Planner · MIT License · 이 페이지의 화면과 값은 모두 합성 샘플입니다.</div>
+</footer>
+</body>
+</html>
