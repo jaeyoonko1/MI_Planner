@@ -276,6 +276,7 @@ export function mountNoteColumns(mountEditor, cfg) {
     const snap = snapshot();
     remember(snap);
     col.editor.destroy();
+    col.editor.toolbar.remove(); // the shared format host keeps one bar per editor; a deleted column must not leave its bar
     col.cell.remove();
     columns.splice(index, 1);
     source.parts.splice(index, 1);

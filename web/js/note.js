@@ -19,6 +19,7 @@ import { toast } from "./toast.js";
 import { mountPptPanel } from "./ppt.js";
 import { LINK_HREF, htmlToMd, loadInto } from "./mdconv.js";
 import { mountFormatBar } from "./note-format.js";
+import { bindArrows } from "./note-arrows.js";
 import { registerNoteMenu } from "./note-menu.js";
 import { MIN_W, SMALL_PX, clampWidth, foldPlan, imgCssWidth, ownerHeading, pruneFolds } from "./memocore.js";
 
@@ -153,7 +154,9 @@ export function mountEditor(cfg) {
   const info = (c) => ({ level: /^H[1-3]$/.test(c.tagName) ? +c.tagName[1] : 0, text: c.textContent });
   // Bullet / number / checklist lines that have sub-lines fold like headings: state outside the text, keys start with "l|".
   const isLineKey = (k) => k.startsWith("l|");
-  const rawOwnText = (li) => [...li.childNodes].filter((n) => !(n.nodeType === 1 && n.matches("ul,ol"))).map((n) => n.textContent).join("").trim();
+  const rawOwnText = (li) => [...li.childNodes]
+    .filter((node) => node.nodeType === Node.TEXT_NODE || (node.nodeType === Node.ELEMENT_NODE && !node.matches("ul,ol")))
+    .map((node) => node.textContent).join("").trim();
   const ownText = (li) => rawOwnText(li).slice(0, 60);
   // Exact structure of the sub-lines: every line's depth and text as JSON, so line borders count ("ab"+"c" is not "a"+"bc").
   const listsFingerprint = (lists) => JSON.stringify(lists.map((l) => [...l.querySelectorAll("li")].map((li) => {
@@ -702,6 +705,7 @@ export function mountEditor(cfg) {
     checkHidden();
     if (img) placeBar();
   });
+  cleanups.push(bindArrows(ed)); // V-021: -> and <- become arrows
   ed.addEventListener("blur", save);
   const onHide = () => { save(); };
   window.addEventListener("pagehide", onHide);
