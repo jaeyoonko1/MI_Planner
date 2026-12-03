@@ -16,6 +16,12 @@
 - 앱에서 옮기거나 이름을 바꾼 노트와 하위 기록은 새 경로를 따라가며 휴지통에 넣은 기록은 삭제한다. 다른 탭에서 경로가 바뀌거나 같은 경로에 새 노트가 생기면 이전 기록을 숨긴다. 트리 조회 실패 때는 확인할 수 있는 일지·구조만 표시한다.
 - 검증. 합성 Chromium에서 실제 포인터·키보드, 편집·모달 우선, 빈 도크, 노트·오늘·주간·월간·구조 방문, 실패한 방문 제외, 중복·이동·삭제, 기존 고정 등록을 확인했다. 전체 pytest 557건, Chromium 변환기 222건, FLOW 4건, 최근 방문 Node 검사 통과. 브라우저 밖 OS 화면 경계, Windows 작업표시줄·F11·물리 IME 미실행.
 
+## 2026-12-03 · Claude · V-034
+- 한 일: 좌상단 로고 아래 `날짜 · 짧은 해시`(수정 중 `+수정`, git 실패 시 `dev`) 표시. 서버 시작 시 git으로 한 번 읽어 `/api/health`의 `build`로 내려준다.
+- 바뀐 파일: `app/build_info.py`(신규), `app/main.py`, `web/index.html`, `web/css/theme.css`, `web/js/main.js`, `tests/test_health.py`, `docs/VOC.md`, `project_flow.html`, `docs/screenshots/V-034-build-id.png`
+- 검증: `python -m pytest -q` 560 passed. `web/test/run_*.mjs` 33개 전부 통과. 합성 DB로 Edge 별도 창 캡처 확인.
+- 남은 위험 / 다음 행동: 사이드바가 접힌 상태에서는 표시되지 않는다(의도). 좁은 폭은 말줄임 처리.
+
 ## 2026-12-03 · V-027/V-028/V-029 통합 검증 및 V-017 완료 기록
 - 한 일: 독립 리뷰를 통과한 불렛 붙여넣기·일반 문단 접기 후보를 최신 main 기준으로 확인했다. V-017 구현과 두 편집기 연결을 확인하고 사용자 실사용 확인에 따른 IME 수용 기준 충족 승인을 기록했다. 기능 추가는 없다.
 - 바뀐 파일: docs/VOC.md, docs/CURRENT.md, docs/WORKLOG.md, project_flow.html.

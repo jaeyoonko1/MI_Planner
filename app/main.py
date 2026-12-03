@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import db, memo, rcp_collect
+from app import build_info, db, memo, rcp_collect
 from app.launcher import LaunchTickets
 from fastapi.exceptions import RequestValidationError
 
@@ -39,6 +39,7 @@ from app.routers import tasks as tasks_router
 from app.vault import DEFAULT_VAULT_PATH, Vault, VaultError
 
 APP_VERSION = "0.1.0"
+BUILD_ID = build_info.read_build_id()  # read once at server start (V-034)
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
 
@@ -96,7 +97,7 @@ def create_app(
 
     @app.get("/api/health")
     def health() -> dict:
-        return {"status": "ok", "version": APP_VERSION}
+        return {"status": "ok", "version": APP_VERSION, "build": BUILD_ID}
 
     @app.exception_handler(VaultError)
     async def on_vault_error(_, exc: VaultError) -> JSONResponse:

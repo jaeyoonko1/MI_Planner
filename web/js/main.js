@@ -28,6 +28,12 @@ import { toast } from "./toast.js";
 import { mountBacklinks, pageHash as toHash, setWikiPages } from "./wikilinks.js";
 
 const treeEl = document.getElementById("tree");
+
+// Build identifier (V-034): server reads git once at start; failure keeps the static label.
+fetch("/api/health").then((r) => r.json()).then((h) => {
+  const el = document.getElementById("build-id");
+  if (el && h.build) el.textContent = h.build;
+}).catch(() => {});
 let viewEl = document.getElementById("view");
 const TYPES = [
   { value: "note", label: "노트" },
