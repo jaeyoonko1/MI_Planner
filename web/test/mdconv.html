@@ -902,6 +902,100 @@ ok(!hostile.querySelector("script,img,b") && ![...hostile.querySelectorAll("*")]
   note.destroy();
   note.el.remove();
 }
+{
+  const open = (content, autoLink = true) => {
+    const note = mountEditor({ content, autoLink, save: async () => {} });
+    document.body.append(note.el);
+    const ed = note.el.querySelector(".note-editor");
+    ed.focus();
+    return { note, ed, cleanup: () => { note.destroy(); note.el.remove(); } };
+  };
+  const atEnd = (el) => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let last;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) last = node;
+    getSelection().collapse(last, last.length);
+  };
+  const key = (ed, extra = {}) => ed.dispatchEvent(
+    new KeyboardEvent("keydown", { key: " ", code: "Space", bubbles: true, ...extra })
+  );
+  const space = (ed, extra = {}) => {
+    const event = new InputEvent("beforeinput", { inputType: "insertText", data: " ", bubbles: true, cancelable: true, ...extra });
+    ed.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+
+  const url = "https://example.invalid/a(b)";
+  const encoded = "https://example.invalid/a%28b%29";
+  const original = "See (" + url + ").\n";
+  const { note, ed, cleanup } = open(original);
+  atEnd(ed);
+  key(ed);
+  const converted = space(ed);
+  const link = ed.querySelector("a");
+  const md = note.getMd();
+  ok(converted && link?.textContent === url && link.dataset.md === "1" && link.getAttribute("href") === encoded
+    && /[.)]\s$/.test(ed.textContent) && !link.contains(getSelection().anchorNode),
+    "auto-link: balanced URL parentheses stay linked and trailing punctuation and space stay outside");
+  ok(md.includes("(" + encoded + ")") && !md.includes("data-auto-link") && load(md).querySelector("a")?.textContent === url,
+    "auto-link: the existing Markdown contract round trips with no history metadata");
+  ed.dispatchEvent(new InputEvent("beforeinput", { inputType: "historyUndo", bubbles: true, cancelable: true }));
+  document.execCommand("undo");
+  ok(note.getMd() === original && getSelection().isCollapsed, "auto-link: undo restores plain text and the caret");
+  document.execCommand("redo");
+  ok(note.getMd() === md, "auto-link: redo restores the same link");
+  cleanup();
+
+  for (const raw of ["http://example.invalid", "mailto:local@example.invalid", "onenote:fixture", "ftp://example.invalid"]) {
+    const { ed: field, cleanup: destroy } = open(raw);
+    atEnd(field);
+    key(field);
+    ok(space(field) && field.querySelector("a")?.getAttribute("href") === raw, "auto-link: accepts " + raw.split(":")[0]);
+    destroy();
+  }
+  for (const raw of ["javascript:fixture", "data:fixture", "file:///example.txt", "http:broken", "https:///example.invalid",
+    "https://name:secret@example.invalid", "See xhttps://example.invalid", "https://", "ordinary words"]) {
+    const { ed: field, cleanup: destroy } = open(raw);
+    atEnd(field);
+    key(field);
+    ok(!space(field) && !field.querySelector("a"), "auto-link: leaves invalid and non-URL text unchanged");
+    destroy();
+  }
+  for (const [raw, selector] of [["See \u0060" + url + "\u0060", "code"], ["See [" + url + "](" + encoded + ")", "a"]]) {
+    const { ed: field, cleanup: destroy } = open(raw);
+    atEnd(field.querySelector(selector));
+    key(field);
+    ok(!space(field), "auto-link: existing code and links keep their structure");
+    destroy();
+  }
+
+  const plain = open(url);
+  atEnd(plain.ed);
+  const composition = name => plain.ed.dispatchEvent(new CompositionEvent(name, { bubbles: true, data: "\ud55c" }));
+  composition("compositionstart");
+  key(plain.ed, { isComposing: true });
+  ok(!space(plain.ed, { isComposing: true }), "auto-link: Space during Korean composition is not converted");
+  composition("compositionend");
+  ok(!space(plain.ed) && !plain.ed.querySelector("a"), "auto-link: the IME commit and unpaired input cannot trigger");
+  key(plain.ed);
+  ok(space(plain.ed) && !!plain.ed.querySelector("a"), "auto-link: an explicit Space after composition still links");
+  plain.cleanup();
+
+  const pasted = open("prefix");
+  atEnd(pasted.ed);
+  const data = new DataTransfer();
+  data.setData("text/plain", " " + url + " ");
+  pasted.ed.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  await Promise.resolve();
+  ok(pasted.ed.textContent.includes(url) && !pasted.ed.querySelector("a"), "auto-link: pasting a URL still stays plain");
+  pasted.cleanup();
+
+  const disabled = open(url, false);
+  atEnd(disabled.ed);
+  key(disabled.ed);
+  ok(!space(disabled.ed) && !disabled.ed.querySelector("a"), "auto-link: shared editors without the page option stay unchanged");
+  disabled.cleanup();
+}
 const n = res.length, f = res.filter((l) => l.startsWith("FAIL")).length;
 document.getElementById("out").textContent = `${f ? "FAIL" : "PASS"} summary: ${n - f}/${n}\n` + res.join("\n");
 </script>

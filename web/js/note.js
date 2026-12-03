@@ -20,6 +20,7 @@ import { mountPptPanel } from "./ppt.js";
 import { LINK_HREF, htmlToMd, loadInto } from "./mdconv.js";
 import { mountFormatBar } from "./note-format.js";
 import { bindArrows } from "./note-arrows.js";
+import { bindAutoLink } from "./note-autolink.js";
 import { registerNoteMenu } from "./note-menu.js";
 import { MIN_W, SMALL_PX, clampWidth, foldPlan, imgCssWidth, ownerHeading, pruneFolds } from "./memocore.js";
 
@@ -69,7 +70,7 @@ function loadCss() {
 
 /**
  * cfg: { content, fileUrl(rel), upload(file, name) -> rel, save(md) -> Promise, onError?(err, retry),
- *        foldScope?, paragraphFolds?, compact?, placeholder? }
+ *        foldScope?, paragraphFolds?, autoLink?, compact?, placeholder? }
  * returns { el, flush, getMd, setMd, isBusy, destroy, focus }
  */
 export function mountEditor(cfg) {
@@ -790,6 +791,7 @@ export function mountEditor(cfg) {
     checkHidden();
     if (img) placeBar();
   });
+  if (cfg.autoLink) cleanups.push(bindAutoLink(ed));
   cleanups.push(bindArrows(ed)); // V-021: -> and <- become arrows
   ed.addEventListener("blur", save);
   const onHide = () => { save(); };
@@ -847,6 +849,7 @@ export function renderNote(host, page) {
     content: page.content || "",
     dateTimeShortcuts: true,
     paragraphFolds: true,
+    autoLink: true,
     revision: page.content_revision,
     draftKey: `page:${path}`,
     loadLatest: async () => {

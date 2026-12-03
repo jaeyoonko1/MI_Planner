@@ -30,6 +30,13 @@ export const COLORS = ["#1f2430", "#d93025", "#e8710a", "#188038", "#1a73e8", "#
 export const HLS = ["#fff176", "#a5f3a5", "#a5d8ff", "#ffc9de", "#ffd8a8"];
 
 export const LINK_HREF = /^(?:https?:|mailto:|onenote:|ftp:)[^\s<>"]*$/i;
+const LINK_TITLE = "Ctrl+클릭으로 열기";
+export function markNoteLink(link) {
+  link.dataset.md = "1";
+  link.title = LINK_TITLE;
+  return link;
+}
+
 const LINK_MD = /\[([^\[\]\n]+)\]\(((?:https?:|mailto:|onenote:|ftp:)[^\s()<>"]*)\)/gi;
 
 /** Link target written into `[text](url)`: nothing that could end the link or be read as markup. */
@@ -66,7 +73,7 @@ export function inlineToHtml(text, fileUrl) {
   });
   s = s.replace(/`([^`]+)`/g, (_, c) => put(`<code>${esc(c)}</code>`));
   s = s.replace(WIKI_TOKEN, (token) => put(esc(token)));
-  s = s.replace(LINK_MD, (_, label, url) => put(`<a href="${escAttr(url)}" data-md="1" title="Ctrl+클릭으로 열기">`) + label + put("</a>"));
+  s = s.replace(LINK_MD, (_, label, url) => put(`<a href="${escAttr(url)}" data-md="1" title="${LINK_TITLE}">`) + label + put("</a>"));
   s = s.replace(/<(\/?)u>/gi, (_, c) => put(`<${c}u>`));
   // the journal writes a bare <mark> (default yellow); older notes wrote <mark style="background:#rrggbb">.
   // data-s remembers the styled spelling of the default colour so it is written back the way it was read.

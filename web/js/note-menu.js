@@ -1,7 +1,7 @@
 // Context menu of the note editor text (V-010): clipboard, character formats (note-format.js), links, table insert.
 // Tables and columns add their own groups through their own registrations; this one stays out of table cells.
 import { registerContext, textGroup } from "./contextmenu.js";
-import { LINK_HREF } from "./mdconv.js";
+import { LINK_HREF, markNoteLink } from "./mdconv.js";
 import { button, openSheet } from "./sheet.js";
 import { el } from "./ui.js";
 
@@ -17,14 +17,14 @@ function askLink(ed, ranges, schedule, current = "") {
   err.setAttribute("role", "alert");
   const apply = () => {
     const url = input.value.trim();
-    if (!LINK_HREF.test(url)) { err.textContent = "https:// · http:// · mailto: · onenote: 주소만 걸 수 있어요."; input.focus(); return; }
+    if (!LINK_HREF.test(url)) { err.textContent = "https:// · http:// · mailto: · onenote: · ftp:// 주소만 걸 수 있어요."; input.focus(); return; }
     sheet.close();
     ed.focus();
     const sel = getSelection();
     sel.removeAllRanges();
     sel.addRange(ranges);
     document.execCommand("createLink", false, url);
-    ed.querySelectorAll("a[href]:not([data-md])").forEach((a) => { a.dataset.md = "1"; a.title = "Ctrl+클릭으로 열기"; });
+    ed.querySelectorAll("a[href]:not([data-md])").forEach(markNoteLink);
     schedule();
   };
   input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); apply(); } });
