@@ -82,7 +82,7 @@ function stalledPanel(data, filter, onFilter) {
   return section;
 }
 
-export async function renderToday(container) {
+export async function renderToday(container, onViewed) {
   let tab = "due";
   let stallFilter = "all";
   const stallHost = el("div", "stall-host");
@@ -177,7 +177,7 @@ export async function renderToday(container) {
       hub.putTasks([...d.planned_all, ...d.marked, ...d.overdue, ...d.due_soon]);
       data = d;
     } catch (e) {
-      if (first) { container.replaceChildren(errorState(e.message, () => renderToday(container))); throw e; }
+      if (first) { container.replaceChildren(errorState(e.message, () => renderToday(container, onViewed))); throw e; }
       return;
     }
     if (first) { container.replaceChildren(view); build(); }
@@ -188,5 +188,6 @@ export async function renderToday(container) {
   const reload = debounce(() => load(false), 60);
   hub.on((info) => { if (info.kind === "task" || info.kind === "day") reload(); });
   try { await load(true); } catch { return null; }
+  if (container.isConnected) onViewed?.();
   return editor;
 }

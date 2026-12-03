@@ -113,6 +113,7 @@ class Vault:
             out.append({
                 "path": self._rel(d),
                 "title": meta.get("title", d.name),
+                "created": meta.get("created"),
                 "type": meta.get("type", "note"),
                 "order": meta.get("order", 0),
                 "icon": meta.get("icon"),
@@ -141,7 +142,8 @@ class Vault:
             folder.mkdir()
             try:
                 siblings = [self._read_meta(d).get("order", 0) for d in self._children(parent_dir) if d != folder]
-                now = _now()
+                # A replacement at the same path must have a different creation time for recent visits.
+                now = datetime.now().astimezone().isoformat(timespec="microseconds")
                 meta = {"type": page_type, "title": title.strip(), "order": max(siblings, default=-1) + 1,
                         "created": now, **(extra_meta or {})}
                 self._write_meta(folder, meta)

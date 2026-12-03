@@ -1240,7 +1240,7 @@ async function renderTree(container, initialView, reloadScreen) {
   draw();
 }
 
-export async function renderStructure(container, tab = "tree") {
+export async function renderStructure(container, tab = "tree", onViewed) {
   const page = el("div", "page structure");
   const hero = el("div", "hero");
   const grow = el("div", "grow");
@@ -1284,6 +1284,7 @@ export async function renderStructure(container, tab = "tree") {
         await renderTree(host, view, load);
         hero.querySelector(".hero-add").disabled = false;
       }
+      if (container.isConnected) onViewed?.();
     } catch (e) {
       host.replaceChildren(errorState(e.message, load));
     }

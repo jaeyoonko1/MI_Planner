@@ -35,7 +35,7 @@ function switchBtn(label, on, onClick) {
 }
 
 // onNavigate(month) opens another month page (the app creates it first).
-export async function renderJournal(container, month, onNavigate) {
+export async function renderJournal(container, month, onNavigate, onViewed) {
   const today = todayISO();
   const [y, m] = month.split("-").map(Number);
   let showWeekend = store.get("mi.month.weekends", false);
@@ -58,7 +58,7 @@ export async function renderJournal(container, month, onNavigate) {
   try {
     await fetchAll();
   } catch (e) {
-    container.replaceChildren(errorState(e.message, () => renderJournal(container, month, onNavigate)));
+    container.replaceChildren(errorState(e.message, () => renderJournal(container, month, onNavigate, onViewed)));
     return;
   }
   if (!container.isConnected) return;
@@ -196,4 +196,5 @@ export async function renderJournal(container, month, onNavigate) {
   paintLayout();
   container.replaceChildren(hero, layout);
   enableDayDrops(container);
+  onViewed?.();
 }

@@ -21,6 +21,7 @@ import { errorState, todayISO } from "./ui.js";
 import { flash, initShell, setCrumb } from "./shell.js";
 import { mountSearchPalette } from "./search-palette.js";
 import { captureLauncherFocus, mountLauncher } from "./launcher.js";
+import { createRecentViews } from "./launcher-recent.js";
 import { mountAiRequest } from "./ai-request.js";
 import { installContextMenu } from "./contextmenu.js";
 import { toast } from "./toast.js";
@@ -42,6 +43,7 @@ function currentPath() {
   return m ? m[1].split("/").map(decodeURIComponent).join("/") : null;
 }
 
+const recentViews = createRecentViews();
 let treeData = [];
 let blocked = {}; // top-level trees that hold issue / evaluation pages: they cannot be deleted
 let rootTitles = {}; // display names of the system trees (settings.root_titles); folders keep their real names
@@ -81,6 +83,7 @@ async function movePage(from, parent, where) {
       at = i < 0 ? rest.length : where.before ? i : i + 1;
     }
     const moved = await api.movePage(from, { parent, order: at });
+    recentViews.move(from, moved.path);
     await Promise.all(rest.map((n, i) => {
       const pos = i < at ? i : i + 1;
       return n.order === pos ? null : api.movePage(n.path, { order: pos });
@@ -116,6 +119,7 @@ async function renamePage(path, title) {
       }
     }
     const page = await api.movePage(path, { title });
+    recentViews.move(path, page.path);
     const active = currentPath();
     await refreshTree();
     if (active && (active === path || active.startsWith(path + "/"))) location.hash = toHash(page.path + active.slice(path.length));
@@ -166,6 +170,7 @@ async function trashPage(node) {
       if (!go) return;
     }
     const { trashed } = await api.deletePage(node.path);
+    recentViews.remove(node.path);
     const active = currentPath();
     await refreshTree();
     if (active && (active === node.path || active.startsWith(node.path + "/"))) location.hash = "#/";
@@ -280,6 +285,13 @@ function route() {
 
 async function renderRoute() {
   const view = viewEl;
+  const hash = location.hash;
+  let recorded = false;
+  const visit = entry => {
+    if (recorded || !view.isConnected || location.hash !== hash) return;
+    recentViews.visit(entry);
+    recorded = true;
+  };
   const path = currentPath();
   paintTree();
   const screen = location.hash.replace(/^#\//, "");
@@ -297,7 +309,7 @@ async function renderRoute() {
   setCrumb(screen === "today" ? ["오늘"] : screen === "todos" ? ["할일"] : screen === "evaluations" ? ["평가 현황판"] : plans ? ["MI 정보", "Plan · Step"] : rcp ? ["MI 정보", "RCP 관리"] : doi ? ["MI 정보", "DOI 라이브러리"] : struct ? ["구조", ...(struct[1] ? [struct[1] === "rules" ? "페이지 위치 규칙" : "분류 관리"] : [])] : week ? ["주간 일지"] : path ? path.split("/").map((part, i) => (i === 0 && rootTitles[part]) || part) : ["홈"]);
   const fail = (e) => view.replaceChildren(errorState(e.message, route));
   if (screen === "today") {
-    return renderToday(viewEl).catch(fail);
+    return renderToday(view, () => visit({ kind: "today" })).catch(fail);
   }
   if (screen === "evaluations") {
     return renderEvaluations(viewEl, { onAdd: () => showEvaluationWizard(), pageHref: toHash }).catch(fail);
@@ -312,10 +324,12 @@ async function renderRoute() {
     return renderPlans(viewEl, plans[1] ? Number(plans[1]) : null, { go: (id) => { location.hash = `#/plans/${id}`; } }).catch(fail);
   }
   if (struct) {
-    return renderStructure(viewEl, struct[1] || "tree").catch(fail);
+    const tab = struct[1] || "tree";
+    return renderStructure(view, tab, () => visit({ kind: "structure", tab })).catch(fail);
   }
   if (week) {
-    return renderWeek(viewEl, week[1], (d) => { location.hash = `#/week/${d}`; }).catch(fail);
+    return renderWeek(view, week[1], (d) => { location.hash = `#/week/${d}`; },
+      (start) => visit({ kind: "week", start })).catch(fail);
   }
   if (screen === "todos") {
     quickInput = null;
@@ -327,7 +341,7 @@ async function renderRoute() {
   try {
     const page = await api.page(path);
     if (!view.isConnected) return;
-    showPage(page);
+    showPage(page, visit);
     mountBacklinks(viewEl, page.path);
   } catch (err) {
     view.replaceChildren(el("p", "error", err.message));
@@ -352,7 +366,7 @@ function showHome() {
   viewEl.replaceChildren(box);
 }
 
-function showPage(page) {
+function showPage(page, visit) {
   const typeLabel = TYPES.find((t) => t.value === page.meta.type)?.label ?? page.meta.type;
   const body = el("div", "content", page.content || "(내용 없음)");
   const meta = el("div", "meta", `${typeLabel} · ${page.path}`);
@@ -366,6 +380,7 @@ function showPage(page) {
   if (page.meta.type === "note") {
     body.className = "note-host";
     renderNote(body, page);
+    visit({ kind: "note", path: page.path, created: page.meta.created || "" });
     return;
   }
   if (page.meta.type === "html") {
@@ -383,7 +398,8 @@ function showPage(page) {
   if (page.meta.type === "journal" && /^\d{4}-\d{2}$/.test(month)) {
     body.className = "journal";
     viewEl.replaceChildren(body); // the month screen has its own hero
-    renderJournal(body, month, (next) => openMonth(next, () => body.isConnected))
+    renderJournal(body, month, (next) => openMonth(next, () => body.isConnected),
+      () => visit({ kind: "month", month }))
       .catch((e) => body.replaceChildren(errorState(e.message, route)));
   }
 }
@@ -451,7 +467,9 @@ document.addEventListener("keydown", (e) => {
 initShell();
 installContextMenu();
 mountAiRequest();
-const openLauncher = mountLauncher();
+const openLauncher = mountLauncher({
+  loadRecent: async () => recentViews.list(recentViews.needsTree ? await api.tree().catch(() => undefined) : undefined),
+});
 const go = (path) => () => { location.hash = path; };
 const cycle = (target) => () => {
   const buttons = [...document.querySelectorAll(target + " button")];

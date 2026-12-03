@@ -9,7 +9,7 @@ import { addDays, debounce, el, emptyState, errorState, fmtMD, mondayOf, parseIS
 const TABS = [["plan", "계획"], ["due", "납기"], ["inbox", "날짜 없음"]];
 
 // start: any date inside the wanted week (YYYY-MM-DD), default today. onNavigate(startISO) changes the route.
-export async function renderWeek(container, start, onNavigate) {
+export async function renderWeek(container, start, onNavigate, onViewed) {
   const today = todayISO();
   const monday = mondayOf(start || today);
   const sunday = addDays(monday, 6);
@@ -41,7 +41,7 @@ export async function renderWeek(container, start, onNavigate) {
   try {
     await fetchAll();
   } catch (e) {
-    container.replaceChildren(errorState(e.message, () => renderWeek(container, start, onNavigate)));
+    container.replaceChildren(errorState(e.message, () => renderWeek(container, start, onNavigate, onViewed)));
     return;
   }
   if (!container.isConnected) return;
@@ -153,4 +153,5 @@ export async function renderWeek(container, start, onNavigate) {
   hub.on(onHub);
   paintDays();
   paintTabs();
+  onViewed?.(monday);
 }

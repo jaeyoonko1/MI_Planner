@@ -4,6 +4,7 @@ import { el } from "./ui.js";
 
 const PIN_KEY = "mi.launcher.pins";
 const PIN_LIMIT = 6;
+const BOTTOM_EDGE = 8;
 const TYPES = { link: "사내 링크", app: "Windows 프로그램" };
 const FILTERS = [["all", "전체"], ["link", "사내 링크"], ["app", "프로그램"]];
 const EDITING = "input, textarea, select, [contenteditable], .srow, .le, .note-wrap, "
@@ -92,7 +93,7 @@ function score(item, query) {
   return item.terms.some(term => term.includes(query)) ? 2 : -1;
 }
 
-export function mountLauncher() {
+export function mountLauncher({ loadRecent = async () => [] } = {}) {
   if (window.top !== window.self) return () => false;
   const top = byId("trigger"), dock = byId("dock"), handle = byId("handle"), dockItems = byId("pins");
   const dialog = byId("dialog"), input = byId("query"), list = byId("results"), filters = byId("filters");
@@ -105,7 +106,8 @@ export function mountLauncher() {
   let filter = "all", catalogState = "idle", invalid = 0;
   let catalogRequest, activeRequest, statusOwner, viewRevision = 0;
   let composing = false, shortcutComposing = false, hoverTimer, dockTimer, scanTimer, scanning;
-  let previous, pointerFocus, pointerInside = false, session = 0;
+  let previous, pointerFocus, pointerInside = false, edgeInside = false, session = 0;
+  let recent = [], recentLoading = false, drawingDock = false;
 
   function announce(text, error = false, owner) {
     statusOwner = owner;
@@ -171,14 +173,25 @@ export function mountLauncher() {
   function dismissDock() {
     clearTimeout(hoverTimer);
     clearTimeout(dockTimer);
+    hoverTimer = dockTimer = undefined;
     if (dock.dataset.open === "true") invalidateView();
     setDock(false);
   }
 
   function showDock() {
-    if (dock.dataset.open === "true") return;
-    loadCatalog();
+    if (dock.dataset.open === "true" || document.querySelector(OVERLAY)) return;
+    const revision = viewRevision;
+    recent = [];
+    recentLoading = true;
     setDock(true);
+    loadCatalog();
+    loadRecent().then(entries => {
+      if (revision === viewRevision && dock.dataset.open === "true") recent = entries;
+    }).catch(() => {}).finally(() => {
+      if (revision !== viewRevision || dock.dataset.open !== "true") return;
+      recentLoading = false;
+      drawDock();
+    });
   }
 
   function drawDock() {
@@ -199,8 +212,38 @@ export function mountLauncher() {
     status.setAttribute("role", "status");
     if (catalogState === "loading") status.textContent = "확인 중…";
     if (catalogState === "failed") status.textContent = "불러오지 못했어요.";
-    dockItems.replaceChildren(status, ...buttons, all);
-    if (oldFocus) (buttons.find(button => button.dataset.launcherId === oldFocus) || all).focus({ preventScroll: true });
+    const recentButtons = recent.map(item => {
+      const button = action("", "launcher-dock-item", () => {
+        handle.focus({ preventScroll: true });
+        dismissDock();
+        location.hash = item.href;
+      });
+      button.append(icon(item.icon), el("span", "", item.label));
+      button.dataset.launcherId = item.id;
+      button.title = item.label;
+      return button;
+    });
+    const recentStatus = el("span", "launcher-dock-status",
+      recentLoading ? "확인 중…" : recentButtons.length ? "" : "최근 본 항목이 없어요.");
+    recentStatus.setAttribute("role", "status");
+    drawingDock = true;
+    dockItems.replaceChildren(
+      dockRow("최근 본 항목", [recentStatus, ...recentButtons]),
+      dockRow("고정 바로가기", [status, ...buttons, all]),
+    );
+    if (oldFocus) ([...recentButtons, ...buttons, all].find(button => button.dataset.launcherId === oldFocus) || all)
+      .focus({ preventScroll: true });
+    drawingDock = false;
+  }
+
+  function dockRow(label, controls) {
+    const group = el("div", "launcher-dock-row");
+    const list = el("div", "launcher-dock-controls");
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", label);
+    list.append(...controls);
+    group.append(el("span", "launcher-dock-label", label), list);
+    return group;
   }
 
   function syncPins(next) {
@@ -428,25 +471,65 @@ export function mountLauncher() {
     surface.addEventListener("pointerup", () => { setTimeout(() => { pointerFocus = null; }, 0); });
     surface.addEventListener("pointercancel", () => { pointerFocus = null; });
   }
+  function hoverAllowed(target) {
+    return !document.hidden && !shortcutComposing && !document.querySelector(OVERLAY)
+      && !target?.closest?.(EDITING) && !document.activeElement?.closest(EDITING);
+  }
+
+  function updateDockHover() {
+    if (edgeInside || pointerInside) {
+      clearTimeout(dockTimer);
+      dockTimer = undefined;
+      if (dock.dataset.open === "true" || hoverTimer) return;
+      hoverTimer = setTimeout(() => {
+        hoverTimer = undefined;
+        if ((edgeInside || pointerInside) && hoverAllowed()) showDock();
+      }, 120);
+    } else {
+      clearTimeout(hoverTimer);
+      hoverTimer = undefined;
+      if (dock.dataset.open !== "true" || dockTimer) return;
+      dockTimer = setTimeout(() => {
+        dockTimer = undefined;
+        if (!dock.contains(document.activeElement)) dismissDock();
+      }, 260);
+    }
+  }
+
+  document.addEventListener("pointermove", event => {
+    const inEdge = event.pointerType === "mouse" && !event.buttons
+      && event.clientY >= window.innerHeight - BOTTOM_EDGE && event.clientY < window.innerHeight
+      && hoverAllowed(event.target);
+    if (edgeInside === inEdge) return;
+    edgeInside = inEdge;
+    updateDockHover();
+  }, { passive: true });
+  document.documentElement.addEventListener("pointerleave", () => {
+    edgeInside = pointerInside = false;
+    updateDockHover();
+  });
   dock.addEventListener("pointerenter", event => {
-    if (event.pointerType === "touch" || event.buttons || document.querySelector(OVERLAY)) return;
+    if (event.pointerType === "touch" || event.buttons || !hoverAllowed(event.target)) return;
     pointerInside = true;
-    clearTimeout(dockTimer);
-    hoverTimer = setTimeout(() => {
-      if (pointerInside && !document.querySelector(OVERLAY)) {
-        showDock();
-      }
-    }, 120);
+    updateDockHover();
   });
   dock.addEventListener("pointerleave", () => {
     pointerInside = false;
-    clearTimeout(hoverTimer);
-    dockTimer = setTimeout(() => {
-      if (!dock.contains(document.activeElement)) dismissDock();
-    }, 220);
+    updateDockHover();
+  });
+  document.addEventListener("pointerdown", event => {
+    if (!dock.contains(event.target)) dismissDock();
+  }, true);
+  document.addEventListener("focusin", event => {
+    if (event.target.closest?.(EDITING)) dismissDock();
   });
   dock.addEventListener("focusout", event => {
-    if (!dock.contains(event.relatedTarget) && !pointerInside) dismissDock();
+    if (!drawingDock && !dock.contains(event.relatedTarget) && !pointerInside && !edgeInside) dismissDock();
+  });
+  window.addEventListener("hashchange", dismissDock);
+  window.addEventListener("blur", () => {
+    edgeInside = pointerInside = false;
+    dismissDock();
   });
   dock.addEventListener("keydown", event => {
     if (event.key !== "Escape" || dock.dataset.open !== "true") return;
