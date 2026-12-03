@@ -738,6 +738,170 @@ ok(!hostile.querySelector("script,img,b") && ![...hostile.querySelectorAll("*")]
   note.destroy();
   note.el.remove();
 }
+{
+  const bullet = "- copied\n  - child\n    - grandchild\n";
+  const tree = "- source\n  - copied\n    - child\n      - grandchild\n";
+  const landing = "- before\n- target tail\n- after\n";
+  let saved = "";
+  const note = mountEditor({ save: async md => { saved = md; } });
+  document.body.append(note.el);
+  const ed = note.el.querySelector(".note-editor");
+  const selection = getSelection();
+  const line = (text) => [...ed.querySelectorAll("li")].find(li => li.firstChild?.data?.startsWith(text));
+  const caretAt = (node, offset) => {
+    ed.focus();
+    selection.collapse(node, offset);
+  };
+  const paste = (html, text = "") => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/html", html);
+    clipboardData.setData("text/plain", text);
+    ed.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  };
+
+  for (const above of [true, false]) {
+    const original = above ? tree + landing : landing + tree;
+    note.setMd(original);
+    const source = line("source").querySelector("ul");
+    ed.focus();
+    selection.setBaseAndExtent(source, above ? 0 : 1, source, above ? 1 : 0);
+    const fragment = source.cloneNode(false);
+    fragment.append(selection.getRangeAt(0).cloneContents());
+    caretAt(line("target").firstChild, 6);
+    paste(fragment.outerHTML);
+    const result = original.replace("- target tail\n", "- target\n" + bullet + "- tail\n");
+    ok(note.getMd() === result, "bullet paste: a " + (above ? "forward selection above" : "backward selection below")
+      + " lands at the caret with relative depth", show(note.getMd()));
+    document.execCommand("undo");
+    ok(note.getMd() === original, "bullet paste: one undo restores both the caret line and all other list items");
+    document.execCommand("redo");
+    ok(note.getMd() === result, "bullet paste: one redo restores the same hierarchy");
+  }
+  await note.flush();
+  note.setMd(saved);
+  ok(saved.includes(bullet) && note.getMd() === saved, "bullet paste: save and reopen keep the rebased three levels");
+
+  const counted = '<ul><li data-aria-level="2"><b>copied</b></li>'
+    + '<li data-aria-level="3">child</li><li data-aria-level="4">grandchild</li></ul>';
+  note.setMd("- parent\n  - target tail\n- after\n");
+  caretAt(line("target").firstChild, 0);
+  paste(counted);
+  const nested = "- parent\n  - **copied**\n    - child\n      - grandchild\n  - target tail\n- after\n";
+  ok(note.getMd() === nested, "bullet paste: levels 2/3/4 align to a nested destination without losing bold", show(note.getMd()));
+
+  const folded = "- before\n- parent tail\n  - hidden child\n- after\n";
+  note.setMd(folded);
+  const parent = line("parent");
+  parent.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  caretAt(parent.firstChild, 6);
+  paste(counted);
+  ok(note.getMd() === folded && parent.dataset.lf === "0", "bullet paste: a folded destination unfolds before a paste can split it");
+  caretAt(parent.firstChild, 6);
+  paste(counted);
+  const unfolded = "- before\n- parent\n- **copied**\n  - child\n    - grandchild\n- tail\n  - hidden child\n- after\n";
+  ok(note.getMd() === unfolded, "bullet paste: retry preserves every formerly folded child", show(note.getMd()));
+  document.execCommand("undo");
+  ok(note.getMd() === folded, "bullet paste: undo preserves the formerly folded child");
+
+  note.setMd("left right\n");
+  caretAt(ed.firstElementChild.firstChild, 4);
+  paste("", " plain");
+  ok(note.getMd() === "left plain right\n", "bullet paste: plain text still inserts inline");
+  note.setMd("target tail\n");
+  caretAt(ed.firstElementChild.firstChild, 6);
+  paste("<h2>Heading</h2><p>Imported text</p>");
+  ok(note.getMd() === "target tail\n\n## Heading\n\nImported text\n", "bullet paste: mixed document import retains block placement");
+  note.destroy();
+  note.el.remove();
+}
+{
+  const markdown = "# Section\n\nRoot\n\n  Child\n    Deep\n  Peer\nNext\n  Outside\n"
+    + "\n- Bullet\n  - Bullet child\n\n- [ ] Task\n  - Task child\n\n1. Number\n   1. Number child\n\n# End\n";
+  const note = mountEditor({ content: markdown, paragraphFolds: true, save: async () => {} });
+  document.body.append(note.el);
+  const ed = note.el.querySelector(".note-editor");
+  const named = text => [...ed.children].find(node => node.firstChild?.textContent === text);
+  const toggle = node => node.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+  const hidden = element => element.classList.contains("fold-hid");
+  const select = (first, last = first, offset = 0) => {
+    ed.focus();
+    getSelection().setBaseAndExtent(first.firstChild, offset, last.firstChild, offset);
+  };
+  const paste = (text, html = "") => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    clipboardData.setData("text/html", html);
+    const event = new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true });
+    ed.dispatchEvent(event);
+  };
+
+  ok(named("Root").dataset.fk?.startsWith("p|") && !named("Peer").dataset.fk,
+    "paragraph folding: an actual deeper paragraph is required");
+  toggle(named("Child"));
+  toggle(named("Root"));
+  ok(["Child", "Deep", "Peer"].every(text => hidden(named(text))) && !hidden(named("Next"))
+    && !hidden(named("Outside")), "paragraph folding: nested children stop at a same or shallower depth");
+  ok(note.getMd() === markdown, "paragraph folding: the source stays byte-identical");
+  toggle(named("Root"));
+  ok(!hidden(named("Child")) && hidden(named("Deep")) && !hidden(named("Peer")),
+    "paragraph folding: expanding a parent preserves the child's independent fold");
+  toggle(named("Child"));
+  named("Section").dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+  ok(hidden(named("Root")) && !hidden(named("End")), "paragraph folding: original heading boundaries are retained");
+  named("Section").dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+  const listParents = [...ed.querySelectorAll("li[data-lk]")];
+  ok(listParents.length === 3, "paragraph folding: bullet, task and numbered rows retain fold controls");
+  listParents.forEach(toggle);
+  ok(ed.querySelectorAll(".li-fold-c").length === 3, "paragraph folding: original list groups can still collapse");
+  listParents.forEach(toggle);
+
+  toggle(named("Root"));
+  select(named("Next"), named("Next"), 4);
+  paste(" extra");
+  ok(note.getMd().includes("Next extra") && hidden(named("Child")), "paragraph folding: paste elsewhere retains the fold");
+  document.execCommand("undo");
+  ok(note.getMd() === markdown && hidden(named("Child")), "paragraph folding: undo elsewhere retains the fold");
+  document.execCommand("redo");
+  ok(note.getMd().includes("Next extra") && hidden(named("Child")), "paragraph folding: redo elsewhere retains the fold");
+  document.execCommand("undo");
+
+  select(named("Root"), named("Next"));
+  paste("replacement");
+  ok(note.getMd() === markdown && !hidden(named("Child")), "paragraph folding: paste across hidden text opens the fold and preserves text");
+  toggle(named("Root"));
+  select(named("Root"));
+  paste("replacement\ntext");
+  ok(note.getMd() === markdown && !hidden(named("Child")), "paragraph folding: block paste will not split a collapsed paragraph group");
+  toggle(named("Root"));
+  select(named("Root"), named("Next"));
+  ed.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  ok(getSelection().isCollapsed && note.getMd() === markdown && !hidden(named("Child")),
+    "paragraph folding: composing across hidden text collapses the selection before typing");
+  ed.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+  await Promise.resolve();
+
+  toggle(named("Root"));
+  select(named("Root"), named("Next"));
+  const cut = new ClipboardEvent("cut", { clipboardData: new DataTransfer(), bubbles: true, cancelable: true });
+  ed.dispatchEvent(cut);
+  ok(cut.defaultPrevented && note.getMd() === markdown && !hidden(named("Child")), "paragraph folding: cutting across hidden text requires a new selection");
+
+  toggle(named("Root"));
+  select(named("Next"), named("Next"), 4);
+  paste(" recent");
+  named("Deep").remove();
+  ed.dispatchEvent(new InputEvent("input", { inputType: "deleteContentForward", bubbles: true }));
+  ok(note.getMd() === markdown.replace("Next", "Next recent") && !hidden(named("Deep")),
+    "paragraph folding: recovery restores hidden text and keeps the most recent visible edit");
+
+  note.setMd("Parent\n  Child\nNext\n\n- boundary\n\n  Detached\n");
+  select(named("Child"));
+  ed.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", code: "Tab", shiftKey: true, bubbles: true, cancelable: true }));
+  ok(!named("Parent").dataset.fk && !named("Child").dataset.indent && !named("Next").dataset.fk,
+    "paragraph folding: outdent removes the old group and a list is a boundary");
+  note.destroy();
+  note.el.remove();
+}
 const n = res.length, f = res.filter((l) => l.startsWith("FAIL")).length;
 document.getElementById("out").textContent = `${f ? "FAIL" : "PASS"} summary: ${n - f}/${n}\n` + res.join("\n");
 </script>

@@ -8,10 +8,10 @@ import { dateTimeAction, dateTimeText } from "./editor-datetime.js";
 import { getFolds, setFolds } from "./foldstore.js";
 import { keyAction } from "./lineeditor-core.js";
 import { bindNoteTables } from "./note-table.js";
-import { planPaste } from "./paste-doc.js";
+import { isInlineDoc, planPaste } from "./paste-doc.js";
 import { createNotePaste } from "./note-paste.js";
 import { editorKeys } from "./lineeditor.js";
-import { runNoteLineAction } from "./note-lines.js";
+import { paragraphDepth, plainLine, runNoteLineAction } from "./note-lines.js";
 import { mountNoteColumns } from "./note-columns.js";
 import { bindWikiEditor } from "./wikilinks.js";
 import { hub } from "./hub.js";
@@ -68,7 +68,7 @@ function loadCss() {
 
 /**
  * cfg: { content, fileUrl(rel), upload(file, name) -> rel, save(md) -> Promise, onError?(err, retry),
- *        foldScope?, compact?, placeholder? }
+ *        foldScope?, paragraphFolds?, compact?, placeholder? }
  * returns { el, flush, getMd, setMd, isBusy, destroy, focus }
  */
 export function mountEditor(cfg) {
@@ -143,6 +143,7 @@ export function mountEditor(cfg) {
   };
   const run = (cmd, val) => document.execCommand(cmd, false, val);
   const lineAction = (action) => {
+    if (revealFolded(foldedOwners(selectionRange()))) return;
     if (!runNoteLineAction(ed, action)) return;
     applyFolds();
     schedule();
@@ -153,7 +154,6 @@ export function mountEditor(cfg) {
   const kids = () => [...ed.children];
   const info = (c) => ({ level: /^H[1-3]$/.test(c.tagName) ? +c.tagName[1] : 0, text: c.textContent });
   // Bullet / number / checklist lines that have sub-lines fold like headings: state outside the text, keys start with "l|".
-  const isLineKey = (k) => k.startsWith("l|");
   const rawOwnText = (li) => [...li.childNodes]
     .filter((node) => node.nodeType === Node.TEXT_NODE || (node.nodeType === Node.ELEMENT_NODE && !node.matches("ul,ol")))
     .map((node) => node.textContent).join("").trim();
@@ -181,12 +181,44 @@ export function mountEditor(cfg) {
       return [{ li, lists, fp, key: `${base}|${n}`, count: lists.reduce((sum, l) => sum + l.querySelectorAll("li").length, 0) }];
     });
   }
+  const paragraphItem = (node) => JSON.stringify([paragraphDepth(node), rawOwnText(node)]);
+  const paragraphs = new Map();
+  const hiddenParagraphs = new Map();
+  function planParagraphs(blocks) {
+    paragraphs.clear();
+    hiddenParagraphs.clear();
+    if (!cfg.paragraphFolds) return;
+    const seen = new Map();
+    for (const [index, parent] of blocks.entries()) {
+      if (!plainLine(parent) || !rawOwnText(parent)) continue;
+      let end = index + 1;
+      while (plainLine(blocks[end]) && paragraphDepth(blocks[end]) > paragraphDepth(parent)) end++;
+      if (end === index + 1) continue;
+      const children = blocks.slice(index + 1, end);
+      const base = "p|" + hashText(JSON.stringify([paragraphItem(parent), ...children.map(paragraphItem)]));
+      const occurrence = seen.get(base) || 0;
+      seen.set(base, occurrence + 1);
+      const key = base + "|" + occurrence;
+      paragraphs.set(parent, key);
+      parent.dataset.fk = key;
+      parent.dataset.fold = folded.has(key) ? "1" : "0";
+      if (!folded.has(key)) continue;
+      for (const child of children) {
+        if (!hiddenParagraphs.has(child)) hiddenParagraphs.set(child, new Set());
+        hiddenParagraphs.get(child).add(parent);
+        child.classList.add("fold-hid");
+      }
+    }
+  }
   const persistFolds = () => {
     if (!cfg.foldScope) return;
-    const live = new Set(lineParents().map((p) => p.key));
-    const heads = pruneFolds(kids().map(info), new Set([...folded].filter((k) => !isLineKey(k))));
-    folded = new Set([...heads, ...[...folded].filter((k) => isLineKey(k) && live.has(k))]);
-    setFolds(cfg.foldScope, folded);
+    const live = new Set([
+      ...lineParents().map((p) => p.key),
+      ...paragraphs.values(),
+    ]);
+    const heads = pruneFolds(kids().map(info), folded);
+    folded = new Set([...heads, ...[...folded].filter((key) => live.has(key))]);
+    setFolds(cfg.foldScope, folded, { preserveParagraphs: !cfg.paragraphFolds });
   };
   let foldBtn = null;
   function applyFolds() {
@@ -202,6 +234,7 @@ export function mountEditor(cfg) {
         delete c.dataset.fk;
       }
     });
+    planParagraphs(list);
     ed.querySelectorAll("[data-lk]").forEach((li) => { delete li.dataset.lk; delete li.dataset.lf; });
     ed.querySelectorAll(".li-fold-c").forEach((l) => l.classList.remove("li-fold-c"));
     for (const { li, lists, key, count } of lineParents()) {
@@ -211,9 +244,9 @@ export function mountEditor(cfg) {
       lists.forEach((l) => l.classList.toggle("li-fold-c", on));
     }
     if (foldBtn) {
-      const keys = plan.filter((p) => p.key && p.count);
+      const keys = list.filter((node) => node.dataset.fk);
       foldBtn.hidden = keys.length === 0;
-      const all = keys.length > 0 && keys.every((p) => p.folded);
+      const all = keys.length > 0 && keys.every((node) => node.dataset.fold === "1");
       foldBtn.setAttribute("aria-pressed", String(all));
       foldBtn.textContent = all ? "모두 펼치기" : "모두 접기";
     }
@@ -225,6 +258,7 @@ export function mountEditor(cfg) {
     on ? folded.add(k) : folded.delete(k);
     applyFolds();
     persistFolds();
+    rememberParagraphFolds();
     if (on) { // the caret may have been inside the now hidden section
       const r = document.createRange();
       r.selectNodeContents(h);
@@ -233,9 +267,8 @@ export function mountEditor(cfg) {
       if (!ed.contains(s.anchorNode) || closest(".fold-hid")) { s.removeAllRanges(); s.addRange(r); }
     }
   };
-  // Safety net. Its list is rebuilt from the lists that are really hidden on screen (`.li-fold-c`) after every check that
-  // passed, so a fold that came undone (renamed parent, key mismatch) simply drops out. A hidden list is "lost" when it was
-  // removed, or a line it held is gone; extra lines are fine. Nothing here is kept apart from that screen state.
+  // Keep the hidden nodes from the last successful edit so an unexpected browser edit can be rolled back.
+  // A list may gain items, but it must retain the items that were hidden before the edit.
   const listItems = (list) => [...list.querySelectorAll("li")].map((li) => {
     let depth = 0;
     for (let up = li.parentElement?.closest("li"); up && list.contains(up); up = up.parentElement?.closest("li")) depth++;
@@ -243,16 +276,28 @@ export function mountEditor(cfg) {
   });
   let hiddenSnap = [];
   const takeSnap = () => {
-    hiddenSnap = [...ed.querySelectorAll(".li-fold-c")].map((list) => ({ list, items: listItems(list) }));
+    hiddenSnap = [
+      ...[...ed.querySelectorAll(".li-fold-c")].map((node) => ({ node, items: listItems(node) })),
+      ...[...hiddenParagraphs].map(([node, owners]) => ({
+        node, items: [paragraphItem(node)], owners: [...owners].map((owner) => owner.dataset.fk),
+      })),
+    ];
   };
-  const hiddenLost = () => hiddenSnap.filter(({ list, items }) => {
-    if (!list.isConnected) return true;
+  const hiddenLost = () => hiddenSnap.filter(({ node, items, owners }) => {
+    if (!ed.contains(node)) return true;
+    if (owners) return paragraphItem(node) !== items[0];
     const have = new Map();
-    for (const k of listItems(list)) have.set(k, (have.get(k) || 0) + 1);
+    for (const k of listItems(node)) have.set(k, (have.get(k) || 0) + 1);
     return items.some((k) => { const n = have.get(k) || 0; have.set(k, n - 1); return n <= 0; });
   });
   let goodMd = last;
   let goodTimer = 0;
+  function rememberParagraphFolds() {
+    if (!cfg.paragraphFolds) return;
+    clearTimeout(goodTimer);
+    takeSnap();
+    goodMd = htmlToMd(ed);
+  }
   const noteGood = () => {
     clearTimeout(goodTimer);
     goodTimer = setTimeout(() => { if (!composing && !hiddenLost().length) goodMd = htmlToMd(ed); }, 250);
@@ -261,20 +306,26 @@ export function mountEditor(cfg) {
     clearTimeout(goodTimer);
     clearTimeout(timer);
     timer = null;
-    const gone = new Set(lost.map(({ items }) => JSON.stringify(items)));
+    const gone = new Set(lost.filter(({ owners }) => !owners).map(({ items }) => JSON.stringify(items)));
+    for (const { owners } of lost) owners?.forEach((key) => folded.delete(key));
     loadInto(ed, goodMd ?? last, cfg.fileUrl);
     noteTables.refresh();
     markEmpty();
     applyFolds();
     for (const p of lineParents()) if (folded.has(p.key) && p.lists.some((l) => gone.has(JSON.stringify(listItems(l))))) toggleLine(p.li, false);
     takeSnap();
+    if (lost.some(({ owners }) => owners)) persistFolds();
     toast("접힌 하위 줄이 사라지는 변경이라 되돌리고 펼쳤어요. 다시 선택해 편집하세요.", { ms: 5000 });
     schedule();
   }
   function checkHidden() {
     if (composing) return true; // an IME composition is settled first (compositionend)
     const lost = hiddenLost();
-    if (!lost.length) { takeSnap(); noteGood(); return true; }
+    if (!lost.length) {
+      if (hiddenParagraphs.size) rememberParagraphFolds();
+      else { takeSnap(); noteGood(); }
+      return true;
+    }
     revertLost(lost);
     return false;
   }
@@ -302,6 +353,7 @@ export function mountEditor(cfg) {
     heads.forEach((h) => (allOn ? folded.delete(h.dataset.fk) : folded.add(h.dataset.fk)));
     applyFolds();
     persistFolds();
+    rememberParagraphFolds();
   };
   const foldAtCaret = (to) => {
     const n = getSelection().anchorNode;
@@ -311,6 +363,7 @@ export function mountEditor(cfg) {
     let top = e && ed.contains(e) ? e : null;
     while (top && top.parentElement !== ed) top = top.parentElement;
     if (!top) return;
+    if (paragraphs.has(top)) { toggleFold(top, to); return; }
     const i = ownerHeading(kids().map(info), kids().indexOf(top));
     if (i >= 0) toggleFold(kids()[i], to);
   };
@@ -390,11 +443,10 @@ export function mountEditor(cfg) {
     // A selection that reaches folded sub-lines would be replaced by the first composed character, and a composition
     // cannot be cancelled: fold the selection to its start and unfold, nothing is deleted.
     const range = selectionRange();
-    const hit = range && !range.collapsed ? foldedLists(range) : [];
-    if (!hit.length) return;
+    const hit = range && !range.collapsed ? foldedOwners(range) : new Set();
+    if (!hit.size) return;
     getSelection().collapse(range.startContainer, range.startOffset);
-    hit.forEach((l) => toggleLine(l.parentElement, false));
-    toast("접힌 하위 줄이 있어 펼쳤어요. 다시 선택해 편집하세요.", { ms: 4500 });
+    revealFolded(hit);
   });
   ed.addEventListener("compositionend", () => { composing = false; queueMicrotask(() => { applyFolds(); checkHidden(); }); });
 
@@ -407,11 +459,17 @@ export function mountEditor(cfg) {
     // Priority: sheet table (V-001) > document (V-007) > plain text > picture. Office and Excel also put a picture of what
     // was copied on the clipboard; text always wins over it, the picture is only the fallback when nothing else is there.
     const plan = composing ? null : planPaste({ html, text, keepSingleExcelCell: true });
+    const range = selectionRange();
+    const parent = paragraphAt(range?.startContainer);
+    const blockPaste = plan?.kind === "table" || (plan?.kind === "doc" ? !isInlineDoc(plan.block) : /[\r\n]/.test(text));
+    if (blockPaste && parent?.dataset.fold === "1" && guardFolded(e, range, true)) return;
     if (plan?.kind === "table") {
       noteTables.pasteBlock(plan.block, plan.via);
       return;
     }
-    const doc = plan?.kind === "doc" ? await notePaste.pasteDoc(plan.block) : null;
+    const doc = plan?.kind === "doc"
+      ? await notePaste.pasteDoc(plan.block, () => guardFolded(e, selectionRange(), true))
+      : null;
     if (doc?.done) return;
     if (bitmaps.length) {
       for (const f of bitmaps) await insertImage(f);
@@ -575,6 +633,16 @@ export function mountEditor(cfg) {
   // ---- checklist click, heading folding, Enter, shortcuts
   const foldableHeading = "h1[data-fk],h2[data-fk],h3[data-fk]";
   const onHeadingChevron = (e) => e.target.matches(foldableHeading) && e.offsetX < 16;
+  const paragraphAt = (node) => {
+    const el = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
+    const parent = el?.closest("div[data-fk],p[data-fk]");
+    return paragraphs.has(parent) ? parent : null;
+  };
+  const onParagraphChevron = (e) => {
+    if (!paragraphs.has(e.target)) return false;
+    const left = parseFloat(getComputedStyle(e.target, "::before").left);
+    return e.offsetX >= left && e.offsetX < left + 14;
+  };
   ed.addEventListener("click", (e) => {
     const t = e.target;
     const link = t.closest?.("a[data-md]");
@@ -588,18 +656,24 @@ export function mountEditor(cfg) {
       schedule();
     } else if (e.detail <= 1 && t.matches("li[data-lk]") && e.offsetX >= -48 && e.offsetX < -24) {
       toggleLine(t);
-    } else if (e.detail <= 1 && onHeadingChevron(e)) {
+    } else if (e.detail <= 1 && (onHeadingChevron(e) || onParagraphChevron(e))) {
       toggleFold(t);
     }
   });
   // An edit that reaches a folded line's hidden sub-lines is not applied: they are unfolded and the user selects again,
   // so hidden lines are never deleted or replaced unseen (same rule as the journal, V-016).
   const selectionRange = () => { const sel = getSelection(); return sel?.rangeCount && ed.contains(sel.anchorNode) ? sel.getRangeAt(0) : null; };
-  function foldedLists(range, paragraph = false) {
-    if (!range) return [];
+  function foldedOwners(range, paragraph = false) {
+    const owners = new Set();
+    if (!range) return owners;
     const hit = [...ed.querySelectorAll(".li-fold-c")].filter((l) => range.intersectsNode(l));
+    for (const [child, parents] of hiddenParagraphs) {
+      if (range.intersectsNode(child)) parents.forEach((parent) => owners.add(parent));
+    }
     if (paragraph && range.collapsed) { // Enter at the end of a folded line would split the hidden sub-lines off
       const node = range.startContainer;
+      const parent = paragraphAt(node);
+      if (parent?.dataset.fold === "1") owners.add(parent);
       const li = (node.nodeType === 1 ? node : node.parentElement)?.closest("li[data-lf='1']");
       if (li && ed.contains(li)) {
         const after = document.createRange();
@@ -608,16 +682,24 @@ export function mountEditor(cfg) {
         for (const l of li.querySelectorAll(":scope > .li-fold-c")) if (after.intersectsNode(l) && !hit.includes(l)) hit.push(l);
       }
     }
-    return hit;
+    hit.forEach((list) => owners.add(list.parentElement));
+    return owners;
   }
-  function guardFolded(e, range, paragraph = false) {
-    const hit = foldedLists(range, paragraph);
-    if (!hit.length) return false;
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    hit.forEach((l) => toggleLine(l.parentElement, false));
+  function revealFolded(owners) {
+    if (!owners.size) return false;
+    for (const node of owners) {
+      if (node.matches("li")) toggleLine(node, false);
+      else toggleFold(node, false);
+    }
     toast("접힌 하위 줄이 있어 펼쳤어요. 다시 선택해 편집하세요.", { ms: 4500 });
     return true;
+  }
+  function guardFolded(e, range, paragraph = false) {
+    const owners = foldedOwners(range, paragraph);
+    if (!owners.size) return false;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    return revealFolded(owners);
   }
   ed.addEventListener("beforeinput", (e) => {
     const t = e.inputType;
@@ -635,7 +717,8 @@ export function mountEditor(cfg) {
   // the second press of a double click on a line with sub-lines folds it; it must not also select the word (and open the format bar)
   ed.addEventListener("mousedown", (e) => {
     const line = e.detail >= 2 && e.target.closest?.("li");
-    if (line && ed.contains(line) && line.dataset.lk && !e.target.closest("a[data-md],[data-raw]")) e.preventDefault();
+    if (e.detail >= 2 && ((line && ed.contains(line) && line.dataset.lk) || paragraphAt(e.target))
+        && !e.target.closest("a[data-md],[data-raw]")) e.preventDefault();
   });
   ed.addEventListener("dblclick", (e) => {
     const line = e.target.closest?.("li");
@@ -644,10 +727,11 @@ export function mountEditor(cfg) {
       toggleLine(line);
       return;
     }
-    const heading = e.target.closest(foldableHeading);
-    if (heading?.parentElement !== ed || onHeadingChevron(e)) return;
+    const block = paragraphAt(e.target) || e.target.closest(foldableHeading);
+    if (block?.parentElement !== ed || e.target.closest("a[data-md],[data-raw]")
+        || onHeadingChevron(e) || onParagraphChevron(e)) return;
     e.preventDefault();
-    toggleFold(heading);
+    toggleFold(block);
   });
   let enterFromItem = null;
   ed.addEventListener("keydown", (e) => {
@@ -745,6 +829,7 @@ export function mountEditor(cfg) {
     focus: () => ed.focus(),
     destroy() {
       clearTimeout(timer);
+      clearTimeout(goodTimer);
       clearTimeout(hideT);
       cleanups.forEach((f) => f());
     },
@@ -760,6 +845,7 @@ export function renderNote(host, page) {
   const ctl = mountNoteColumns(mountEditor, {
     content: page.content || "",
     dateTimeShortcuts: true,
+    paragraphFolds: true,
     revision: page.content_revision,
     draftKey: `page:${path}`,
     loadLatest: async () => {

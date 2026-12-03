@@ -46,7 +46,7 @@ export async function storeImages(images, { upload, onProgress }) {
 
 /**
  * ctx: { ed, fileUrl, upload(file, name) -> rel, noteTables, setStatus, schedule, applyFolds }
- * returns { pasteDoc(block) -> Promise<{ done, notes }> }  (done false: nothing could be written, the caller falls back)
+ * returns { pasteDoc(block, guardBulletPaste) -> Promise<{ done, notes }> }  (done false: nothing could be written, the caller falls back)
  */
 export function createNotePaste(ctx) {
   const { ed, fileUrl, upload, noteTables, setStatus, schedule, applyFolds } = ctx;
@@ -106,7 +106,7 @@ export function createNotePaste(ctx) {
     schedule();
   }
 
-  async function pasteDoc(block) {
+  async function pasteDoc(block, guardBulletPaste) {
     const sel = getSelection();
     const hadSelection = sel?.rangeCount && !sel.isCollapsed && ed.contains(sel.anchorNode);
     let stored = { refs: new Map(), failed: {} };
@@ -120,9 +120,8 @@ export function createNotePaste(ctx) {
     const { refs, failed } = stored;
     const notes = docNotes(block, failed);
     if (!docHasContent(block, refs)) return { done: false, notes };
-    if (hadSelection) document.execCommand("delete");
-
     if (isInlineDoc(block)) { // a formatted phrase: goes into the line, the browser's own undo handles it
+      if (hadSelection) document.execCommand("delete");
       document.execCommand("insertHTML", false, inlineToHtml(inlineMarkdown(block, true), fileUrl));
       schedule();
       return { done: true, notes };
@@ -131,6 +130,21 @@ export function createNotePaste(ctx) {
     let format = true;
     let nodes = nodesFor(docToMarkdown(block, { format, refs, eol: eol() }));
     if (!nodes.length) return { done: false, notes };
+    const range = sel?.rangeCount && sel.getRangeAt(0);
+    const caret = range?.startContainer;
+    const target = caret?.nodeType === Node.ELEMENT_NODE ? caret : caret?.parentElement;
+    const bullets = !block.images.length && block.items.every(item => item.k === "li")
+      && nodes.every(node => node.matches("ul"));
+    // The converter already rebases a copied list to its shallowest item. Let the native edit splice it at
+    // the caret's depth and keep the split and insertion together in one undo/redo transaction.
+    if (bullets && range?.collapsed && target && ed.contains(target)
+        && !target.closest('ol, pre, code, [data-raw], [contenteditable="false"]')) {
+      if (guardBulletPaste() || document.execCommand("insertHTML", false, nodes.map(node => node.outerHTML).join(""))) {
+        return { done: true, notes };
+      }
+    }
+
+    if (hadSelection) document.execCommand("delete");
     const { replaced, trailing } = insertBlocks(nodes);
     finish(nodes, trailing);
 

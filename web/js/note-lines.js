@@ -99,7 +99,7 @@ function moveItems(items, up) {
   return true;
 }
 
-const paragraphDepth = line => Number(line?.dataset.indent) || 0;
+export const paragraphDepth = line => Number(line?.dataset.indent) || 0;
 
 function shiftParagraphs(root, lines, deeper) {
   let changed = false;
@@ -123,7 +123,7 @@ function shiftParagraphs(root, lines, deeper) {
   return changed;
 }
 
-const plainLine = node => node?.matches("div:not([data-raw]),p");
+export const plainLine = node => node?.matches("div:not([data-raw]),p");
 
 function movePlainTree(root, blocks, first, up) {
   const depth = paragraphDepth(blocks[first]);

@@ -21,9 +21,13 @@ export async function getFolds(scope) {
   return new Set(Array.isArray(all[scope]) ? all[scope] : []);
 }
 
-export async function setFolds(scope, set) {
+export async function setFolds(scope, set, { preserveParagraphs = false } = {}) {
   const all = await load();
-  if (set.size) all[scope] = [...set]; else delete all[scope];
+  // A linked issue memo shares the page's scope, but only the page exposes paragraph folds.
+  const previous = preserveParagraphs && Array.isArray(all[scope])
+    ? all[scope].filter((key) => typeof key === "string" && key.startsWith("p|")) : [];
+  const keys = [...new Set([...set, ...previous])];
+  if (keys.length) all[scope] = keys; else delete all[scope];
   clearTimeout(timer);
   timer = setTimeout(() => api.putSetting("memo_folds", JSON.stringify(all)).catch(() => {}), 400);
 }
