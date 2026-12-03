@@ -230,7 +230,7 @@ def test_migration_014_keeps_tasks_and_old_trash(tmp_path: Path) -> None:
             (json.dumps({"kind": "level", "level": old_level, "order": [1, 2], "tasks": [1], "to": None}),),
         ).lastrowid
         conn.commit()
-        assert db.migrate(conn) == ["014_issue_level_unify.sql", "015_issue_page_links.sql"]
+        assert db.migrate(conn) == ["014_issue_level_unify.sql", "015_issue_page_links.sql", "016_legacy_page_backfill.sql"]
         default = conn.execute("SELECT id FROM issue_levels WHERE is_default = 1").fetchone()["id"]
         assert default > old_level["id"]
         rows = [dict(r) for r in conn.execute("SELECT id, title, parent_task_id, props, level_id FROM tasks ORDER BY id")]

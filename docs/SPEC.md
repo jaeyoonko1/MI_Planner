@@ -810,3 +810,6 @@ POST   /api/recipe-snapshots/{id}/reparse   POST /api/recipe-sources/{id}/repars
 | `GET /api/pages?path=...` | `linked_issues:[{id,title}]`를 추가. 기본 페이지 소유자 메타도 실제 식별자가 일치할 때만 편집기에 전달. |
 
 기존 `page_path`와 기본 페이지 생성·이동 API는 유지한다. 추가 연결은 이슈 메모와 페이지 본문을 병합하지 않는다. 새 기본 페이지가 생긴 뒤 복원한 과거 기본 페이지는 일반 페이지이며 현재 기본 메모를 덮지 않는다. 이름 변경·이동·휴지통·복원 계약은 D-52를 따른다.
+
+
+V-019 호환 보완: `016_legacy_page_backfill.sql`의 `issue_page_legacy_backfill(issue_id,issue_uid,state)`는 최초 이관 대상과 결과를 보존한다. `state`는 pending/done/conflict이며 삭제된 번호의 재사용으로 대상을 추가하지 않는다. 유일한 살아 있는 옛 페이지는 기본 경로가 없거나 오래되어도 최초 이관에서 식별자를 부여하고 연결한다. 복수 후보·유효 캐시 충돌의 기본 페이지 생성 요청은 409이며 임의 페이지 선택과 추가 생성은 하지 않는다. 기존 N:M API·저장 본문·환경 변수·배포 구성은 유지한다.

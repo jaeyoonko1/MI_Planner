@@ -212,3 +212,79 @@ def test_missing_legacy_page_preserves_unavailable_relation_without_adopting_pat
         c.put('/api/pages',params={'path':p['path']},json={'content':'Different page'})
         assert not links(c,t)[0]['available']
         assert not c.get(f"/api/todos/{t['id']}").json().get('note')
+
+
+@pytest.mark.parametrize('cached', [None, 'Gone/Old'])
+def test_legacy_task_marker_recovers_missing_cache_once(tmp_path, cached):
+    import shutil
+    legacy=tmp_path/'legacy'
+    legacy.mkdir()
+    for migration in db.MIGRATIONS_DIR.glob('*.sql'):
+        if migration.name < '015': shutil.copy(migration, legacy/migration.name)
+    conn=db.connect(tmp_path/'test.db')
+    db.migrate(conn,legacy)
+    from app.repositories import tasks
+    from app.vault import Vault
+    vault=Vault(tmp_path/'vault')
+    task=tasks.create(conn,{'title':'Legacy task','note':'Original body','page_path':cached})
+    parent=vault.create('','Container')
+    old=vault.create(parent['path'],'Original')
+    vault.set_meta(old['path'],task_id=task['id'])
+    vault.write(old['path'],'Original body')
+    conn.close()
+    for _ in range(2):
+        with TestClient(create_app(tmp_path/'test.db',tmp_path/'vault')) as c:
+            result=c.post(f"/api/todos/{task['id']}/page",json={}).json()
+            assert result['created'] is False
+            assert result['path']==old['path']
+            assert len(c.get('/api/pages/tree').json()['tree'])==1
+            assert len(links(c,task))==1
+            assert c.get(f"/api/todos/{task['id']}").json()['note']=='Original body'
+    with TestClient(create_app(tmp_path/'test.db',tmp_path/'vault')) as c:
+        trash=c.delete('/api/pages',params={'path':old['path']}).json()['trashed']
+        c.delete(f"/api/todos/{task['id']}")
+        new=issue(c,'Replacement')
+        assert new['id']==task['id']
+        c.post('/api/pages/restore',json={'trashed':trash,'original':old['path']})
+        assert not c.get(f"/api/todos/{new['id']}").json().get('note')
+        assert links(c,new)==[]
+
+
+@pytest.mark.parametrize('conflict', ['multiple', 'different_cache'])
+def test_legacy_conflicts_do_not_choose_a_page(tmp_path, conflict):
+    import shutil
+    legacy=tmp_path/'legacy'
+    legacy.mkdir()
+    for migration in db.MIGRATIONS_DIR.glob('*.sql'):
+        if migration.name < '015': shutil.copy(migration, legacy/migration.name)
+    conn=db.connect(tmp_path/'test.db')
+    db.migrate(conn,legacy)
+    from app.repositories import tasks
+    from app.vault import Vault
+    vault=Vault(tmp_path/'vault')
+    task=tasks.create(conn,{'title':'Conflicting','note':'Keep memo'})
+    a,b=vault.create('','First'),vault.create('','Second')
+    vault.set_meta(a['path'],task_id=task['id'])
+    if conflict=='multiple': vault.set_meta(b['path'],task_id=task['id'])
+    else:
+        conn.execute('UPDATE tasks SET page_path=? WHERE id=?',(b['path'],task['id']))
+        conn.commit()
+    conn.close()
+    for _ in range(2):
+        with TestClient(create_app(tmp_path/'test.db',tmp_path/'vault')) as c:
+            assert c.post(f"/api/todos/{task['id']}/page",json={}).status_code==409
+            assert len(c.get('/api/pages/tree').json()['tree'])==2
+            assert c.get(f"/api/todos/{task['id']}").json()['note']=='Keep memo'
+
+
+def test_completed_backfill_never_adopts_later_numeric_markers(env):
+    c,path=env
+    task=issue(c)
+    from app.vault import Vault
+    vault=Vault(path/'vault')
+    p=vault.create('','Unverified')
+    vault.set_meta(p['path'],task_id=task['id'])
+    vault.write(p['path'],'Unverified original')
+    with TestClient(create_app(path/'test.db',path/'vault')) as second:
+        assert not second.get(f"/api/todos/{task['id']}").json().get('note')
+        assert links(second,task)==[]

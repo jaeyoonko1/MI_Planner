@@ -318,6 +318,8 @@ def _expand(conn: sqlite3.Connection, vault: Vault, task_id: int, override: dict
     created: list[str] = []
     try:
         task = repo.get(conn, task_id)
+        if issue_pages.legacy_conflict(conn, task_id):
+            raise TaskError('옛 페이지 연결이 여러 후보와 충돌해요. 기존 페이지를 확인해 명시적으로 선택해 주세요.', 409)
         found = existing_page(vault, task)
         if found:
             if task.get("page_path") != found:  # repair a stale cache

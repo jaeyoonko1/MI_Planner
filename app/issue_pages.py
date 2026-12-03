@@ -33,14 +33,58 @@ def default_link(conn: sqlite3.Connection, vault: Vault, task_id: int, path: str
                  (task_id, uid, path, 0, datetime.now().astimezone().isoformat()))
     conn.execute('UPDATE issue_page_links SET is_default=1,page_path=? WHERE issue_id=? AND page_uid=?',
                  (path, task_id, uid))
+    conn.execute("UPDATE issue_page_legacy_backfill SET state='done' WHERE issue_id=? AND issue_uid=?",
+                 (task_id, task['issue_uid']))
+
+
+def legacy_conflict(conn: sqlite3.Connection, task_id: int) -> bool:
+    return bool(conn.execute("SELECT 1 FROM issue_page_legacy_backfill b JOIN tasks t ON t.id=b.issue_id "
+                             "AND t.issue_uid=b.issue_uid WHERE b.issue_id=? AND b.state='conflict'", (task_id,)).fetchone())
+
+
+def _backfill_legacy(conn: sqlite3.Connection, vault: Vault) -> None:
+    pending = list(conn.execute("SELECT * FROM issue_page_legacy_backfill WHERE state='pending'"))
+    if not pending:
+        return
+    by_task: dict[int, list[str]] = {}
+    stack = list(vault.tree())
+    while stack:
+        node = stack.pop()
+        stack.extend(node['children'])
+        meta = vault.read(node['path'])['meta']
+        tid = meta.get('task_id')
+        if type(tid) is int and not meta.get('task_uid'):
+            by_task.setdefault(tid, []).append(node['path'])
+    for row in pending:
+        task = tasks.get(conn, row['issue_id'])
+        if task['issue_uid'] != row['issue_uid']:
+            continue
+        paths = by_task.get(task['id'], [])
+        cached = task.get('page_path')
+        if cached and vault.exists(cached):
+            meta = vault.read(cached)['meta']
+            if (meta.get('task_uid') == task['issue_uid']
+                    and meta.get('page_uid') == task.get('default_page_uid')):
+                conn.execute("UPDATE issue_page_legacy_backfill SET state='done' WHERE issue_id=?", (task['id'],))
+                continue
+        conflict = len(paths) > 1 or (bool(paths) and bool(cached) and vault.exists(cached) and cached != paths[0])
+        if len(paths) == 1 and not conflict:
+            # The sole live legacy marker is authoritative only during this frozen upgrade pass.
+            conn.execute('DELETE FROM issue_page_links WHERE issue_id=? AND is_default=1 AND page_path IS ?',
+                         (task['id'], cached))
+            conn.execute('UPDATE tasks SET page_path=? WHERE id=?', (paths[0], task['id']))
+            default_link(conn, vault, task['id'], paths[0])
+        conn.execute('UPDATE issue_page_legacy_backfill SET state=? WHERE issue_id=? AND issue_uid=?',
+                     ('conflict' if conflict else 'done', task['id'], task['issue_uid']))
 
 
 def initialize(conn: sqlite3.Connection, vault: Vault) -> None:
     """Resolve migration placeholders once; an explicitly detached link stays detached."""
     with vault.content_lock(), conn:
+        _backfill_legacy(conn, vault)
         for row in list(conn.execute("SELECT * FROM issue_page_links WHERE page_uid=''")):
             path = row['page_path']
-            if vault.exists(path):
+            if vault.exists(path) and not legacy_conflict(conn, row['issue_id']):
                 default_link(conn, vault, row['issue_id'], path)
                 conn.execute("DELETE FROM issue_page_links WHERE issue_id=? AND page_uid=''", (row['issue_id'],))
             else:
