@@ -6,7 +6,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, model_validator
 
-from app import db, memo, placement, top_trees
+from app import db, issue_pages, memo, placement, top_trees
 from app.vault import Vault, VaultError, content_revision
 
 router = APIRouter(prefix="/api/pages")
@@ -78,6 +78,18 @@ def read_page(request: Request, path: str) -> dict:
         if page["meta"].get("task_id") is not None and not page["meta"].get(memo.FLAG):
             _relink(request, lambda c: memo.before_page_write(c, vault, path))
             page = vault.read(path)
+        page = issue_pages.identity(vault, path)
+        conn = db.connect(request.app.state.db_path)
+        try:
+            page['linked_issues'] = issue_pages.linked_issues(conn, page['meta']['page_uid'])
+            tid = page['meta'].get('task_id')
+            if tid is not None:
+                row = conn.execute('SELECT issue_uid,default_page_uid FROM tasks WHERE id=?', (tid,)).fetchone()
+                if (not row or page['meta'].get('task_uid') != row['issue_uid']
+                        or page['meta']['page_uid'] != row['default_page_uid']):
+                    page['meta'] = {**page['meta'], 'task_id': None}
+        finally:
+            conn.close()
     return {**page, "content_revision": content_revision(page["content"])}
 
 
@@ -203,4 +215,7 @@ def delete_page(request: Request, path: str) -> dict:
 def restore_page(request: Request, body: PageRestore) -> dict:
     """Undo a page delete (V-010 sidebar menu): put the trashed folder back next to where it was."""
     vault = _vault(request)
-    return vault.read(vault.restore_page(body.trashed, body.original))
+    with vault.content_lock():
+        path = vault.restore_page(body.trashed, body.original)
+        _relink(request, lambda c: issue_pages.restored(c, vault, path))
+        return vault.read(path)

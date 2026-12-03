@@ -117,7 +117,8 @@ class _Plan:
         self.pages: dict[int, str] = {}
         for t, task in self.tasks.items():
             found = placement.existing_page(vault, task)
-            if found:
+            from app import issue_pages
+            if found and not issue_pages.shared_below(conn, found, self.issue_ids):
                 self.pages[t] = found
         docs = journal_links._Docs(vault)  # noqa: SLF001 - same package family
         self.journal: dict[int, list[dict[str, Any]]] = {
@@ -261,6 +262,8 @@ def _apply_delete(conn: sqlite3.Connection, vault: Vault, plan: _Plan, undo: lis
         snap_tasks.append({"row": row, "item": plan.item_row.get(t), "orphans": orphans,
                            "orphan_to": plan.parent_survivor(t), "page": None,
                            "files": None, "journal": plan.journal[t]})
+        from app import issue_pages
+        snap_tasks[-1]['page_links'] = issue_pages.snapshot(conn, t)
     snap_groups = [{"row": {**nodes[g], "field_value": None if nodes[g]["field_value"] is None
                             else json.dumps(nodes[g]["field_value"], ensure_ascii=False)}}
                    for g in sorted(plan.group_ids)]
@@ -380,6 +383,8 @@ def _page_rows(conn: sqlite3.Connection, plan: _Plan) -> list[dict[str, Any]]:
                     f"SELECT id, page_path FROM {table} WHERE page_path = ? OR substr(page_path, 1, ?) = ?",
                     (rel, len(rel) + 1, rel + "/")):
                 row = {"table": table, "id": r["id"], "path": r["page_path"]}
+                if table == 'tasks':
+                    row['issue_uid'] = tasks_repo.get(conn, r['id']).get('issue_uid')
                 if row not in out:
                     out.append(row)
     return out
@@ -519,8 +524,19 @@ def _apply_restore(conn: sqlite3.Connection, vault: Vault, trash_id: int,
             except VaultError:
                 pass
     for pr in p["paths"]:
+        if pr['table'] == 'tasks':
+            current = conn.execute('SELECT issue_uid FROM tasks WHERE id=?', (pr['id'],)).fetchone()
+            if not current or not pr.get('issue_uid') or current['issue_uid'] != pr['issue_uid']:
+                continue
         conn.execute(f"UPDATE {pr['table']} SET page_path = ? WHERE id = ? AND (page_path IS NULL OR page_path = ?)",
                      (_remap(pr["path"], new_paths), pr["id"], pr["path"]))
+    from app import issue_pages
+    for s in p['tasks']:
+        for link in s.get('page_links', []):
+            link = {**link, 'page_path': _remap(link['page_path'], new_paths)}
+            _insert(conn, 'issue_page_links', link)
+    for new in new_paths.values():
+        issue_pages.restored(conn, vault, new)
     for s in p["tasks"]:
         if s["page"] and s["page"]["original"] not in new_paths:
             conn.execute("UPDATE tasks SET page_path = NULL WHERE id = ? AND page_path = ?",

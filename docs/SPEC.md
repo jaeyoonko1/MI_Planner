@@ -31,7 +31,7 @@
 | 저장 | 노트는 일반 파일(.md/.html), 정형 데이터는 SQLite | D-03 |
 | 상태 시스템 | 지금은 화면 조회 → 붙여넣기 어댑터부터, 데이터 수집 도구은 회사 PC에서 나중에 | 4.4 |
 | 사내 LLM 용도 | "지금 이 설비 뭐 해야 돼?", "이걸로 저 PPT 형식으로 만들어줘", "이 표 채워줘, raw data는 여기" | 4.7, D-10 |
-| 회사 PC Python | 있음 (pip 가능 여부·브라우저는 Q-01) | D-01 |
+| 회사 PC Python | 있음 (pip·브라우저 환경 확인: Q-01) | D-01 |
 
 ### 2차 질의응답 요약 (2026-11-24)
 | 주제 | 답 | 반영 |
@@ -152,7 +152,7 @@ vault/
 - V-012의 `mi-excel-chart` 버전 1 차트는 유형과 같은 본문의 표·행·열 ID를 저장한다. 계열 값은 읽을 때 현재 표에서 구한다. 지원 버전의 고유한 차트 정의만 같은 ID로 교체할 수 있으며 문서의 나머지 블록과 구분자를 보존한다.
 - `fill-table excel-tables`는 같은 그리드 검사 결과를 기준으로 Excel 표의 ID·행 수·열 ID를 보여 준다. `excel-export --table-id`는 해당 표의 열 및 행 순서, 셀 표시 문자열·확인된 원시 값·병합을 읽기 전용 JSON으로 내보낸다. `tables`와 `md --table`의 번호는 GFM 표만 센다.
 - `fill-table excel-fill --table-id … --values …`는 명시한 행·열 ID의 셀에 표시 문자열과 원시 값을 채운다. 원시 값은 텍스트·유한 숫자의 문자열 또는 `null`로 지정한다. 기본은 미리보기이며, 값이 있는 칸과 충돌하면 전체 적용을 보류한다. `--apply` 시 원본 백업과 vault 쓰기 잠금을 사용한다. 병합의 첫 칸만 편집할 수 있으며 셀 전체 서식·표시 형식·표 밖 원문을 보존한다.
-- `GET /api/pages?path=`와 페이지 본문 PUT 응답에는 `content_revision`이, `GET /api/todos/{id}`와 메모 PATCH 응답에는 `note_revision`이 있다. 브라우저는 읽은 값을 본문 쓰기에 보낸다. 그 뒤 원문이 바뀌면 저장 요청은 409로 끝난다. 버전을 생략하는 기존 API 쓰기는 계속 지원한다. 같은 vault의 페이지와 연결 이슈는 여러 앱 인스턴스에서도 같은 본문을 비교한다. 연결 이슈의 메모 PATCH는 본문을 교체한 뒤 메타데이터 쓰기나 DB 갱신에 실패하면 vault 잠금을 유지한 채 교체 직전 파일을 복원한다. 버전 검사에서 409가 발생한 PATCH는 본문과 메타데이터를 쓰지 않는다.
+- `GET /api/pages?path=`와 페이지 본문 PUT 응답에는 `content_revision`이, `GET /api/todos/{id}`와 메모 PATCH 응답에는 `note_revision`이 있다. 클라이언트는 읽은 값을 본문 쓰기에 보낸다. 그 뒤 원문이 바뀌면 저장 요청은 409로 끝난다. 버전을 생략하는 기존 API 쓰기는 계속 지원한다. 같은 vault의 페이지와 연결 이슈는 여러 앱 인스턴스에서도 같은 본문을 비교한다. 연결 이슈의 메모 PATCH는 본문을 교체한 뒤 메타데이터 쓰기나 DB 갱신에 실패하면 vault 잠금을 유지한 채 교체 직전 파일을 복원한다. 버전 검사에서 409가 발생한 PATCH는 본문과 메타데이터를 쓰지 않는다.
 - 저장 충돌 시 초안을 탭 메모리에 유지하고, 사용자가 복사한 뒤 최신 본문을 열 수 있다. 탭에서 이탈할 때 브라우저 경고를 요청한다. 앱과 `fill-table md --apply`는 vault의 공유 파일 잠금 안에서 본문 버전을 다시 비교한 뒤 같은 디렉터리에서 파일을 교체한다. 외부 편집기가 이 잠금에 참여하려면 동일한 저장 계약을 사용해야 한다.
 
 **HTML 페이지 (html 타입)**
@@ -795,3 +795,18 @@ POST   /api/recipe-snapshots/{id}/reparse   POST /api/recipe-sources/{id}/repars
 - [ ] "오늘" 화면에서 오늘 칸 + 납기 임박 할일 확인
 - [ ] 인터넷 끊고 동작, 회사 PC 시험 설치 성공
 - [ ] 1주일 실사용 후 피드백 목록 작성
+
+
+## V-019 이슈·페이지 다중 연결 (D-52)
+추가 마이그레이션 `015_issue_page_links.sql`: `tasks.issue_uid`(고유 식별), `tasks.default_page_uid`(기본 페이지 식별), `issue_page_links(issue_id,page_uid,page_path,position,created_at,is_default)`. 기본키는 `(issue_id,page_uid)`, 이슈 삭제는 관계 행에만 cascade한다. 페이지 파일은 관계 삭제로 지우지 않는다.
+
+| API | 계약 |
+|---|---|
+| `GET /api/todos/page-candidates?q=...` | 제목·경로 검색. `items`에 `path,title,page_uid`. 다른 이슈가 연결한 페이지도 포함. |
+| `GET /api/todos/{id}/pages` | 정렬된 관계 목록. `available=false`는 휴지통 또는 경로 대상 변경. |
+| `POST /api/todos/{id}/pages` | `[{path,page_uid}]`를 추가. 중복은 성공하며 한 행만 유지. 선택 식별자 불일치는 409. |
+| `DELETE /api/todos/{id}/pages?page_uid=...` | 해당 관계만 해제. 기본 포인터·파일·다른 관계 유지. |
+| `POST /api/todos` | 선택적 `page_links:[{path,page_uid}]`를 이슈와 원자적으로 저장. |
+| `GET /api/pages?path=...` | `linked_issues:[{id,title}]`를 추가. 기본 페이지 소유자 메타도 실제 식별자가 일치할 때만 편집기에 전달. |
+
+기존 `page_path`와 기본 페이지 생성·이동 API는 유지한다. 추가 연결은 이슈 메모와 페이지 본문을 병합하지 않는다. 새 기본 페이지가 생긴 뒤 복원한 과거 기본 페이지는 일반 페이지이며 현재 기본 메모를 덮지 않는다. 이름 변경·이동·휴지통·복원 계약은 D-52를 따른다.

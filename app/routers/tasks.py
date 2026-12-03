@@ -6,7 +6,7 @@ from typing import Iterator, Literal
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, StrictInt
 
-from app import db, journal, journal_links, memo, search
+from app import db, issue_pages, journal, journal_links, memo, search
 from app.repositories import structure_free, tasks as repo
 from app.vault import VaultError, content_revision
 
@@ -21,6 +21,11 @@ class FreeAnchor(BaseModel):
 class FreePlacement(BaseModel):
     parent_id: StrictInt | None = None
     before: FreeAnchor | None = None
+
+
+class PageSelection(BaseModel):
+    path: str
+    page_uid: str
 
 
 class TodoIn(BaseModel):
@@ -39,6 +44,7 @@ class TodoIn(BaseModel):
     level_id: StrictInt | None = None
 
     free_placement: FreePlacement | None = None
+    page_links: list[PageSelection] = []
 
 
 class TodoPatch(BaseModel):
@@ -124,17 +130,24 @@ def _require_page(vault, page_path: str | None) -> None:
 
 @router.post("", status_code=201)
 def create_todo(request: Request, body: TodoIn, conn=Depends(get_conn)) -> dict:
-    data = body.model_dump(exclude_none=True, exclude={"free_placement"})
+    data = body.model_dump(exclude_none=True, exclude={"free_placement", "page_links"})
     place = body.free_placement
     vault = request.app.state.vault
     # an explicit page_path is a write of the same data the tree deletion checks: take the page lock for it (V-025)
-    with vault.content_lock() if data.get("page_path") else nullcontext():
+    with vault.content_lock():
         _require_page(vault, data.get("page_path"))
+        pages = issue_pages.validate(vault, [p.model_dump() for p in body.page_links])
         if place is None:
-            task = repo.create(conn, data)
+            with conn:
+                conn.execute('BEGIN IMMEDIATE')
+                task = repo.insert(conn, data)
+                issue_pages.add(conn, task['id'], pages)
+                if task.get('page_path'):
+                    issue_pages.default_link(conn, vault, task['id'], task['page_path'])
+                    task = repo.get(conn, task['id'])
         else:
             before = (place.before.kind, place.before.id) if place.before else None
-            task = structure_free.create_task(conn, data, place.parent_id, before)
+            task = structure_free.create_task(conn, data, place.parent_id, before, linked_pages=pages)
     return {**task, "journal_days": journal_links.after_task_change(request.app.state.vault, None, task)}
 
 
@@ -188,6 +201,10 @@ def patch_todo(request: Request, task_id: int, body: TodoPatch, conn=Depends(get
         if "note" in data:
             memo.write_note(vault, before, data["note"], body.note_revision, rollback=rollback)
         task = repo.update(conn, task_id, data)
+        if data.get('page_path'):
+            with conn:
+                issue_pages.default_link(conn, vault, task_id, data['page_path'])
+                task = repo.get(conn, task_id)
         rollback.pop_all()
         if "note" in data:
             task["note_revision"] = content_revision(task.get("note"))

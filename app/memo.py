@@ -113,6 +113,8 @@ def before_page_write(conn: sqlite3.Connection, vault: Vault, rel: str) -> int |
         task = repo.get(conn, int(tid))
     except repo.TaskError:
         return None  # orphaned page: behaves like any note
+    if placement.existing_page(vault, task) != rel:
+        return None
     adopt(conn, vault, task, rel)
     return int(tid)
 

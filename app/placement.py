@@ -18,7 +18,7 @@ import sqlite3
 from datetime import date, datetime
 from typing import Any
 
-from app import journal
+from app import issue_pages, journal
 from app.repositories import tasks as repo
 from app.repositories import task_fields as tf
 from app.repositories.tasks import TaskError
@@ -293,9 +293,18 @@ def existing_page(vault: Vault, task: dict[str, Any]) -> str | None:
             owner = vault.read(path)["meta"].get("task_id")
         except VaultError:
             owner = None
-        if owner in (None, task["id"]):  # legacy links without task_id are kept
+        meta = vault.read(path)["meta"]
+        identity_ok = (not task.get("default_page_uid") or meta.get("page_uid") == task["default_page_uid"])
+        owner_ok = not meta.get("task_uid") or meta["task_uid"] == task.get("issue_uid")
+        if owner in (None, task["id"]) and identity_ok and owner_ok:
             return path
-    return vault.find_by_task(task["id"])
+    found = vault.find_by_task(task["id"])
+    if found:
+        meta = vault.read(found)["meta"]
+        uid_ok = not task.get('default_page_uid') or meta.get('page_uid') == task['default_page_uid']
+        if uid_ok and meta.get("task_uid") == task.get("issue_uid") and task.get("issue_uid"):
+            return found
+    return None
 
 
 def expand(conn: sqlite3.Connection, vault: Vault, task_id: int, override: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -324,6 +333,7 @@ def _expand(conn: sqlite3.Connection, vault: Vault, task_id: int, override: dict
             page = vault.write(page["path"], task["note"])
         vault.set_meta(page["path"], memo_unified=datetime.now().astimezone().isoformat(timespec="seconds"))
         _link(conn, task_id, page["path"])
+        issue_pages.default_link(conn, vault, task_id, page["path"])
         conn.commit()
         try:  # the memo's images follow it into the page folder (nothing is deleted if this fails)
             vault.adopt_issue_files(task_id, page["path"])
@@ -395,6 +405,7 @@ def _relocate(conn: sqlite3.Connection, vault: Vault, task_id: int, override: di
 def repoint(conn: sqlite3.Connection, old: str, new: str) -> None:
     """Update cached page paths for issues and evaluations in the moved subtree. No commit."""
     n = len(old)
+    issue_pages.repoint(conn, old, new)
     for table in ("tasks", "evaluations"):
         conn.execute(
             f"UPDATE {table} SET page_path = ? || substr(page_path, ?) "

@@ -2,6 +2,7 @@
 // defaults (toggle can switch that off, "기본값 비우기" clears them). Stored per browser, never sent anywhere.
 import { api } from "./api.js";
 import { hub } from "./hub.js";
+import { pageLinks } from "./issue-pages.js";
 import { toast } from "./toast.js";
 import { addDays, chipRow, el, fmtMD, mondayOf, store, svg, todayISO } from "./ui.js";
 
@@ -67,6 +68,7 @@ export async function mountQuickAdd(host, opts = {}) {
   try { fields = (await api.todoFields()).filter((f) => !f.builtin && !f.archived && ["choice", "multi"].includes(f.type)); }
   catch { /* chips for custom fields are optional */ }
   const st = load();
+  const linked = pageLinks();
   const persist = () => store.set(KEY, { detail: st.detail, remember: st.remember, draft: st.remember ? st.draft : EMPTY() });
 
   const box = el("section", "qa" + (st.detail ? " open" : ""));
@@ -146,6 +148,7 @@ export async function mountQuickAdd(host, opts = {}) {
     reqIn.addEventListener("change", () => setDraft("requester", reqIn.value.trim() || null));
     prop("요청자", chipRow([[null, "없음"], ...known.map((r) => [r, r])], d.requester, (v) => setDraft("requester", v)), reqIn);
     prop("표시", chipRow(MARKS, d.mark, (v) => setDraft("mark", v)));
+    prop("연결 페이지", linked.el);
     for (const f of fields) {
       const items = f.options.map((o) => [o.value, o.label]);
       if (f.type === "choice") prop(f.label, chipRow([[null, "없음"], ...items], d.props[f.key] ?? null, (v) => setProp(f.key, v)));
@@ -197,6 +200,7 @@ export async function mountQuickAdd(host, opts = {}) {
     if (!parsed.title) { toast("제목을 입력하세요", { error: true }); busy = false; add.disabled = false; return; }
     const d = st.draft;
     const body = {
+      page_links: linked.value(),
       title: parsed.title,
       priority: parsed.draft.priority ?? d.priority,
       planned_date: resolveDate(d.planned),
@@ -210,6 +214,7 @@ export async function mountQuickAdd(host, opts = {}) {
     if (!Object.keys(body.props).length) delete body.props;
     try {
       const task = await hub.createTask(body);
+      linked.reset();
       input.value = "";
       opts.onAdded?.(task);
       const extra = [task.planned_date ? `${fmtMD(task.planned_date)} 일지에도` : "", parsed.msgs[0] || ""].filter(Boolean).join(" · ");

@@ -1,5 +1,6 @@
 // Issue inspector shared by Structure, task lists, and linked journal lines.
 import { api } from "./api.js";
+import { pageLinks } from "./issue-pages.js";
 import { hub } from "./hub.js";
 import { mountEditor } from "./note.js";
 import { mountNoteColumns } from "./note-columns.js";
@@ -403,22 +404,19 @@ function dateRow(label, iconId, key, current, kind) {
 
 // 페이지: an issue is complete without one. "페이지로 확장" links exactly one page to this same issue id.
 function pageRow(t) {
+  const linked = pageLinks({ taskId: t.id });
   const done = (res) => { hub.putTask(res.task); hub.emit({ kind: "task", id: t.id }); };
   if (t.page_path) {
-    const a = el("a", "pg-link");
-    a.href = "#/page/" + t.page_path.split("/").map(encodeURIComponent).join("/");
-    a.append(svg("doc", "i s"), el("span", "", t.page_path));
-    a.title = t.page_path;
     const move = el("button", "btn quiet sm", "위치 변경");
     move.type = "button";
     move.addEventListener("click", () => openPageSheet({ task: t, relocate: true, onDone: done }));
-    return row("페이지", "doc", a, move);
+    return row("페이지", "doc", linked.el, move);
   }
   const b = el("button", "btn sm", "페이지로 확장");
   b.type = "button";
   b.prepend(svg("plus", "i s"));
   b.addEventListener("click", () => openPageSheet({ task: t, onDone: done }));
-  return row("페이지", "doc", b, el("span", "chip-note", "이슈만으로 충분하면 그대로 두세요"));
+  return row("페이지", "doc", linked.el, b);
 }
 
 function paint() {

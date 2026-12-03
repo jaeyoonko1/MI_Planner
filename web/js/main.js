@@ -403,10 +403,10 @@ function showPage(page, visit) {
   const typeLabel = TYPES.find((t) => t.value === page.meta.type)?.label ?? page.meta.type;
   const body = el("div", "content", page.content || "(내용 없음)");
   const meta = el("div", "meta", `${typeLabel} · ${page.path}`);
-  if (page.meta.task_id) {
-    const b = el("button", "linkbtn", `이슈 #${page.meta.task_id} 상세`);
+  for (const issue of page.linked_issues || []) {
+    const b = el("button", "linkbtn", `이슈 #${issue.id} · ${issue.title}`);
     b.type = "button";
-    b.addEventListener("click", () => openInspector(page.meta.task_id));
+    b.addEventListener("click", () => openInspector(issue.id));
     meta.append(" · ", b);
   }
   viewEl.replaceChildren(el("h2", "page-title", page.meta.title), meta, body);

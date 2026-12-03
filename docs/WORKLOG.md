@@ -21,6 +21,11 @@
 - 바뀐 파일: `app/build_info.py`(신규), `app/main.py`, `web/index.html`, `web/css/theme.css`, `web/js/main.js`, `tests/test_health.py`, `docs/VOC.md`, `project_flow.html`, `docs/screenshots/V-034-build-id.png`
 - 검증: `python -m pytest -q` 560 passed. `web/test/run_*.mjs` 33개 전부 통과. 합성 DB로 Edge 별도 창 캡처 확인.
 - 남은 위험 / 다음 행동: 사이드바가 접힌 상태에서는 표시되지 않는다(의도). 좁은 폭은 말줄임 처리.
+## 2026-12-03 · V-019 N:M 페이지 연결 및 V-026 복원 식별
+- 한 일: 승인된 N:M 모델과 마이그레이션 015, 기본 페이지 이관, 다중 선택·공유·관계 해제·역참조, 이동·휴지통·복원의 식별자 검증을 구현했다. 단일 소유 제약은 추가하지 않았다.
+- 영향: app/issue_pages.py, app/placement.py, app/memo.py, 관련 routers/repositories, migrations/015_issue_page_links.sql, web/js/issue-pages.js 및 추가·상세·페이지 화면, API와 결정 문서.
+- 검증: 새 합성 회귀 11건, 기존 페이지·메모·휴지통 68건, Node 33개, 합성 Edge 다중 선택·추가 창·상세 해제/재연결·연결 이슈 목록 통과. 전체 pytest 568건 통과. FLOW 4건, Edge 변환기 221건도 통과. 고정 SHA 교차 리뷰 결과는 최종 출고 기록에 추가한다.
+- 한계: 실제 물리 IME·클립보드·Office·F11 미실행. 합성 자료만 사용했다. 식별 정보 없는 오래된 휴지통은 번호만으로 재연결하지 않는다. 원문 복원 뒤 명시적 관계 추가는 가능하다. 의존성·환경 변수·배포 변경 없음. 자동 파괴적 롤백 없음(D-52).
 
 ## 2026-12-03 · V-027/V-028/V-029 통합 검증 및 V-017 완료 기록
 - 한 일: 독립 리뷰를 통과한 불렛 붙여넣기·일반 문단 접기 후보를 최신 main 기준으로 확인했다. V-017 구현과 두 편집기 연결을 확인하고 사용자 실사용 확인에 따른 IME 수용 기준 충족 승인을 기록했다. 기능 추가는 없다.

@@ -3,6 +3,7 @@
 //  - "이슈 계층 편집": rename, shape, color, order, add, delete levels + bring classification values in as issues
 //  - "상위 바꾸기": pick a parent issue (buttons + search, D-12)
 import { api } from "./api.js";
+import { pageLinks } from "./issue-pages.js";
 import { registerContext } from "./contextmenu.js";
 import { COLORS, SHAPES, colorName, issueIcon, levelIcon, shapeName } from "./levels.js";
 import { button, confirmSheet, openSheet } from "./sheet.js";
@@ -255,7 +256,8 @@ export function openAddIssueSheet({
   const made = el("p", "hint");
   made.setAttribute("aria-live", "polite");
   const rows = el("div", "pg-values");
-  rows.append(field("수준", picker), positions, field("", more));
+  const linked = pageLinks();
+  rows.append(field("수준", picker), positions, field("연결 페이지", linked.el), field("", more));
 
   const ok = button("추가", "pri", null);
   let chain = Promise.resolve();
@@ -264,7 +266,7 @@ export function openAddIssueSheet({
     const title = input.value.trim();
     if (!title) { if (!pending) { err.textContent = "제목을 입력하세요."; input.focus(); } return; }
     if (ok.disabled) return;
-    const spec = { title, level_id: level, parent_task_id: parent, props: { ...values } };
+    const spec = { title, level_id: level, parent_task_id: parent, props: { ...values }, page_links: linked.value() };
     const keepOpen = again;
     err.textContent = "";
     input.value = "";
@@ -273,6 +275,7 @@ export function openAddIssueSheet({
     chain = chain.then(async () => {
       try {
         const t = await submit(spec);
+        linked.reset();
         if (keepOpen) made.textContent = `#${t.id} ‘${t.title}’를 만들었어요.`;
         else s.close();
       } catch (e) {

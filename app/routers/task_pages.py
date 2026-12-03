@@ -6,10 +6,10 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse
 
-from app import journal_links, memo, placement
+from app import issue_pages, journal_links, memo, placement
 from app.repositories import task_fields as tf
 from app.repositories import tasks as repo
-from app.routers.tasks import get_conn
+from app.routers.tasks import PageSelection, get_conn
 
 router = APIRouter(prefix="/api/todos")
 
@@ -23,6 +23,38 @@ def _override(body: dict[str, Any]) -> dict[str, Any] | None:
     if o is not None and not isinstance(o, dict):
         raise repo.TaskError("override는 객체여야 합니다.")
     return o
+
+
+@router.get("/page-candidates")
+def page_candidates(request: Request, q: str = "") -> dict:
+    vault = _vault(request)
+    with vault.content_lock():
+        return {"items": issue_pages.candidates(vault, q)}
+
+
+@router.get("/{task_id}/pages")
+def linked_pages(request: Request, task_id: int, conn=Depends(get_conn)) -> dict:
+    vault = _vault(request)
+    with vault.content_lock():
+        return {"items": issue_pages.list_links(conn, vault, task_id)}
+
+
+@router.post("/{task_id}/pages")
+def link_pages(request: Request, task_id: int, body: list[PageSelection], conn=Depends(get_conn)) -> dict:
+    vault = _vault(request)
+    with vault.content_lock(), conn:
+        pages = issue_pages.validate(vault, [p.model_dump() for p in body])
+        conn.execute('BEGIN IMMEDIATE')
+        issue_pages.add(conn, task_id, pages)
+    return {"items": issue_pages.list_links(conn, vault, task_id)}
+
+
+@router.delete("/{task_id}/pages")
+def unlink_page(request: Request, task_id: int, page_uid: str, conn=Depends(get_conn)) -> dict:
+    with _vault(request).content_lock(), conn:
+        repo.get(conn, task_id)
+        conn.execute('DELETE FROM issue_page_links WHERE issue_id=? AND page_uid=?', (task_id, page_uid))
+    return {"items": issue_pages.list_links(conn, _vault(request), task_id)}
 
 
 @router.post("/page-preview")

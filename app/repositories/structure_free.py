@@ -154,6 +154,7 @@ def _apply(conn: sqlite3.Connection, task_ids: list[int], nodes: dict[int, dict[
 
 def create_task(
     conn: sqlite3.Connection, data: dict[str, Any], parent: int | None, before: tuple[str, int] | None,
+    *, linked_pages: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Create and place a task atomically, inheriting its destination's classification."""
     ensure(conn)
@@ -167,6 +168,9 @@ def create_task(
             raise TaskError("기준 위치가 대상 그룹 안에 없습니다.", 409)
         props = {**(data.get("props") or {}), **assignments(nodes, parent)}
         task = tasks_repo.insert(conn, {**data, "props": props})
+        if linked_pages:
+            from app import issue_pages
+            issue_pages.add(conn, task['id'], linked_pages)
         order.insert(len(order) if before is None else order.index(before), ("issue", task["id"]))
         write_order(conn, parent, order)
         return task

@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import build_info, db, memo, rcp_collect
+from app import build_info, db, issue_pages, memo, rcp_collect
 from app.launcher import LaunchTickets
 from fastapi.exceptions import RequestValidationError
 
@@ -51,6 +51,7 @@ def create_app(
         db.init_db(db_path)  # apply pending migrations on startup
         conn = db.connect(db_path)
         try:
+            issue_pages.initialize(conn, app.state.vault)
             memo.sweep(conn, app.state.vault)  # unify issue memos with their page bodies (P2B-10)
             rcp_collect.reap_stale(conn)  # a run left running by a restart can never finish (P6-02)
         finally:
