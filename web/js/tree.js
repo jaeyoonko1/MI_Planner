@@ -19,14 +19,14 @@ const isRoot = (path) => !path.includes("/");
 const SYSTEM_REASON = "시스템 트리라 지울 수 없어요 (일지 자동 생성과 할일 자동 배치가 이 폴더를 써요)";
 const TYPE_ICON = { note: "note", html: "code", journal: "cal", board: "board", table: "board" };
 
-function loadCollapsed() {
+function readTreeFoldState() {
   try {
     return new Set(JSON.parse(localStorage.getItem("collapsed") || "[]"));
   } catch {
     return new Set();
   }
 }
-const collapsed = loadCollapsed();
+const collapsed = readTreeFoldState();
 
 function saveCollapsed() {
   try {
@@ -39,17 +39,28 @@ function saveCollapsed() {
 const toHash = (p) => "#/page/" + p.split("/").map(encodeURIComponent).join("/");
 const repaint = () => document.dispatchEvent(new CustomEvent("tree-changed"));
 
-// opts: { activePath, rootTitles: {systemTree: displayName}, onAdd(parentPath), onCreateRoot(title), onMove(path, parentPath, index),
+// opts: { activePath, revealActive, rootTitles: {systemTree: displayName}, onAdd(parentPath), onCreateRoot(title), onMove(path, parentPath, index),
 //         onRename(path, title), onRenameDisplay(path, title), onTrash(node) }
 export function renderTree(container, nodes, opts) {
   opts.family = familyOf(nodes);
+  if (opts.revealActive && opts.activePath) {
+    let ancestor = opts.activePath;
+    let changed = false;
+    while (ancestor.includes("/")) {
+      ancestor = ancestor.slice(0, ancestor.lastIndexOf("/"));
+      if (collapsed.delete(ancestor)) changed = true;
+    }
+    if (changed) saveCollapsed();
+  }
   const have = new Set(nodes.map((n) => n.path));
   const ul = list();
   ul.setAttribute("role", "tree");
   for (const title of SYSTEM_ROOTS) if (!have.has(title)) ul.append(ghostRow({ title, ...ROOT_STYLE[title] }, opts));
   for (const n of nodes) ul.append(buildNode(n, 1, opts, { ...(ROOT_STYLE[n.path] || DEFAULT_STYLE), system: SYSTEM_ROOTS.includes(n.path) }));
   container.replaceChildren(ul);
-  initRoving(ul, opts.activePath);
+  initRoving(ul, opts.activePath, opts.revealActive);
+  const active = opts.revealActive ? ul.querySelector(".tree-row.active") : null;
+  if (active?.getClientRects().length) active.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
 const shownTitle = (n, spec, opts) => (spec?.system && opts.rootTitles?.[n.path]) || n.title;
@@ -234,10 +245,11 @@ function toggle(path, hasKids) {
 // ---- keyboard: roving tabindex + arrow keys -------------------------------
 let focusPath = null;
 
-function initRoving(ul, activePath) {
+function initRoving(ul, activePath, preferActive) {
   const rows = () => [...ul.querySelectorAll(".tree-row")];
   const all = rows();
-  const start = all.find((r) => r.dataset.path === focusPath) || all.find((r) => r.dataset.path === activePath) || all[0];
+  const selected = all.find((r) => r.dataset.path === activePath);
+  const start = (preferActive && selected) || all.find((r) => r.dataset.path === focusPath) || selected || all[0];
   if (start) start.tabIndex = 0;
   const go = (row) => {
     if (!row) return;

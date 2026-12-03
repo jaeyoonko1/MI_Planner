@@ -1,9 +1,9 @@
 import { api } from "./api.js";
 import { chipGroup } from "./chips.js";
-import { renderTree } from "./tree.js";
+import { renderTree, SYSTEM_ROOTS } from "./tree.js";
 import { renderJournal } from "./journal.js";
 import { renderHtmlPage } from "./htmlpage.js";
-import { flushNote, renderNote } from "./note.js";
+import { closeNote, flushNote, renderNote } from "./note.js";
 import { renderTodos } from "./todos.js";
 import { renderToday } from "./today.js";
 import { renderWeek } from "./week.js";
@@ -38,8 +38,8 @@ const TYPES = [
 ];
 
 // ---- routing: #/ (home) or #/page/<encoded path> ---------------------------
-function currentPath() {
-  const m = location.hash.match(/^#\/page\/([^?]+)(?:\?.*)?$/); // "?cell=ID" selects a board cell (P4-08)
+function currentPath(hash = location.hash) {
+  const m = hash.match(/^#\/page\/([^?]+)(?:\?.*)?$/); // "?cell=ID" selects a board cell (P4-08)
   return m ? m[1].split("/").map(decodeURIComponent).join("/") : null;
 }
 
@@ -49,8 +49,8 @@ let blocked = {}; // top-level trees that hold issue / evaluation pages: they ca
 let rootTitles = {}; // display names of the system trees (settings.root_titles); folders keep their real names
 let quickInput = null;
 
-function paintTree() {
-  renderTree(treeEl, treeData, { activePath: currentPath(), rootTitles, blocked, onAdd: showAddForm, onCreateRoot: createRoot, onMove: movePage, onRename: renamePage, onRenameDisplay: renameDisplay, onTrash: trashPage });
+function paintTree({ revealActive = false } = {}) {
+  renderTree(treeEl, treeData, { activePath: currentPath(settledHash), revealActive, rootTitles, blocked, onAdd: showAddForm, onCreateRoot: createRoot, onMove: movePage, onRename: renamePage, onRenameDisplay: renameDisplay, onTrash: trashPage });
 }
 
 async function createRoot(title) {
@@ -265,8 +265,19 @@ async function transition(targetHash, render) {
     });
     return;
   }
-  await flushNote(); // save a pending note edit before the view is replaced
+  const noteSaved = await flushNote().catch(() => false);
   if (!isCurrent()) return;
+  if (!noteSaved) {
+    replaceHash(settledHash);
+    dismissTransitionToast = toast("노트를 저장하지 못했어요. 편집 내용은 이 화면에 남아 있어요.", {
+      error: true,
+      action: { label: "저장하고 이동", run: () => {
+        if (attempt === transitionAttempt && location.hash === settledHash) return transition(targetHash, render);
+      } },
+    });
+    return;
+  }
+  closeNote();
   replaceHash(targetHash);
   settledHash = targetHash;
   setLeaveGuard(null); // a screen with a draft registers itself again when it renders
@@ -283,6 +294,22 @@ function route() {
   return transition(location.hash, renderRoute);
 }
 
+function pageCrumbs(path) {
+  const parts = [{ label: "홈", href: "#/" }];
+  let branch = treeData;
+  let actual = "";
+  for (const part of path.split("/")) {
+    const root = !actual;
+    actual = root ? part : actual + "/" + part;
+    const node = branch.find(candidate => candidate.path === actual);
+    const alias = root && SYSTEM_ROOTS.includes(actual) ? rootTitles?.[actual] : null;
+    const label = typeof alias === "string" && alias ? alias : node?.title || part;
+    parts.push({ label, href: toHash(actual) });
+    branch = node?.children || [];
+  }
+  return parts;
+}
+
 async function renderRoute() {
   const view = viewEl;
   const hash = location.hash;
@@ -293,7 +320,7 @@ async function renderRoute() {
     recorded = true;
   };
   const path = currentPath();
-  paintTree();
+  paintTree({ revealActive: true });
   const screen = location.hash.replace(/^#\//, "");
   const week = screen.match(/^week(?:\/(\d{4}-\d{2}-\d{2}))?$/);
   if (screen === "month") {
@@ -306,7 +333,7 @@ async function renderRoute() {
   const rcp = screen.match(/^rcp(?:\/(\d+))?$/);
   const name = rcp ? "rcp" : doi ? "doi" : plans ? "plans" : ["todos", "today", "evaluations"].includes(screen) ? screen : week ? "week" : struct ? "structure" : isMonth ? "month" : "";
   showScreen(name);
-  setCrumb(screen === "today" ? ["오늘"] : screen === "todos" ? ["할일"] : screen === "evaluations" ? ["평가 현황판"] : plans ? ["MI 정보", "Plan · Step"] : rcp ? ["MI 정보", "RCP 관리"] : doi ? ["MI 정보", "DOI 라이브러리"] : struct ? ["구조", ...(struct[1] ? [struct[1] === "rules" ? "페이지 위치 규칙" : "분류 관리"] : [])] : week ? ["주간 일지"] : path ? path.split("/").map((part, i) => (i === 0 && rootTitles[part]) || part) : ["홈"]);
+  setCrumb(screen === "today" ? ["오늘"] : screen === "todos" ? ["할일"] : screen === "evaluations" ? ["평가 현황판"] : plans ? ["MI 정보", "Plan · Step"] : rcp ? ["MI 정보", "RCP 관리"] : doi ? ["MI 정보", "DOI 라이브러리"] : struct ? ["구조", ...(struct[1] ? [struct[1] === "rules" ? "페이지 위치 규칙" : "분류 관리"] : [])] : week ? ["주간 일지"] : path ? pageCrumbs(path) : ["홈"]);
   const fail = (e) => view.replaceChildren(errorState(e.message, route));
   if (screen === "today") {
     return renderToday(view, () => visit({ kind: "today" })).catch(fail);

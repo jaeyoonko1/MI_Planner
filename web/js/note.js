@@ -30,12 +30,13 @@ const WIDTH_CHOICES = [["auto", "자동"], ["small", "소형"], ["480", "480"], 
 let current = null; // {flush} of the note page being edited
 
 export async function flushNote() {
+  return current ? current.flush() : true;
+}
+
+export function closeNote() {
   const c = current;
   current = null;
-  if (c) {
-    await c.flush();
-    c.destroy?.();
-  }
+  c?.destroy();
 }
 
 async function req(method, url, body, raw) {

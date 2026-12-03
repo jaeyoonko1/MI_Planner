@@ -94,21 +94,32 @@ export async function initShell() {
   } catch { /* offline server: keep cached values */ }
 }
 
-// Breadcrumb: array of strings, last one is the current location.
+// Breadcrumb: labels or { label, href } ancestors, followed by the current location.
 export function setCrumb(parts) {
   const host = document.getElementById("crumb");
+  const restoreFocus = host.contains(document.activeElement);
   host.replaceChildren();
   parts.forEach((t, i) => {
     if (i) {
       const sep = document.createElement("span");
       sep.className = "sep";
       sep.textContent = "/";
+      sep.setAttribute("aria-hidden", "true");
       host.append(sep);
     }
-    const s = document.createElement("span");
-    s.textContent = t;
-    if (i === parts.length - 1) { s.className = "cur"; s.setAttribute("aria-current", "page"); }
-    host.append(s);
+    const current = i === parts.length - 1;
+    const segment = document.createElement(!current && t.href ? "a" : "span");
+    segment.textContent = typeof t === "string" ? t : t.label;
+    if (segment.tagName === "A") segment.href = t.href;
+    if (current) {
+      segment.className = "cur";
+      segment.setAttribute("aria-current", "page");
+    }
+    host.append(segment);
+    if (current && restoreFocus) {
+      segment.tabIndex = -1;
+      segment.focus({ preventScroll: true });
+    }
   });
-  document.title = `${parts.at(-1)} · MI_Planner`;
+  document.title = host.lastElementChild.textContent + " \u00b7 MI_Planner";
 }

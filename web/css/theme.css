@@ -140,9 +140,12 @@ kbd { font: 10.5px/1 var(--mono); border: 1px solid var(--line-2); border-bottom
 
 .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
 .topbar { height: 56px; flex: none; border-bottom: 1px solid var(--line); padding: 0 20px 0 14px; display: flex; align-items: center; gap: 10px; background: var(--top-bg); backdrop-filter: blur(18px); z-index: 8; }
-.crumb { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; color: var(--dim); font-size: 12.5px; white-space: nowrap; overflow: hidden; }
-.crumb span { padding: 3px 6px; border-radius: 6px; overflow: hidden; text-overflow: ellipsis; }
-.crumb .sep { opacity: .5; padding: 0; }
+.crumb { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; color: var(--dim); font-size: 12.5px; white-space: nowrap; overflow-x: auto; scrollbar-width: thin; }
+.crumb :is(span,a) { flex: none; max-width: min(220px, 65vw); padding: 3px 6px; border-radius: 6px; overflow: hidden; text-overflow: ellipsis; }
+.crumb a { color: var(--muted); text-decoration: none; }
+.crumb a:hover, .crumb a:focus-visible { color: var(--text); background: var(--hover); text-decoration: underline; }
+.crumb a:focus-visible, .crumb .cur:focus-visible { outline: 1px solid var(--sel-bd); outline-offset: -1px; }
+.crumb .sep { flex: none; opacity: .5; padding: 0; }
 .crumb .cur { color: var(--text); font-weight: 600; }
 .save { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--dim); padding: 0 4px; white-space: nowrap; opacity: 0; transition: opacity .25s; }
 .save.show { opacity: 1; }
@@ -163,6 +166,11 @@ kbd { font: 10.5px/1 var(--mono); border: 1px solid var(--line-2); border-bottom
 
 @media (max-width: 1180px) {
   :root { --rail: 232px; }
+}
+@media (max-width: 960px) {
+  .topbar { padding-inline: 10px; gap: 6px; }
+  .topbar .seg button { width: 24px; }
+  .topbar :is(#btn-ai,#launcher-trigger) > span { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }

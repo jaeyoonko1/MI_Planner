@@ -656,6 +656,7 @@ export function mountNoteColumns(mountEditor, cfg) {
       await Promise.all(columns.map(({ editor }) => editor.flush()));
       if (!disposed && last !== getMd()) await saveDocument().catch(() => {});
       await layoutChain;
+      return last === getMd() && !layoutError;
     },
     destroy() {
       disposed = true;
