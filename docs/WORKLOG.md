@@ -1,5 +1,11 @@
 # WORKLOG
 
+## 2026-12-03 · V-019/V-026 최신 main 통합 및 표적 해결 확인
+- 결과: 최초 독립 리뷰의 옛 task_id 전용 페이지 회귀를 수정 1/2에서 해결했다. 소넷이 같은 차단건 L-A..D/S2..10/C1..8과 독립 pytest 573건·Node 33개를 확인해 원차단 해결 및 신규 데이터 손실·회귀·보안 위험 미발견을 전달했다. 추가 전체 독립 리뷰는 요청하지 않았다.
+- 통합: 최신 main의 하단 도크·상위 경로 탐색·URL 자동 링크·빌드 표시와 원격 기록을 보존했다. app/main.py import 충돌은 build_info와 issue_pages를 함께 유지했다. 저장·연결·마이그레이션·복원 코드는 표적 확인된 버전과 동일하다. 문서는 양쪽 기록을 보존했다.
+- 검증: Python 3.11 전체 pytest 576건, Node 실행기 34개, FLOW 4건, 합성 Edge 이슈 추가·상세·다중 선택·공유·해제·재연결·역참조, Edge 변환기 245건 통과. 새 커밋 보안 스캔과 원격 SHA는 출고 보고 참조.
+- 한계: 실제 물리 IME·Windows 클립보드·Office·F11 미실행. 합성 DB/vault만 사용했다. 승인된 일반 push 범위이며 원격 이동 시 재통합·재검증한다.
+
 ## 2026-12-03 · V-019 독립 리뷰 차단 수정 1/2
 - 원인/수정: 옛 task_id 전용 페이지의 NULL·낡은 경로를 UID 검사로 놓치는 회귀를 두 반례에서 먼저 재현했다. 015는 보존하고 016의 최초 대상 스냅샷과 초기화 흡수·충돌 차단을 추가했다. 런타임 숫자 ID fallback은 허용하지 않는다.
 - 바뀐 파일: app/issue_pages.py, app/placement.py, migrations/016_legacy_page_backfill.sql, tests/test_issue_page_links.py, tests/test_issue_hierarchy.py 및 관련 상태·계약 문서.
