@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import build_info, db, issue_pages, memo, rcp_collect
+from app.confluence_import import ConfluencePreview
 from app.launcher import LaunchTickets
 from fastapi.exceptions import RequestValidationError
 
@@ -30,7 +31,7 @@ from app.routers import search as search_router
 from app.routers import settings as settings_router
 from app.routers import skills as skills_router
 from app.routers import journal as journal_router
-from app.routers import pages
+from app.routers import confluence_import, pages
 from app.routers import ppt as ppt_router
 from app.routers import structure as structure_router
 from app.routers import task_pages
@@ -44,7 +45,10 @@ WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
 
 def create_app(
-    db_path: Path = db.DEFAULT_DB_PATH, vault_path: Path = DEFAULT_VAULT_PATH
+    db_path: Path = db.DEFAULT_DB_PATH,
+    vault_path: Path = DEFAULT_VAULT_PATH,
+    *,
+    confluence_preview: ConfluencePreview | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -66,6 +70,8 @@ def create_app(
     app.include_router(ppt_router.router)
     app.include_router(html_pages.router)  # before pages.router (/state vs "")
     app.include_router(pages.router)
+    app.state.confluence_preview = confluence_preview
+    app.include_router(confluence_import.router)
     app.include_router(journal_router.router)
     app.include_router(task_pages.router)  # before tasks (/page-preview, /{id}/page)
     app.include_router(task_fields_router.router)  # before tasks (/fields vs /{task_id})

@@ -1,4 +1,5 @@
 import { api } from "./api.js";
+import { mountConfluenceImport } from "./confluence-import.js";
 import { chipGroup } from "./chips.js";
 import { renderTree, SYSTEM_ROOTS } from "./tree.js";
 import { loadJournal, renderJournal } from "./journal.js";
@@ -32,6 +33,7 @@ import { pageHash as toHash, setWikiPages } from "./wikilinks.js";
 import { mountReferences, revealPageQuote, sameSource, verifyReference } from "./page-references.js";
 
 const treeEl = document.getElementById("tree");
+mountConfluenceImport(document.getElementById("btn-confluence-import"));
 
 // Build identifier (V-034): server reads git once at start; failure keeps the static label.
 fetch("/api/health").then((r) => r.json()).then((h) => {

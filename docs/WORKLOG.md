@@ -1,5 +1,12 @@
 # WORKLOG
 
+## 2026-12-05 · 부서 배포 · Confluence 트리 미리보기
+
+- 한 일. 최신 `origin/main`을 기준으로 승인 루트 조회, 부분 실패, 버전·원문 링크, 가지 선택을 읽기 전용으로 구현했다.
+- 바뀐 파일. `app/confluence_import.py`, `app/routers/confluence_import.py`, `web/js/confluence-import.js`, `web/css/confluence-import.css`, `tests/test_confluence_import.py` 및 제품 문서. API에 미리보기가 추가된다. DB 스키마·설정 파일·배포 매니페스트·CI는 기존 경로를 사용한다.
+- 검증. Python 3.11 표적 pytest 5건과 전체 pytest 959건 통과(경고 2건). Ruff, JavaScript 구문, diff 검사 통과. 공용 연결 패치를 적용한 임시 앱에서 Orca Chromium으로 사이드바 진입, 부분 실패, 가지 선택, 미승인 링크 오류, 닫기와 포커스 복귀를 확인했다.
+- 미실행과 다음 단계. 사내 MCP·LLM·실제 원문은 미실행이다. 공용 앱 연결과 독립 리뷰를 완료했다. 요약·위치 추천·수동 배치, 기본 트리·병합·재가져오기 및 메모 보존은 [Confluence 가져오기](CONFLUENCE-IMPORT.md)에 인계했다.
+
 ## 2026-12-05 · V-068 사진 노트 main 출고
 
 - 승인된 V-068을 최신 main에 통합했다. `web/js/note-table.js`의 사진 붙여넣기 Undo/Redo와 표 컨트롤 복구, `web/js/paste-html.js`의 셀 그림 변환과 기존 Excel 공백·링크 처리를 함께 적용했다. V-050·V-053·V-054·V-055 및 V-070 이력을 보존했다. API 계약·DB·설정·배포 변경은 없다.

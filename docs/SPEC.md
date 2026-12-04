@@ -115,6 +115,12 @@ vault/
 - `_page.json`: type, title, order, icon(선택), created/updated. 폴더 이름은 사람이 읽을 수 있게(제목 기반), 이동·이름 변경은 앱이 폴더째 옮긴다.
 - 첨부파일(이미지·엑셀)은 같은 폴더의 `files/`에.
 
+**Confluence 트리 미리보기 (부서 배포 후보)**
+
+- `POST /api/confluence-import/preview`는 JSON `{"url":"…"}`와 `X-MI-Confluence-Preview: 1`을 받는다. 서버에 승인된 링크 전체와 일치할 때 해당 루트 ID로 읽기 어댑터를 호출한다.
+- 응답의 `root`와 각 하위 노드는 `source`, `children`, `issues`를 포함한다. `source`는 `id`, `title`, `url`, `version`을 제공하며 가지 문제는 `unavailable`, `invalid_child`, `limit`로 알려 준다. 연결 없음은 503, 미승인 링크는 403, 루트 조회 실패는 502를 응답한다.
+- 미리보기 등록과 후속 저장 계획은 [Confluence 가져오기](CONFLUENCE-IMPORT.md)를 따른다.
+
 **노트 편집 (note 타입)**
 - 페이지 본문 GET/PUT은 원문의 줄 끝(LF/CRLF/혼용)을 보존한다. 편집기는 바뀌지 않은 마크다운 줄과 읽기 전용 블록을 저장할 때 원문으로 내보낸다.
 - 마크다운 기반. 단 경계는 최상위의 독립된 `<!-- column -->` 한 줄로 저장한다. 펜스나 인용의 내부 예시는 경계로 보지 않는다. 기본 블록(P3-01·02 확정): 문단, `#`~`###` 제목, `-`/`1.` 목록, `- [ ]`/`- [x]` 체크리스트, `![](files/이름.png)` 이미지, 인라인 `**굵게** *기울임* ~~취소~~ `코드``. 편집기 결정은 D-20. API 추가: `POST /api/pages/files?path=&name=`(본문=이미지 바이트, 페이지 `files/`에 저장하고 `{file}` 반환, png/jpg/gif/webp/bmp·20MB), `GET /api/pages/file?path=&name=`.
