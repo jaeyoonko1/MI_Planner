@@ -3,7 +3,7 @@ import { api } from "./api.js";
 import { formatWait, formatThreshold } from "./eval-wait-model.js";
 import { hub } from "./hub.js";
 import { dayTitle, mountDay } from "./dayeditor.js";
-import { navTargets, nextLabel, prevLabel, validDate } from "./day-nav.js";
+import { navTargets, nextLabel, prevLabel, timeLimited, validDate } from "./day-nav.js";
 import { toast } from "./toast.js";
 import { taskRow } from "./taskrow.js";
 import { chipRow, debounce, el, emptyState, errorState, parseISO, skeleton, svg, WD } from "./ui.js";
@@ -186,16 +186,16 @@ export async function renderToday(container, onViewed) {
       // Locked while the other day loads, so nothing typed now can be dropped by the swap.
       body.inert = true;
       try {
-        if (!await hub.flushDays()) {
+        if (!await timeLimited(() => hub.flushDays())) {
           toast("저장하지 못한 변경이 있어 날짜를 옮기지 않았어요", { error: true });
           paintNav();
           return;
         }
         let content = data.journal;
         if (date !== data.date) {
-          const month = await api.journal(date.slice(0, 7));
+          const month = await timeLimited((signal) => api.journal(date.slice(0, 7), signal));
           // Anything still pending is saved to its own day before the screen is replaced.
-          if (!await hub.flushDays()) {
+          if (!await timeLimited(() => hub.flushDays())) {
             toast("저장하지 못한 변경이 있어 날짜를 옮기지 않았어요", { error: true });
             paintNav();
             return;
@@ -210,7 +210,7 @@ export async function renderToday(container, onViewed) {
         editor = mountDay(body, viewDate, content, dayOptions);
         paintNav();
       } catch (e) {
-        toast(`일지를 열지 못했어요 · ${e.message}`, { error: true });
+        toast(e.timeout ? "불러오지 못했어요, 다시 시도해 주세요" : `일지를 열지 못했어요 · ${e.message}`, { error: true });
         paintNav();
       } finally {
         body.inert = false;

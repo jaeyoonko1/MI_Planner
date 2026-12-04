@@ -1,7 +1,8 @@
 // Thin fetch wrapper. Server errors arrive as {"error": "..."}.
-async function request(method, url, body) {
+async function request(method, url, body, signal) {
   const res = await fetch(url, {
     method,
+    signal,
     headers: body ? { "Content-Type": "application/json" } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -30,7 +31,7 @@ export const api = {
   externalRefs: (path) => request("GET", `/api/pages/external-refs${q(path)}`),
   getState: (path) => request("GET", `/api/pages/state${q(path)}`),
   putState: (path, state) => request("PUT", `/api/pages/state${q(path)}`, { state }),
-  journal: (month) => request("GET", `/api/journal/${encodeURIComponent(month)}`),
+  journal: (month, signal) => request("GET", `/api/journal/${encodeURIComponent(month)}`, undefined, signal),
   saveDay: (month, dd, content) => request("PUT", `/api/journal/${encodeURIComponent(month)}/${dd}`, { content }),
   journalAuto: (month) => request("GET", `/api/journal/${encodeURIComponent(month)}/auto`),
   settings: () => request("GET", "/api/settings").then((d) => d.settings),

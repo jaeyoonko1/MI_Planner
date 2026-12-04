@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { navTargets, nextLabel, prevLabel, validDate } from "../js/day-nav.js";
+import { MOVE_TIMEOUT_MS, navTargets, nextLabel, prevLabel, timeLimited, validDate } from "../js/day-nav.js";
 
 assert.equal(validDate("2026-12-04"), true);
 for (const bad of ["2026-02-30", "2026-13-01", "26-12-04", "", null, "2026-12-4", "2026-12-04T00:00"]) assert.equal(validDate(bad), false, String(bad));
@@ -12,4 +12,13 @@ assert.equal(prevLabel(true), "◀ 어제");
 assert.equal(prevLabel(false), "◀ 전날");
 assert.equal(nextLabel(true), "▶ 내일");
 assert.equal(nextLabel(false), "▶ 다음날");
-console.log("day navigation: date validation, month and year borders, leap day and labels pass");
+
+// Bounded waits: a stalled answer ends in a timeout and aborts the request; normal answers and errors pass through.
+assert.equal(MOVE_TIMEOUT_MS, 10000);
+let seen = null;
+await assert.rejects(timeLimited((signal) => { seen = signal; return new Promise(() => {}); }, 30), (e) => e.timeout === true);
+assert.equal(seen.aborted, true, "the stalled request is aborted");
+assert.equal(await timeLimited(async () => "ok", 30), "ok");
+await assert.rejects(timeLimited(async () => { throw new Error("boom"); }, 30), (e) => e.message === "boom" && !e.timeout);
+assert.equal(await timeLimited(() => new Promise((r) => setTimeout(() => r(1), 5)), 200), 1);
+console.log("day navigation: date validation, month and year borders, leap day, labels and bounded waits pass");
