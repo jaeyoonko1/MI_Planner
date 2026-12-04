@@ -487,7 +487,8 @@ def test_lnk_without_id_list_and_with_korean_unicode_path():
 
 @pytest.mark.parametrize("data", [b"", b"not a shortcut", b"L" + bytes(200), lnk(EXE)[:60], lnk(EXE)[:90],
                                   lnk(EXE)[:-3] if False else lnk(EXE, "abc")[:-2], lnk(EXE, network=True),
-                                  lnk(EXE, id_list=False)[:80] + b"\xff" * 200, bytes(100_000)])
+                                  lnk(EXE, id_list=False)[:80] + b"\xff" * 200, bytes(100_000)],
+                         ids=lambda data: f"{len(data)}-bytes")
 def test_lnk_parse_rejects_bad_input_with_a_reason(data):
     with pytest.raises(launcher_lnk.LnkError) as raised:
         launcher_lnk.parse(data)
