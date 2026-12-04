@@ -2,9 +2,9 @@
 
 > 🔒 **이 문서는 비공개 GitHub 저장소 안에서만 볼 수 있습니다.** GitHub Pages에 공개하지 않습니다.
 
-**최종 갱신:** 2026. 12. 04. 19:27 (KST)　·　**원본 FLOW:** 2026-12-04　·　**커밋:** [7897738](https://github.com/jaeyoonko1/MI_Planner/commit/789773864b9eb2c0bc82c54703c4ea8aae75db59)
+**최종 갱신:** 2026. 12. 04. 20:00 (KST)　·　**원본 FLOW:** 2026-12-04　·　**커밋:** [e9470af](https://github.com/jaeyoonko1/MI_Planner/commit/e9470af1ab4e20a8342a73703f246653a7809d8e)
 
-**최신 작업:** [V-042] Remove the favicon fetch: links are drawn as an initial, the server makes no outbound request
+**최신 작업:** [V-043] File shortcuts (.dcurl etc.), .lnk originals and drag-and-drop add
 
 ## 전체 진행률
 
