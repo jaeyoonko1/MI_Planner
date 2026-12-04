@@ -3,6 +3,7 @@
 // Titles are inserted with textContent (never innerHTML).
 import { icon } from "./icons.js";
 import { registerContext } from "./contextmenu.js";
+import { ghostRoots, visibleRoots } from "./tree-visibility.js";
 
 // A missing system tree is shown as a ghost row that creates it on click.
 export const SYSTEM_ROOTS = ["일지", "MI 공정업무"];
@@ -52,11 +53,10 @@ export function renderTree(container, nodes, opts) {
     }
     if (changed) saveCollapsed();
   }
-  const have = new Set(nodes.map((n) => n.path));
   const ul = list();
   ul.setAttribute("role", "tree");
-  for (const title of SYSTEM_ROOTS) if (!have.has(title)) ul.append(ghostRow({ title, ...ROOT_STYLE[title] }, opts));
-  for (const n of nodes) ul.append(buildNode(n, 1, opts, { ...(ROOT_STYLE[n.path] || DEFAULT_STYLE), system: SYSTEM_ROOTS.includes(n.path) }));
+  for (const title of ghostRoots(nodes, SYSTEM_ROOTS, opts.hideSystem)) ul.append(ghostRow({ title, ...ROOT_STYLE[title] }, opts));
+  for (const n of visibleRoots(nodes, SYSTEM_ROOTS, opts.hideSystem)) ul.append(buildNode(n, 1, opts, { ...(ROOT_STYLE[n.path] || DEFAULT_STYLE), system: SYSTEM_ROOTS.includes(n.path) }));
   container.replaceChildren(ul);
   initRoving(ul, opts.activePath, opts.revealActive);
   const active = opts.revealActive ? ul.querySelector(".tree-row.active") : null;

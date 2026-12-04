@@ -56,8 +56,12 @@ let blocked = {}; // top-level trees that hold issue / evaluation pages: they ca
 let rootTitles = {}; // display names of the system trees (settings.root_titles); folders keep their real names
 let quickInput = null;
 
+const HIDE_SYSTEM_KEY = "mi.tree.hideSystem";
+let hideSystem = false;
+try { hideSystem = localStorage.getItem(HIDE_SYSTEM_KEY) === "1"; } catch { /* storage unavailable: show everything */ }
+
 function paintTree({ revealActive = false } = {}) {
-  renderTree(treeEl, treeData, { activePath: currentPath(settledHash), revealActive, rootTitles, blocked, onAdd: showAddForm, onCreateRoot: createRoot, onMove: movePage, onRename: renamePage, onRenameDisplay: renameDisplay, onTrash: trashPage });
+  renderTree(treeEl, treeData, { hideSystem, activePath: currentPath(settledHash), revealActive, rootTitles, blocked, onAdd: showAddForm, onCreateRoot: createRoot, onMove: movePage, onRename: renamePage, onRenameDisplay: renameDisplay, onTrash: trashPage });
 }
 
 async function createRoot(title) {
@@ -525,6 +529,21 @@ mountSearchPalette({
   ],
 });
 document.getElementById("btn-new-root").addEventListener("click", () => showAddForm(""));
+{ // V-067: the system trees (일지, MI 공정업무) can be hidden from the sidebar; paths and data do not change
+  const toggle = document.getElementById("btn-tree-system");
+  const sync = () => {
+    toggle.setAttribute("aria-pressed", String(hideSystem));
+    toggle.title = hideSystem ? "시스템 페이지 다시 보이기" : "시스템 페이지 숨기기 (일지·MI 공정업무)";
+    toggle.setAttribute("aria-label", toggle.title);
+  };
+  toggle.addEventListener("click", () => {
+    hideSystem = !hideSystem;
+    try { localStorage.setItem(HIDE_SYSTEM_KEY, hideSystem ? "1" : "0"); } catch { /* the choice just will not persist */ }
+    sync();
+    paintTree();
+  });
+  sync();
+}
 document.addEventListener("tree-changed", paintTree);
 document.addEventListener("tree-reload", () => refreshTree().catch((e) => flash(false, e.message)));
 // Alt+N (Ctrl+N where the browser lets it through) = 할일 페이지 추가: issue + page, with the path previewed.
