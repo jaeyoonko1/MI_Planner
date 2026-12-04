@@ -2,9 +2,9 @@
 
 > 🔒 **이 문서는 비공개 GitHub 저장소 안에서만 볼 수 있습니다.** GitHub Pages에 공개하지 않습니다.
 
-**최종 갱신:** 2026. 12. 04. 22:11 (KST)　·　**원본 FLOW:** 2026-12-04　·　**커밋:** [f14e9dc](https://github.com/jaeyoonko1/MI_Planner/commit/f14e9dcc8de7e2936df4b5630bd516c542b380c4)
+**최종 갱신:** 2026. 12. 04. 22:19 (KST)　·　**원본 FLOW:** 2026-12-04　·　**커밋:** [3d39f7a](https://github.com/jaeyoonko1/MI_Planner/commit/3d39f7a15a17e31933002b05875e80cab3f769b5)
 
-**최신 작업:** [V-066] Top-bar shortcut button becomes a secondary control
+**최신 작업:** [V-065] Structure toolbar shows row actions only when a row is selected
 
 ## 전체 진행률
 
