@@ -280,6 +280,72 @@ export function remapExcelFormulas(before, after, { removed, reordered = false }
   return split ? null : updated;
 }
 
+/** Simultaneous cell moves reuse the bounded parser; ranges must remain representable. */
+export function excelCellMoveReferences(before, after, changes) {
+  const previous = positions(before), next = positions(after), moves = new Map(), destinations = new Set();
+  const key = point => point.rowId + '/' + point.columnId;
+  if (!Array.isArray(changes) || changes.length > 10000) fail('#LIMIT!');
+  for (const { from, to } of changes) {
+    if (locate(previous, from).some(n => n < 0) || moves.has(key(from))
+      || to !== null && (locate(next, to).some(n => n < 0) || destinations.has(key(to)))) fail('#REF!');
+    moves.set(key(from), to);
+    if (to) destinations.add(key(to));
+  }
+  let remaining = MAX_WORK;
+  const tick = () => { if (--remaining < 0) fail('#LIMIT!'); };
+  const point = original => {
+    tick();
+    if (!original) return null;
+    const mapped = moves.has(key(original)) ? moves.get(key(original)) : original;
+    return mapped && locate(next, mapped).every(n => n >= 0) ? { ...mapped } : null;
+  };
+  function rewrite(source, references, condition, oldPosition, newPosition) {
+    const syntax = parsed(source, condition);
+    if (syntax.error) {
+      if (!condition) return { source, references: structuredClone(references) };
+      fail(syntax.error);
+    }
+    const oldDelta = oldPosition ? [oldPosition.row - oldPosition.anchor.row, oldPosition.column - oldPosition.anchor.column] : [0, 0];
+    const newDelta = newPosition ? [newPosition.row - newPosition.anchor.row, newPosition.column - newPosition.anchor.column] : [0, 0];
+    const original = syntax.refs.map((token, i) => condition && token.ref ? bind(before,
+      token.ref.row + (token.ref.rowLock ? 0 : oldDelta[0]),
+      token.ref.col + (token.ref.columnLock ? 0 : oldDelta[1])) : references?.[i] ?? null);
+    const mapped = original.map(point);
+    for (const [a, b] of syntax.ranges) {
+      const start = locate(previous, original[a]), end = locate(previous, original[b]);
+      if ([...start, ...end].some(n => n < 0)) continue;
+      const points = new Map();
+      for (let r = Math.min(start[0], end[0]); r <= Math.max(start[0], end[0]); r++)
+        for (let c = Math.min(start[1], end[1]); c <= Math.max(start[1], end[1]); c++) {
+          const destination = point(bind(before, r, c));
+          if (destination) points.set(key(destination), locate(next, destination));
+        }
+      if (!points.size) { mapped[a] = mapped[b] = null; continue; }
+      const coords = [...points.values()];
+      const low = [Math.min(...coords.map(p => p[0])), Math.min(...coords.map(p => p[1]))];
+      const high = [Math.max(...coords.map(p => p[0])), Math.max(...coords.map(p => p[1]))];
+      if ((high[0] - low[0] + 1) * (high[1] - low[1] + 1) !== points.size) fail('#SPLIT!');
+      mapped[a] = bind(after, start[0] <= end[0] ? low[0] : high[0], start[1] <= end[1] ? low[1] : high[1]);
+      mapped[b] = bind(after, start[0] <= end[0] ? high[0] : low[0], start[1] <= end[1] ? high[1] : low[1]);
+    }
+    let rebuilt = '', cursor = 0;
+    for (const [i, token] of syntax.refs.entries()) {
+      let [r, c] = locate(next, mapped[i]);
+      if (condition && token.ref && r >= 0 && c >= 0) {
+        r -= token.ref.rowLock ? 0 : newDelta[0]; c -= token.ref.columnLock ? 0 : newDelta[1];
+      }
+      rebuilt += source.slice(cursor, token.start) + (token.ref ? address(token.ref, r, c) : '#REF!');
+      cursor = token.end;
+    }
+    return { source: rebuilt + source.slice(cursor), references: mapped };
+  }
+  return {
+    point,
+    formula: formula => rewrite(formula.source, formula.references, false),
+    condition: (source, oldPosition, newPosition) => rewrite(source, null, true, oldPosition, newPosition).source,
+  };
+}
+
 function literal(cell) {
   if (cell?.value?.type === "number") {
     const value = Number(cell.value.raw);

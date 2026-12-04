@@ -136,6 +136,7 @@ export function mountNoteColumns(mountEditor, cfg) {
   function focusExcel(location) {
     if (!location) { root.querySelector('.note-editor')?.focus(); return; }
     const block = root.querySelector(`[data-excel-id="${CSS.escape(location.tableId)}"]`);
+    if (location.clearSelection && block?._excelRestoreFocus) { block._excelRestoreFocus(location); return; }
     const target = block?.querySelector(`[data-excel-row="${CSS.escape(location.rowId)}"][data-excel-column="${CSS.escape(location.columnId)}"]`)
       || block?.querySelector('td');
     target?.focus();

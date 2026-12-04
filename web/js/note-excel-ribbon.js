@@ -69,6 +69,7 @@ export function mountExcelRibbon(block, context, host) {
   const cells = group('셀');
   for (const [label, axis, side] of [['행 위 삽입', 'row', 'before'], ['행 아래 삽입', 'row', 'after'], ['열 왼쪽 삽입', 'column', 'before'], ['열 오른쪽 삽입', 'column', 'after'], ['행 삭제', 'row'], ['열 삭제', 'column']]) button(cells, label, 'structure', { axis, side });
   button(cells, '열 자동 맞춤', 'autofit');
+  button(cells, '셀 이동·숨김·채우기', 'operations');
   for (const [axis, label] of [['column', '열 너비(px)'], ['row', '행 높이(px)']]) {
     const wrap = el('label', 'excel-ribbon-control', label); const input = el('input'); input.type = 'number'; input.min = '1'; input.max = '2000'; input.setAttribute('aria-label', label);
     input.addEventListener('change', () => { if (input.validity.valid && input.value) context.execute('size', { axis, size: `${input.value}px` }); }); wrap.append(input); cells.append(wrap); controls.push(input);
@@ -109,7 +110,7 @@ export function mountExcelRibbon(block, context, host) {
     name.textContent = valid && state.range ? RANGE_LABEL(state.range) : '선택 없음';
     for (const input of controls) {
       input.disabled = !valid || !!state?.composing;
-      input.disabled ||= !!state?.noSelection && !['query', 'undo', 'redo', 'duplicate-bundle'].includes(input.dataset.command);
+      input.disabled ||= !!state?.noSelection && !['query', 'operations', 'undo', 'redo', 'duplicate-bundle'].includes(input.dataset.command);
       if (input.dataset.characterCommand) input.hidden = !state?.richEditing;
       input.title = reason || input.getAttribute('aria-label') || input.textContent;
     }

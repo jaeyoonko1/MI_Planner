@@ -846,3 +846,6 @@ mi-excel-table v1/v2의 기존 구조를 유지하고 richText run은 text/style
 
 ## V-053 조회와 원문 범위
 원문 표·행·열·range는 canonical이며 queryView의 sourceRows/sourceColumns·visible ID 집합은 화면 투영일 뿐이다. 조회/보기 설정은 파일이나 DB/API에 쓰지 않는다. 기존 issue_uid(검증된 기본 페이지와 공유)·page_uid 및 tableId로 브라우저 로컬 mi.excel.query.v1 설정을 구분한다. 필터/머리글만 저장하고 손상 설정은 대상 없음으로 복구 경로를 제공한다. 원문 편집은 expected·revision과 명시 stableID로 기존 문서 큐에 한 번 확정하며 타입/수식 엔진·검색 보호 블록 계약을 유지한다. API/DB/마이그레이션·환경·배포·의존성 변경은 없다.
+
+## V-054 셀 작업과 숨김 기록
+표 v1/v2와 HTTP API/DB에는 필드를 추가하지 않는다. 별도 v1 visibility 주석은 stable 표/행/열 ID에 결합하며 유효한 유일 기록만 검색에서 제외한다. 셀 이동은 빈 주소까지 동시 매핑하고 수식/차트/조건 규칙을 한 문서 expected·Undo 단위로 준비한다. 표현 불가 참조는 원문 보존·전체 거부다. 상세 계약은 [V054-TABLE-OPERATIONS](V054-TABLE-OPERATIONS.md)를 따른다.

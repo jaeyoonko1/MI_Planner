@@ -27,6 +27,9 @@ import { excelNumberDisplayOptions } from './excel-number-context.js';
 import { openExcelQueryPanel } from './excel-table-query-panel.js';
 import { queryView } from './excel-table-query.js';
 import { excelQueryStore, isExcelQueryMetadata, revealExcelQueryBody } from './excel-query-state.js';
+import { openExcelOperationsPanel } from './excel-table-operations-panel.js';
+import { prepareExcelOperation } from './excel-operation-document.js';
+import { readExcelVisibility } from './excel-table-visibility.js';
 
 let copiedCharacterFormat;
 
@@ -286,11 +289,12 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
   }
 
   function editStructure({ axis, side }) {
+    const current = getState();
+    if (!current || current.noSelection || !completeSelection(current) || current.projected) {
+      toast('전체 행·열 변경은 숨김과 필터를 해제하고 연속 범위를 다시 선택하세요.'); return;
+    }
     const table = readExcelTable(documentMarkdown(), id);
     if (!table || field) return;
-    if (!completeSelection(getState())) {
-      toast('보이는 연속 범위에서만 행이나 열을 바꿀 수 있어요.'); return;
-    }
     const byRow = axis === "row";
     const { r0, r1, c0, c1 } = selection;
     const first = byRow ? r0 : c0;
@@ -549,7 +553,11 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
   function projected(markdown, table) {
     const view = views.get(id), signature = markdown + '\0' + JSON.stringify(view);
     if (signature !== projectionSignature) {
-      projection = queryView({ markdown, tableId: id, hiddenRowIds: [], hiddenColumnIds: [] }, view);
+      const visibility = readExcelVisibility(markdown, table);
+      projection = queryView({ markdown, tableId: id,
+        hiddenRowIds: visibility.error ? table.rows.map(row => row.id) : visibility.hiddenRowIds,
+        hiddenColumnIds: visibility.error ? table.columns : visibility.hiddenColumnIds }, view);
+      projection.metadataError = visibility.error;
       projectionSignature = signature;
     }
     return projection;
@@ -568,8 +576,22 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
       row.hidden = !rows.has(table.rows[r]?.id);
       for (const cell of row.cells) cell.hidden = !columns.has(cell.dataset.excelColumn);
     }
+    const cols = [...grid().querySelectorAll('colgroup > col')];
+    for (const [c, col] of cols.entries()) col.hidden = !columns.has(table.columns[c]);
+    if (grid().hasAttribute('data-excel-fixed')) {
+      grid()._sourceWidth ??= grid().style.width;
+      grid().style.width = view.hiddenColumnIds.length
+        ? `calc(${cols.filter((_, c) => columns.has(table.columns[c])).map(col => col.style.width || '0px').join(' + ') || '0px'})`
+        : grid()._sourceWidth;
+    }
+    for (const spill of grid().querySelectorAll('.note-excel-overflow')) {
+      spill._sourceClip ??= spill.style.clipPath;
+      spill.style.clipPath = view.hiddenColumnIds.length ? 'inset(0px)' : spill._sourceClip;
+    }
     viewNotice.hidden = !view.projected;
-    viewMessage.textContent = `${view.visibleRowIds.length}/${table.rows.length}행 표시 · 필터 제외 ${view.filteredRowIds.length}행`;
+    resetView.hidden = !!view.metadataError;
+    viewMessage.textContent = view.metadataError ? '숨김 기록을 확인할 수 없어 편집 대상을 비웠어요. 원문 기록을 확인하세요.'
+      : `${view.visibleRowIds.length}/${table.rows.length}행 · ${view.visibleColumnIds.length}/${table.columns.length}열 표시 · 필터 제외 ${view.filteredRowIds.length}행 · 수동 숨김 ${view.hiddenRowIds.length}행/${view.hiddenColumnIds.length}열`;
     if (active && !active.isConnected) {
       const rebound = grid().querySelector(selectorFor(location(active)));
       if (rebound && rows.has(rebound.dataset.excelRow) && columns.has(rebound.dataset.excelColumn)) {
@@ -608,7 +630,7 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
     return { markdown, table, tableId: id, rowId: validActive ? active.dataset.excelRow : null, columnId: validActive ? active.dataset.excelColumn : null,
       displayOptions: excelNumberDisplayOptions(markdown, id),
       range: selectionInvalid ? null : { ...selection }, targets, noSelection: !targets.length, ...view,
-      hiddenRowIds: [], hiddenColumnIds: [], isQueryMetadata: entry => isExcelQueryMetadata(markdown, entry),
+      isQueryMetadata: entry => isExcelQueryMetadata(markdown, entry),
       cell, inputValue, editing: !!field, richEditing: !!richEditor,
       characterStyles: richEditor?.copyFormat(), composing };
   };
@@ -676,6 +698,25 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
       },
     };
   }
+  function operationsContext() {
+    return {
+      getState: () => {
+        const state = getState();
+        return state && { ...state, targets: {
+          rowIds: [...new Set(state.targets.map(p => p.rowId))], columnIds: [...new Set(state.targets.map(p => p.columnId))],
+          cells: state.targets,
+        } };
+      },
+      focus: () => active?.focus(),
+      prepareOperation: prepareExcelOperation,
+      commit: (markdown, options) => {
+        const state = getState();
+        if (!state || state.markdown !== options.expected) return false;
+        return commitDocument?.(markdown, { ...options,
+          location: { tableId: id, rowId: state.rowId, columnId: state.columnId, clearSelection: true } }) ?? false;
+      },
+    };
+  }
   function commitTable(result) {
     const state = getState();
     if (state && result?.table && changesHiddenCells(state.table, result.table, state)) {
@@ -728,6 +769,7 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
     if (!state || field) return;
     const { table, range, cell } = state;
     if (command === 'query') { openExcelQueryPanel(queryContext(), value); return; }
+    if (command === 'operations') { openExcelOperationsPanel(operationsContext()); return; }
     if (state.noSelection && !['undo', 'redo', 'duplicate-bundle'].includes(command)) {
       toast('편집 대상이 없어요. 보이는 셀을 다시 선택하세요.'); return;
     }
@@ -837,6 +879,17 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
     extensionReason: command => Object.hasOwn(commands, command) ? '' : '해당 전용 기능은 아직 연결되지 않았어요. 지원 완료로 처리하지 않아요.' }, ribbonHost);
   block._excelExecute = execute;
   block._excelRibbonUpdate = () => { applyProjection(); ribbon.update(); };
+  block._excelRestoreFocus = position => {
+    applyProjection();
+    const original = position.rowId && position.columnId && grid().querySelector(selectorFor([position.rowId, position.columnId]));
+    const from = original ? cellBounds(original) : { r0: 0, c0: 0 };
+    const candidates = [...grid().querySelectorAll('td')].filter(cell => !cell.hidden && !cell.parentElement.hidden);
+    candidates.sort((a, b) => Math.abs(cellBounds(a).r0 - from.r0) + Math.abs(cellBounds(a).c0 - from.c0)
+      - Math.abs(cellBounds(b).r0 - from.r0) - Math.abs(cellBounds(b).c0 - from.c0));
+    if (candidates[0]) select(candidates[0]);
+    if (position.clearSelection) { selectionInvalid = true; explicitTargets = []; paintSelection(); }
+    ribbon.activate(); ribbon.update();
+  };
   block._excelQueryCleanup = () => clearQueryReveal();
   block._tableHistory = {
     editing: () => !!field,

@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><title>Excel 셀 작업 회귀</title>
+<link rel="stylesheet" href="../../css/theme.css">
+<link rel="stylesheet" href="../../css/excel-table-operations.css">
+<style>
+body{max-width:42rem;margin:8vh auto;padding:20px;font-family:var(--font);color:var(--text);background:var(--bg)}
+table{border-collapse:collapse;margin:16px 0}td{min-width:6rem;border:1px solid var(--line-2);padding:6px;white-space:pre-wrap}
+</style>
+<h1>셀 작업 검증 표</h1><table aria-label="검증 표"><tbody></tbody></table>
+<button id="open">셀 작업</button> <button id="undo">실행 취소</button> <button id="redo">다시 실행</button>
+<output id="count"></output>
+<script type="module">
+import {serializeExcelTable,readExcelTable,replaceExcelTable} from "../../js/excel-table-block.js";
+import {openExcelOperationsPanel} from "../../js/excel-table-operations-panel.js";
+import {readExcelVisibility} from "../../js/excel-table-operations.js";
+
+const cell = text => ({displayText:text,value:{type:"text",raw:text}});
+const base = {version:1,id:"fixture",columns:["c1","c2"],rows:[
+  {id:"r1",height:"110px",cells:[cell("한글\n두 줄"),cell("대상")]},
+  {id:"r2",cells:[cell("다음 행"),null]}]};
+const key = "v054-synthetic";
+let markdown = sessionStorage.getItem(key) ?? serializeExcelTable(base), commits=0;
+const past=[],future=[];
+function state() {
+  const table=readExcelTable(markdown,base.id);
+  const {hiddenRowIds,hiddenColumnIds}=readExcelVisibility(markdown,table);
+  const rowId=table.rows[0].id,columnId=table.columns[0];
+  return {markdown,table,tableId:base.id,rowId,columnId,range:{r0:0,r1:0,c0:0,c1:0},
+    targets:{rowIds:[rowId],columnIds:[columnId],cells:[{rowId,columnId}]},visibleRowIds:table.rows.map(row=>row.id).filter(id=>!hiddenRowIds.includes(id)),
+    visibleColumnIds:table.columns.filter(id=>!hiddenColumnIds.includes(id))};
+}
+function render() {
+  const {table,visibleRowIds,visibleColumnIds}=state();
+  const body=document.querySelector("tbody");body.replaceChildren();
+  for(const row of table.rows.filter(row=>visibleRowIds.includes(row.id))) {
+    const tr=body.insertRow();tr.style.height=row.height ?? "";
+    row.cells.forEach((cell,i)=>{if(visibleColumnIds.includes(table.columns[i])) tr.insertCell().textContent=cell?.displayText ?? "";});
+  }
+  document.querySelector("#count").textContent="적용 "+commits+"회";
+  sessionStorage.setItem(key,markdown);
+}
+const context={getState:state,focus:()=>document.querySelector("#open").focus(),
+  prepareOperation:(s,result)=>({markdown:replaceExcelTable(s.markdown,s.tableId,result.table)}),
+  commit:(next,{expected})=>{
+    if(markdown!==expected) return {error:"stale"};
+    past.push(markdown);future.length=0;markdown=next;commits++;render();return {ok:true};
+  }};
+document.querySelector("#open").onclick=()=>openExcelOperationsPanel(context);
+document.querySelector("#undo").onclick=()=>{if(past.length){future.push(markdown);markdown=past.pop();render();}};
+document.querySelector("#redo").onclick=()=>{if(future.length){past.push(markdown);markdown=future.pop();render();}};
+render();
+</script></html>

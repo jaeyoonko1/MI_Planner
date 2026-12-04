@@ -266,10 +266,11 @@ def plan_value_fill(text: str, table_id: str, payload: str, *, overwrite: bool) 
 
 def project(text: str, ordinary: Callable[[str], str] | None = None) -> str:
     """Replace recognized table fences with literal display text. Keep ordinary Markdown searchable."""
-    # The strict context reader uses read_grids; import after the table reader is initialized.
+    # Both strict metadata readers use read_grids.
     from .excel_number_context import exclude_excel_number_context
+    from .excel_table_visibility import exclude_excel_visibility
 
-    text = exclude_excel_number_context(text)
+    text = exclude_excel_visibility(exclude_excel_number_context(text))
     text = project_conditional(text)
     parts, blocks = _document_blocks(text)
     if not blocks:

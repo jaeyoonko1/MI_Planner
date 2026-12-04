@@ -1,0 +1,27 @@
+.excel-operations-panel {
+  width: min(26rem, calc(100vw - 3rem));
+  box-sizing: border-box;
+  max-height: calc(100dvh - 2rem);
+  color: var(--text);
+  background: var(--pop-bg);
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  padding: 20px;
+  box-shadow: var(--shadow-pop);
+  font: var(--fs)/1.5 var(--font);
+}
+.excel-operations-panel::backdrop { background: var(--scrim); }
+.excel-operations-panel h2 { margin: 0 0 14px; font-size: 1.15em; }
+.excel-operations-panel label:not([hidden]) { display: grid; gap: 4px; margin-bottom: 10px; color: var(--text-2); }
+.excel-operations-panel :is(select,input,button) {
+  color: var(--text); background: var(--panel); font: inherit;
+  border: 1px solid var(--line-2); border-radius: 6px; padding: 5px 9px;
+}
+.excel-operations-panel :is(select,input,button):focus-visible { outline: 2px solid var(--accent); }
+.excel-operations-panel output {
+  display: block; white-space: pre-line; overflow-wrap: anywhere; max-height: 7rem;
+  overflow: auto; color: var(--muted); font-size: var(--fs-min);
+}
+.excel-operations-panel footer { display: flex; justify-content: flex-end; gap: 6px; margin-top: 16px; }
+.excel-operations-panel footer button:last-child { background: var(--sel-bg); border-color: var(--sel-bd); color: var(--sel-fg); }
+.excel-operations-panel button:disabled { opacity: .5; }

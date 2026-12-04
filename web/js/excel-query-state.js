@@ -1,5 +1,6 @@
 import { inspectExcelConditionalBlock, readExcelConditional } from './excel-conditional-block.js';
 import { segment } from './mdblocks.js';
+import { isExcelVisibilityMetadata } from './excel-table-visibility.js';
 
 const memory = new Map();
 const empty = () => ({ header: true, filters: [] });
@@ -59,6 +60,7 @@ export function excelQueryStore(documentKey, report, storage) {
 }
 
 export function isExcelQueryMetadata(markdown, block) {
+  if (isExcelVisibilityMetadata(markdown, block)) return true;
   const definition = inspectExcelConditionalBlock(block);
   return !!definition && readExcelConditional(markdown, definition.tableId).status === 'ready';
 }

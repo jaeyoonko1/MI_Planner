@@ -71,6 +71,7 @@ function loadCss() {
   const characters = document.createElement('link'); characters.rel = 'stylesheet'; characters.href = '/css/excel-richtext-edit.css'; document.head.append(characters);
   const numbers = document.createElement('link'); numbers.rel = 'stylesheet'; numbers.href = '/css/excel-number-panel.css'; document.head.append(numbers);
   const query = document.createElement('link'); query.rel = 'stylesheet'; query.href = '/css/excel-query.css'; document.head.append(query);
+  const operations = document.createElement('link'); operations.rel = 'stylesheet'; operations.href = '/css/excel-table-operations.css'; document.head.append(operations);
 }
 
 /**

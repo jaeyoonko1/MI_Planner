@@ -3,6 +3,7 @@ import { copyExcelChart, insertExcelChart, inspectExcelChartBlock } from './exce
 import { copyExcelConditional, readExcelConditional, replaceExcelConditional } from './excel-conditional-block.js';
 import { segment, joinBlocks } from './mdblocks.js';
 import { copyExcelNumberContext } from './excel-number-context.js';
+import { copyExcelVisibility } from './excel-table-visibility.js';
 
 export function copyExcelBundle(markdown, tableId, newId = () => crypto.randomUUID()) {
   const source = readExcelTable(markdown, tableId);
@@ -20,6 +21,9 @@ export function copyExcelBundle(markdown, tableId, newId = () => crypto.randomUU
   let next = joinBlocks(document);
   next = copyExcelNumberContext(next, source, copy);
   if (!next) return null;
+  const visibility = copyExcelVisibility(next, source, copy);
+  if (visibility.error) return null;
+  next = visibility.markdown;
   if (conditional.definition) {
     const rules = copyExcelConditional(conditional.definition, source, copy, newId);
     next = rules && replaceExcelConditional(next, copy.id, rules.rules);

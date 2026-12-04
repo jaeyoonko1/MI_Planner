@@ -32,6 +32,10 @@ export function inspectExcelChartBlock(block) {
   } : null;
 }
 
+export function isExcelChartFence(block) {
+  return block.kind === "code" && OPEN.test(block.src.split(/\r\n?|\n/, 1)[0]);
+}
+
 function readPayload(block) {
   if (block.kind !== "code" || block.src.length > MAX_BLOCK_LENGTH) return null;
   const lines = block.src.split(/\r\n?|\n/);
