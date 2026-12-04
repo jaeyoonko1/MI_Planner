@@ -2,9 +2,9 @@
 
 > 🔒 **이 문서는 비공개 GitHub 저장소 안에서만 볼 수 있습니다.** GitHub Pages에 공개하지 않습니다.
 
-**최종 갱신:** 2026. 12. 04. 22:19 (KST)　·　**원본 FLOW:** 2026-12-04　·　**커밋:** [3d39f7a](https://github.com/jaeyoonko1/MI_Planner/commit/3d39f7a15a17e31933002b05875e80cab3f769b5)
+**최종 갱신:** 2026. 12. 04. 22:29 (KST)　·　**원본 FLOW:** 2026-12-04　·　**커밋:** [fab09e9](https://github.com/jaeyoonko1/MI_Planner/commit/fab09e91ae823584e08a31a4bdad41b87d62de45)
 
-**최신 작업:** [V-065] Structure toolbar shows row actions only when a row is selected
+**최신 작업:** [V-067] Keep-one-tree lock counts every root, hidden or not
 
 ## 전체 진행률
 
