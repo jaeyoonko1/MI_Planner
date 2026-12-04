@@ -2,9 +2,9 @@
 
 > 🔒 **이 문서는 비공개 GitHub 저장소 안에서만 볼 수 있습니다.** GitHub Pages에 공개하지 않습니다.
 
-**최종 갱신:** 2026. 12. 04. 20:00 (KST)　·　**원본 FLOW:** 2026-12-04　·　**커밋:** [e9470af](https://github.com/jaeyoonko1/MI_Planner/commit/e9470af1ab4e20a8342a73703f246653a7809d8e)
+**최종 갱신:** 2026. 12. 04. 20:41 (KST)　·　**원본 FLOW:** 2026-12-04　·　**커밋:** [5c4818e](https://github.com/jaeyoonko1/MI_Planner/commit/5c4818e395064da71b638d8bccc4b7c44ddffad2)
 
-**최신 작업:** [V-043] File shortcuts (.dcurl etc.), .lnk originals and drag-and-drop add
+**최신 작업:** [V-044] Test ids no longer carry 100KB of bytes (Windows env var limit)
 
 ## 전체 진행률
 
