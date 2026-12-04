@@ -2,9 +2,9 @@
 
 > 🔒 **이 문서는 비공개 GitHub 저장소 안에서만 볼 수 있습니다.** GitHub Pages에 공개하지 않습니다.
 
-**최종 갱신:** 2026. 12. 04. 22:29 (KST)　·　**원본 FLOW:** 2026-12-04　·　**커밋:** [fab09e9](https://github.com/jaeyoonko1/MI_Planner/commit/fab09e91ae823584e08a31a4bdad41b87d62de45)
+**최종 갱신:** 2026. 12. 04. 22:36 (KST)　·　**원본 FLOW:** 2026-12-04　·　**커밋:** [3dbce33](https://github.com/jaeyoonko1/MI_Planner/commit/3dbce33061a67161c7dd6385a9145a7375211af8)
 
-**최신 작업:** [V-067] Keep-one-tree lock counts every root, hidden or not
+**최신 작업:** [V-064] Empty PowerPoint row: shrink the add button too (important overrides in screens.css)
 
 ## 전체 진행률
 
