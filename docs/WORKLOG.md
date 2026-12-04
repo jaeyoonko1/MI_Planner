@@ -1,5 +1,25 @@
 # WORKLOG
 
+## 2026-12-05 · V-068 사진 노트 main 출고
+
+- 승인된 V-068을 최신 main에 통합했다. `web/js/note-table.js`의 사진 붙여넣기 Undo/Redo와 표 컨트롤 복구, `web/js/paste-html.js`의 셀 그림 변환과 기존 Excel 공백·링크 처리를 함께 적용했다. V-050·V-053·V-054·V-055 및 V-070 이력을 보존했다. API 계약·DB·설정·배포 변경은 없다.
+- Python 3.11 전체 pytest 954건과 기존 경고 1건, 표적 pytest 50건, Node 60개, FLOW Node 4건과 Python 3건, Ruff·JavaScript 구문·diff 검사를 통과했다. 합성 Edge 294건과 사진 편집·저장 복구, Excel 사진·수식·공백·링크 왕복, 조회 패널을 확인했다.
+- 기존 앱과 시스템 클립보드를 유지했다. Windows 공유 클립보드·캡처 도구·Office·물리 한글 IME는 미실행이다. [검증 근거](V068-PHOTO-NOTES.md#승인-후-출고-통합-검증)
+
+## 2026-12-05 · V-068 독립 리뷰와 최신 main 통합
+
+- 기존 V-068 후보를 최신 원격 기준에 통합했다. `web/js/note.js`의 접힌 줄 복구와 본문 재로드에서 V-068의 편집 이력 정리와 V-070의 일지 발췌 렌더링을 함께 적용했다. API·DB·설정·배포 변경은 없다.
+- Python 3.11 표적 pytest 23건, 전체 pytest 930건과 기존 경고 1건, Node 실행기 54개, FLOW Node 4건과 Python 3건, Ruff와 JavaScript 구문 검사가 통과했다. 합성 Edge 변환기·편집기 294건과 실제 앱의 사진 편집·저장 복구, 연속 붙여넣기의 Undo/Redo, V-070 발췌 사진의 참조와 독립 복사를 별도 확인했다.
+- 실제 Windows 클립보드·캡처 도구·Office·물리 한글 IME는 미실행이다. V-068에 적용되는 push 승인 근거가 없어 VOC와 FLOW는 진행이다. [독립 리뷰와 출고 대기 근거](V068-PHOTO-NOTES.md#독립-리뷰와-최신-main-통합)
+
+## 2026-12-05 · V-068 사진 노트 복붙 계층과 삭제
+
+- 사진 전용 삽입이 불렛을 벗어나고 Undo에서 빠지는 현상, 사진 클릭 뒤 Delete가 앞뒤 글을 지우는 현상, 같은 이름의 두 부모에서 다른 하위 사진이 접히는 현상을 재현했다.
+- `web/js/note.js`, `web/js/note-paste.js`, `web/js/note-table.js`에서 커서와 드롭 좌표에 삽입하고 사진을 실제 선택 범위에 넣었다. 붙임 전후에 입력한 글자와 원래 선택이 순서대로 Undo/Redo되며, 접힘 키는 첨부 참조를 반영한다. `web/js/paste-doc.js`와 `web/js/paste-html.js`에서 같은 노트 파일 재사용, 다른 노트로 독립 복사, 캡션·사진 크기와 표의 셀 그림 보존을 처리했다. API·DB 스키마·설정·배포·의존성 변경은 없다.
+- `web/test/run_paste_doc.mjs`, `web/test/mdconv.html`, `web/test/note_photo_cases.js`와 `tests/test_pages.py`에 회귀를 추가했다. V-069 통합 후 전체 Python은 `918 passed, 1 warning`, Node는 실행기 52개와 별도 FLOW 4건 통과, Edge는 `PASS summary: 294/294`였다. V-051 일반키 입력과 접힘 설정이 늦게 도착하는 경우도 포함한다. [17개 경로의 재현 방법과 전후 결과](V068-PHOTO-NOTES.md)
+- 실제 앱 기능 26개 그룹에서 키 입력·합성 클립보드, 503 재시도, 실제 409 이후 초안, 재열기와 첨부 바이트를 확인했다. 화면은 사진 선택과 삭제 후 재열기를 각각 캡처했다. [선택과 하위 계층](screenshots/V-068-photo-list.png) · [삭제 후 재열기](screenshots/V-068-photo-reopen.png)
+- 엑셀 셀 안 그림은 표 아래에 셀 주소와 함께 저장한다. 마지막 참조를 지운 파일도 Undo와 초안 복구용으로 보존한다. Windows 공유 클립보드·캡처 도구·실제 Office·물리 한글 IME는 미실행이다. VOC·FLOW 상태는 진행이며 소넷 교차 리뷰와 출고 승인이 남았다.
+
 ## 2026-12-05 · V-054 셀 이동·행열 숨김·채우기·숫자 계열 출고
 
 - 실제 셀 선택과 숨김을 보존하고, 표·수식·차트·조건 참조를 함께 갱신한다. 기존 표의 숫자형 병합 크기와 자동 높이 검증 경로를 확인했다.

@@ -11,6 +11,7 @@ import { runNoteLineAction } from "/js/note-lines.js";
 import { bindNoteTables } from "/js/note-table.js";
 import { mountFormatBar } from "/js/note-format.js";
 import { mountEditor } from "/js/note.js";
+import { checkNotePhotos } from "./note_photo_cases.js";
 import { editorKeys } from "/js/lineeditor.js";
 const load = (md) => { const d = document.createElement("div"); loadInto(d, md); return d; };
 // untouched: the file is opened and saved without edits
@@ -1015,6 +1016,7 @@ ok(!hostile.querySelector("script,img,b") && ![...hostile.querySelectorAll("*")]
     'Excel character editor: cancelling direct entry preserves the original table source');
   binding.destroy(); editor.remove();
 }
+await checkNotePhotos(ok);
 const n = res.length, f = res.filter((l) => l.startsWith("FAIL")).length;
 document.getElementById("out").textContent = `${f ? "FAIL" : "PASS"} summary: ${n - f}/${n}\n` + res.join("\n");
 </script>

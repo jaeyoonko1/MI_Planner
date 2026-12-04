@@ -1,3 +1,4 @@
+from base64 import b64decode
 from pathlib import Path
 
 import pytest
@@ -41,6 +42,33 @@ def test_read_write_content(client) -> None:
     client.post("/api/pages", json={"title": "h", "type": "html"})
     client.put("/api/pages", params={"path": "h"}, json={"content": "<p>x</p>"})
     assert (client.vault_dir / "h" / "index.html").is_file()
+
+
+def test_photo_note_delete_conflict_reopen_and_undo_keep_attachment(client) -> None:
+    """A cut or deletion edits references. Another occurrence and an unsaved Undo still own the bytes."""
+    page = {"path": "LOT-TEST-001"}
+    client.post("/api/pages", json={"title": page["path"]}).raise_for_status()
+    data = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGTsAAAAASUVORK5CYII=")
+    uploaded = client.post("/api/pages/files", params={**page, "name": "image.png"}, content=data)
+    uploaded.raise_for_status()
+    rel = uploaded.json()["file"]
+    picture = f"![EQ-A01]({rel}){{size=small}}"
+    original = f"- LOT-TEST-001\r\n  - {picture}\r\n    - EQ-A01\r\n- {picture}\r\n"
+
+    def save(content: str, revision: str | None = None):
+        return client.put("/api/pages", params=page, json={"content": content, "content_revision": revision})
+
+    initial = save(original).json()["content_revision"]
+    once = original.replace(picture, "", 1)
+    second = save(once, initial).json()["content_revision"]
+    assert save("", initial).status_code == 409
+    assert client.get("/api/pages", params=page).json()["content"] == once
+    empty = save("", second).json()["content_revision"]
+    assert (client.vault_dir / page["path"] / "index.md").read_bytes() == b""
+    assert (client.vault_dir / page["path"] / rel).read_bytes() == data
+    save(original, empty).raise_for_status()
+    assert client.get("/api/pages", params=page).json()["content"] == original
+    assert client.get("/api/pages/file", params={**page, "name": Path(rel).name}).content == data
 
 
 def test_note_preserves_mixed_line_endings(client) -> None:

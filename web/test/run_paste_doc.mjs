@@ -5,9 +5,10 @@ import {
   DOC_LIMITS, classifyImageSrc, decodeDataUri, describeDoc, docHasContent, docNotes, docToMarkdown, escapeLineStart, inlineMarkdown,
   isInlineDoc, isPlainLine, leadingIndent, planPaste,
 } from "../js/paste-doc.js";
-import { parseHtml, safeHref, sizePreset, textPreset } from "../js/paste-html.js";
+import { parseHtml, pasteNotes, safeHref, sizePreset, textPreset } from "../js/paste-html.js";
 import { joinBlocks, listTree, segment } from "../js/mdblocks.js";
 import { inlineToHtml, markdownUrl } from "../js/mdconv.js";
+import { storeImages } from "../js/note-paste.js";
 
 const fixture = (name) => readFileSync(new URL("./fixtures/" + name, import.meta.url), "utf8");
 const docOf = (html) => {
@@ -17,6 +18,51 @@ const docOf = (html) => {
 };
 const refsFor = (block) => new Map(block.images.filter((image) => classifyImageSrc(image.src) === "data").map((image, i) => [image.src, `files/image${i}.png`]));
 const lines = (md) => md.split("\n");
+
+// Browser copy expands attachment URLs. Two occurrences can share bytes but have different widths and captions.
+{
+  const origin = "http://localhost:8765";
+  const fileUrl = rel => "/api/pages/file?path=LOT-TEST-001&name=" + encodeURIComponent(rel.slice(6));
+  const src = origin + fileUrl("files/a.png");
+  const image = (width, alt) => `<img src="${src}" data-file="files/a.png" data-w="${width}" alt="${alt}">`;
+  const tree = docOf(`<ul><li data-aria-level="2">A</li><li data-aria-level="3">${image("small", "B")}</li>`
+    + `<li data-aria-level="4">${image("480", "C")}</li></ul>`);
+  let uploads = 0;
+  const read = async (url, opts) => {
+    assert.equal(url.href, src);
+    assert.equal(opts.mode, "same-origin");
+    assert.equal(opts.redirect, "error");
+    return new Response(new Blob(["EQ-A01"], { type: "image/png" }));
+  };
+  const stored = await storeImages(tree.images, { origin, fileUrl, read, upload: () => { uploads++; } });
+  assert.equal(uploads, 0);
+  assert.equal(stored.refs.get(src), "files/a.png");
+  assert.equal(docToMarkdown(tree, stored), "- A\n  - ![B](files/a.png){size=small}\n    - ![C](files/a.png){width=480}\n");
+  assert.equal(docOf(`<span><b>${image("orig", "D")}</b></span>`).images.length, 1);
+  assert.equal(classifyImageSrc(src, origin), "app");
+  assert.equal(classifyImageSrc("https://example.invalid/api/pages/file?name=a.png", origin), "web");
+  const copied = await storeImages(tree.images, { origin, read, fileUrl: () => "/api/pages/file?path=B&name=a.png",
+    upload: async file => { assert.equal(await file.text(), "EQ-A01"); return "files/new.png"; } });
+  assert.equal(copied.refs.get(src), "files/new.png");
+  const missing = await storeImages(tree.images, { origin, fileUrl, read: async () => new Response(null, { status: 404 }) });
+  assert.equal(missing.refs.size, 0);
+  assert.equal(missing.failed.error, 1);
+  const external = "https://example.invalid/image.png";
+  const blocked = docOf(`<ul><li>A</li><li><img src="${external}"><ul><li>B</li></ul></li></ul>`);
+  const skipped = await storeImages(blocked.images, { origin, read: () => assert.fail("unexpected network request") });
+  assert.equal(skipped.failed.web, 1);
+  assert.equal(docToMarkdown(blocked, skipped), "- A\n-\n  - B\n");
+  const html = `<table><tr><td>LOT-TEST-001</td><td rowspan="2"><img src="${src}"></td></tr><tr><td>B</td></tr></table>`;
+  const table = planPaste({ html });
+  assert.equal(table.kind, "table");
+  assert.equal(table.block.pictures.length, 1);
+  assert.match(pasteNotes(table.block).join(" "), /셀 주소/);
+  const photoTable = planPaste({ html, notePictures: true }).block;
+  assert.equal(photoTable.images.length, 1);
+  assert.match(docToMarkdown(photoTable, stored), /B1 · !\[\]\(files\/a.png\)/);
+  assert.doesNotMatch(docToMarkdown(photoTable), /B1 ·/);
+  assert.match(docToMarkdown(docOf("<p>title</p>" + html), stored), /B1 · !\[\]\(files\/a.png\)/);
+}
 
 // ---- OneNote desktop ---------------------------------------------------------------------------------------------
 {

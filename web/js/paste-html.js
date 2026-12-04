@@ -12,12 +12,14 @@
 // Blocks today: `{ type: "table", ... }` (see `tableBlockFromGrid`).
 
 import { BASE_PX, COLORS, HLS, SIZES, markdownUrl } from "./mdconv.js";
+import { imgSuffix } from "./memocore.js";
 import { EXCEL_HTML_NS, unwrapClipboardHtml } from "./excel-clipboard.js";
 import { cellSource, parseClipboardTable } from "./note-table-model.js";
 import { excelCellMetadata, excelColumnLayout, excelNumberSeparators, excelRowHeights, excelTextStyles, sameExcelTextStyles, isExcelTextLink } from "./paste-excel.js";
 
 // ---------------------------------------------------------------- limits --
 export const PASTE_LIMITS = { cells: 10000, rows: 1000, cols: 60 };
+export const PASTE_IMAGE_LIMIT = 30;
 
 // ---------------------------------------------------------------- tokenizer --
 const VOID = new Set(["br", "col", "hr", "img", "meta", "link", "input", "wbr", "area", "base", "param", "source", "track"]);
@@ -450,7 +452,7 @@ function imageMarkdown(image, refs) {
   const rel = refs?.get(image.src);
   if (!rel) return "";
   const alt = String(image.alt || "").replace(/[\]\[\r\n]+/g, " ").trim().slice(0, 80);
-  return `![${/automatically generated|자동 생성|^(image|picture|그림|이미지)$/i.test(alt) ? "" : alt}](${rel})`;
+  return `![${/automatically generated|자동 생성|^(image|picture|그림|이미지)$/i.test(alt) ? "" : alt}](${rel})${imgSuffix(image.width)}`;
 }
 
 function lineMarkdown(line, format, refs) {
@@ -523,6 +525,7 @@ export function tableFromNode(tableNode, rules, limits = PASTE_LIMITS, excel = f
   const occupied = []; // occupied[r][c] points to the original cell
   let totalCols = 0;
   let merged = 0;
+  const picturedCells = new Map();
   rowNodes.forEach((rowNode, r) => {
     const rowVisible = !excel || isVisible(rowNode);
     let c = 0;
@@ -541,7 +544,15 @@ export function tableFromNode(tableNode, rules, limits = PASTE_LIMITS, excel = f
         const ctx = applyStyle(baseStyle(), cellNode, rules);
         if (excel) ctx.excelStyles = excelTextStyles(cellNode, css);
         const excelOverflow = excel ? excelOverflowOf(cellNode) : null;
-        const runs = collectRuns(cellNode, ctx, rules, [], { excelOverflow });
+        const collectPicture = node => {
+          if (!node.attrs.src || !isVisible(node)) return null;
+          const pictures = picturedCells.get(origin) || { nodes: [], total: 0 };
+          pictures.total++;
+          if (pictures.nodes.length < PASTE_IMAGE_LIMIT) pictures.nodes.push(node.attrs);
+          picturedCells.set(origin, pictures);
+          return null;
+        };
+        const runs = collectRuns(cellNode, ctx, rules, [], { excelOverflow, image: collectPicture });
         origin.lines = runsToLines(runs);
         if (excel) origin.rejectedLinks = new Set(runs
           .filter(run => run.excelRejectedLink && run.text?.trim()).map(run => run.excelRejectedLink)).size;
@@ -594,6 +605,26 @@ export function tableFromNode(tableNode, rules, limits = PASTE_LIMITS, excel = f
     grid.push(row);
   }
   const block = finishBlock(grid, { merged: excel ? 0 : merged, totalRows: visibleRows.length, totalCols: visibleCount });
+  if (picturedCells.size) {
+    const pictures = [];
+    let total = 0;
+    for (let row = 0; row < block.rows.length; row++) {
+      for (let col = 0; col < block.cols; col++) {
+        const cell = occupied[keptRows[row]]?.[visibleColumns[col]];
+        const group = picturedCells.get(cell);
+        if (!group) continue;
+        picturedCells.delete(cell); // a picture in a merged cell has a single origin
+        total += group.total;
+        for (const attrs of group.nodes.slice(0, PASTE_IMAGE_LIMIT - pictures.length)) {
+          pictures.push({ row, col, src: attrs.src, alt: attrs.alt || "", width: attrs["data-w"] });
+        }
+      }
+    }
+    if (pictures.length) {
+      block.pictures = pictures;
+      block.skippedPictures = total - pictures.length;
+    }
+  }
   if (excel) {
     const columnWidths = visibleColumns.map((sourceCol) => excelColumns[sourceCol]?.width ?? null);
     const rowHeights = excelRowHeights(keptRows.slice(0, block.rows.length).map((r) => rowNodes[r]), (node) => styleOf(node, rules));
@@ -776,8 +807,9 @@ export function clipboardToTable({ html = "", text = "" }) {
 }
 
 /** One-line description of what was lost, for the paste toast. */
-export function pasteNotes(block, { preserveMerges = false } = {}) {
+export function pasteNotes(block, { preserveMerges = false, notePictures = false } = {}) {
   const notes = [];
+  if (!notePictures && block.pictures?.length) notes.push("셀 안 그림은 노트 본문에 표를 붙이면 셀 주소와 함께 옮길 수 있어요.");
   if (block.merged && !preserveMerges) notes.push("병합 셀 " + block.merged + "개를 풀었어요 (가로는 빈 칸, 세로는 값 반복)");
   if (block.truncated) {
     const t = block.truncated;

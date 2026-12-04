@@ -964,6 +964,7 @@ export function bindNoteTables(editor, changed, excel) {
   queueMicrotask(refreshViews);
   const mounted = new WeakSet();
   const undoStack = [];
+  const redoStack = [];
   const excelLayout = new ResizeObserver(entries => {
     for (const { target, contentRect } of entries) {
       if (contentRect.width > 0 && target.hasAttribute("data-excel-fixed")) fitExcelText(target);
@@ -996,8 +997,9 @@ export function bindNoteTables(editor, changed, excel) {
   // ---- undo for editor-level changes (table removed / pasted). Typing afterwards hands undo back to the
   // browser, so a stale entry is dropped instead of restoring over newer text. Edits inside a table use the
   // table's own history (mountTable) ----
-  function remember(run) {
-    const entry = { run, stale: false };
+  function remember(run, replay, matchesHistory) {
+    const entry = { run, replay, matchesHistory, stale: false };
+    redoStack.length = 0;
     undoStack.push(entry);
     if (undoStack.length > 20) undoStack.shift();
     return entry;
@@ -1005,17 +1007,24 @@ export function bindNoteTables(editor, changed, excel) {
 
   function undo(entry = undoStack.at(-1)) {
     if (!entry || entry !== undoStack.at(-1)) return false;
-    if (entry.stale || !editor.isConnected) {
-      undoStack.length = 0;
-      return false;
-    }
+    if (entry.stale || !editor.isConnected) return false;
     undoStack.pop();
-    return entry.run() !== false;
+    if (entry.run() === false) return false;
+    if (entry.replay) redoStack.push(entry);
+    else redoStack.length = 0;
+    return true;
   }
 
   editor.addEventListener("input", event => {
     if (event.target.closest?.("[data-k='table'], [data-excel-visible]")) return; // cell typing is the table's own history
     undoStack.forEach(entry => { entry.stale = true; });
+    if (event.inputType === "historyUndo" || event.inputType === "historyRedo") {
+      // A native undo of later typing can return to the exact point of a compound paste.
+      const undo = undoStack.at(-1);
+      const redo = redoStack.at(-1);
+      if (undo?.matchesHistory) undo.stale = !undo.matchesHistory(true);
+      if (redo) redo.stale = !redo.matchesHistory?.(false);
+    } else redoStack.length = 0;
     // Native contenteditable Undo can restore cloned atoms without their controller listeners.
     const restored = [...editor.querySelectorAll(':scope > [data-excel-id][data-raw],:scope > [data-raw][data-k="table"]')]
       .some(block => !mounted.has(block));
@@ -1060,7 +1069,17 @@ export function bindNoteTables(editor, changed, excel) {
         return;
       }
     }
-    if (!undoKey) return;
+    if (redoKey) {
+      const entry = redoStack.at(-1);
+      if (entry && !entry.stale && editor.isConnected) {
+        redoStack.pop();
+        event.preventDefault();
+        event.stopPropagation();
+        if (entry.replay()) undoStack.push(entry);
+        else toast("본문이 바뀌어서 다시 실행할 수 없어요.", { error: true });
+      }
+      return;
+    }
     const entry = undoStack.at(-1);
     if (!entry || entry.stale) return;
     event.preventDefault();
@@ -1164,11 +1183,9 @@ export function bindNoteTables(editor, changed, excel) {
     changed();
   }
 
-  // Paste a converted clipboard table (V-001). Returns after showing the paste options bar.
-  function pasteBlock(tableBlock, via) {
+  // Mixed photo documents and ordinary sheet pastes use the same Excel source, formula and format rules.
+  function clipboardTable(tableBlock) {
     const eol = editor.dataset.eol || "\n";
-    const top = caretTop();
-    const replaced = top && emptyLine(top) ? top : null;
     const note = editor.closest(".note-column-stack") || editor;
     let excelSource = null;
     let notesBlock = tableBlock;
@@ -1187,6 +1204,15 @@ export function bindNoteTables(editor, changed, excel) {
       if (table) { const applied = applyObservedExcelFormulas(table, tableBlock); table = applied.table; notesBlock = applied.notesBlock; }
       excelSource = serializeExcelTable(table, eol);
     }
+    return { excelSource, notesBlock, sourceFor: format =>
+      (format && excelSource) || tableBlockToSource(tableBlock, { format, eol }) };
+  }
+
+  function pasteBlock(tableBlock, via) {
+    const top = caretTop();
+    const replaced = top && emptyLine(top) ? top : null;
+    const note = editor.closest(".note-column-stack") || editor;
+    const { excelSource, notesBlock, sourceFor } = clipboardTable(tableBlock);
     const blockFor = format => {
       if (format && excelSource) {
         const template = document.createElement("template");
@@ -1196,7 +1222,7 @@ export function bindNoteTables(editor, changed, excel) {
         ["data-gap", "data-i", "data-end"].forEach(name => block.removeAttribute(name));
         return block;
       }
-      return makeBlock(tableBlockToSource(tableBlock, { format, eol }));
+      return makeBlock(sourceFor(format));
     };
     let current = blockFor(true);
     let pastedSource = current.dataset.src;
@@ -1254,14 +1280,21 @@ export function bindNoteTables(editor, changed, excel) {
     if (!event.target.closest?.("[data-k='table']")) hidePasteChip();
   });
 
-  // for other paste handlers (V-007 documents) that put blocks into the editor and want the same undo behaviour
-  function forget(entry) {
-    const index = undoStack.indexOf(entry);
-    if (index >= 0) undoStack.splice(index, 1);
+  function clearHistory() {
+    undoStack.length = 0;
+    redoStack.length = 0;
   }
 
-  return { refresh, refreshViews, insert, pasteBlock, remember, forget, destroy: () => {
-    disposed = true; chartView?.destroy(); excelLayout.disconnect();
-    for (const block of editor.querySelectorAll('[data-excel-id]')) block._excelQueryCleanup?.();
-  } };
+  function forget(entry) {
+    for (const stack of [undoStack, redoStack]) {
+      const index = stack.indexOf(entry);
+      if (index >= 0) stack.splice(index, 1);
+    }
+  }
+
+  return { refresh, refreshViews, insert, pasteBlock, clipboardTable, remember, undo, forget, clearHistory,
+    destroy: () => {
+      disposed = true; chartView?.destroy(); excelLayout.disconnect();
+      for (const block of editor.querySelectorAll('[data-excel-id]')) block._excelQueryCleanup?.();
+    } };
 }

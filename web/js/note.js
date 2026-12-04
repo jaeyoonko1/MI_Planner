@@ -26,7 +26,6 @@ import { registerNoteMenu } from "./note-menu.js";
 import { MIN_W, SMALL_PX, clampWidth, foldPlan, imgCssWidth, ownerHeading, pruneFolds } from "./memocore.js";
 
 const SAVE_DELAY_MS = 700;
-const IMG_EXT = { "image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp", "image/bmp": ".bmp" };
 const WIDTH_CHOICES = [["auto", "자동"], ["small", "소형"], ["480", "480"], ["720", "720"], ["orig", "원본"]];
 
 let current = null; // {flush} of the note page being edited
@@ -160,6 +159,12 @@ export function mountEditor(cfg) {
 
   // ---- folding (state outside the text)
   let folded = new Set();
+  let pendingFolds = cfg.foldScope ? new Map() : null;
+  const setFold = (key, on) => {
+    if (on) folded.add(key);
+    else folded.delete(key);
+    pendingFolds?.set(key, on);
+  };
   const kids = () => [...ed.children];
   const info = (c) => ({ level: /^H[1-3]$/.test(c.tagName) ? +c.tagName[1] : 0, text: c.textContent });
   // Bullet / number / checklist lines that have sub-lines fold like headings: state outside the text, keys start with "l|".
@@ -167,6 +172,15 @@ export function mountEditor(cfg) {
     .filter((node) => node.nodeType === Node.TEXT_NODE || (node.nodeType === Node.ELEMENT_NODE && !node.matches("ul,ol")))
     .map((node) => node.textContent).join("").trim();
   const ownText = (li) => rawOwnText(li).slice(0, 60);
+  function lineFiles(line) {
+    const files = [];
+    for (const child of line.children) {
+      if (child.matches("ul,ol")) continue;
+      if (child.matches("img[data-file]")) files.push(child.dataset.file);
+      else for (const image of child.querySelectorAll("img[data-file]")) files.push(image.dataset.file);
+    }
+    return files;
+  }
   // Exact structure of the sub-lines: every line's depth and text as JSON, so line borders count ("ab"+"c" is not "a"+"bc").
   const listsFingerprint = (lists) => JSON.stringify(lists.map((l) => [...l.querySelectorAll("li")].map((li) => {
     let depth = 0;
@@ -174,40 +188,65 @@ export function mountEditor(cfg) {
     return [depth, rawOwnText(li)];
   })));
   const hashText = (t) => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
+  // Old text-only keys are unambiguous by position on first open. Give every member of an
+  // image-bearing collision group a distinct key so the legacy alias cannot match again.
+  function foldKeys(entries) {
+    const withPictures = new Set(entries.filter(e => e.pictures.length).map(e => e.base));
+    const seen = new Map();
+    const nextKey = base => {
+      const n = seen.get(base) || 0;
+      seen.set(base, n + 1);
+      return base + "|" + n;
+    };
+    for (const entry of entries) {
+      entry.legacyKey = nextKey(entry.base);
+      entry.key = withPictures.has(entry.base)
+        ? nextKey(entry.base + "|img|" + hashText(JSON.stringify(entry.pictures))) : entry.legacyKey;
+    }
+    return entries;
+  }
+  function pictureLocations(lines) {
+    return lines.flatMap((line, index) => {
+      const files = lineFiles(line);
+      return files.length ? [[index, files]] : [];
+    });
+  }
   // A fold is tied to the line's own text, its ancestors' texts and a fingerprint of its sub-lines, so reordering same-named
   // parents folds the line it was set on (identical twins cannot be told apart, and folding either one is harmless).
   function lineParents() {
-    const seen = new Map();
-    return [...ed.querySelectorAll("li")].flatMap((li) => {
+    const hasImages = !!ed.querySelector("li img[data-file]");
+    return foldKeys([...ed.querySelectorAll("li")].flatMap((li) => {
       const lists = [...li.children].filter((c) => c.matches("ul,ol") && c.querySelector("li"));
       if (!lists.length) return [];
       const path = [];
-      for (let up = li.parentElement?.closest("li"); up; up = up.parentElement?.closest("li")) path.unshift(ownText(up));
+      for (let up = li.parentElement?.closest("li"); up; up = up.parentElement?.closest("li")) path.unshift(up);
       const fp = listsFingerprint(lists);
-      const base = `l|${path.join("/")}/${ownText(li)}|${hashText(fp)}`;
-      const n = seen.get(base) || 0;
-      seen.set(base, n + 1);
-      return [{ li, lists, fp, key: `${base}|${n}`, count: lists.reduce((sum, l) => sum + l.querySelectorAll("li").length, 0) }];
-    });
+      const base = `l|${path.map(ownText).join("/")}/${ownText(li)}|${hashText(fp)}`;
+      const pictures = hasImages ? pictureLocations([...path, li, ...li.querySelectorAll("li")]) : [];
+      return [{ li, lists, base, pictures }];
+    }));
   }
-  const paragraphItem = (node) => JSON.stringify([paragraphDepth(node), rawOwnText(node)]);
+  const paragraphItem = (node, files = []) => JSON.stringify([paragraphDepth(node), rawOwnText(node), ...files]);
   const paragraphs = new Map();
   const hiddenParagraphs = new Map();
-  function planParagraphs(blocks) {
+  function planParagraphs(blocks, restoreKey) {
     paragraphs.clear();
     hiddenParagraphs.clear();
     if (!cfg.paragraphFolds) return;
-    const seen = new Map();
+    const entries = [];
     for (const [index, parent] of blocks.entries()) {
-      if (!plainLine(parent) || !rawOwnText(parent)) continue;
+      if (!plainLine(parent) || !(rawOwnText(parent) || parent.querySelector("img[data-file]"))) continue;
       let end = index + 1;
       while (plainLine(blocks[end]) && paragraphDepth(blocks[end]) > paragraphDepth(parent)) end++;
       if (end === index + 1) continue;
       const children = blocks.slice(index + 1, end);
-      const base = "p|" + hashText(JSON.stringify([paragraphItem(parent), ...children.map(paragraphItem)]));
-      const occurrence = seen.get(base) || 0;
-      seen.set(base, occurrence + 1);
-      const key = base + "|" + occurrence;
+      const lines = [parent, ...children];
+      const base = "p|" + hashText(JSON.stringify(lines.map(line => paragraphItem(line))));
+      entries.push({ parent, children, base, pictures: pictureLocations(lines) });
+    }
+    for (const entry of foldKeys(entries)) {
+      const { parent, children, key } = entry;
+      restoreKey?.(entry);
       paragraphs.set(parent, key);
       parent.dataset.fk = key;
       parent.dataset.fold = folded.has(key) ? "1" : "0";
@@ -220,7 +259,7 @@ export function mountEditor(cfg) {
     }
   }
   const persistFolds = () => {
-    if (!cfg.foldScope) return;
+    if (!cfg.foldScope || pendingFolds) return;
     const live = new Set([
       ...lineParents().map((p) => p.key),
       ...paragraphs.values(),
@@ -230,7 +269,7 @@ export function mountEditor(cfg) {
     setFolds(cfg.foldScope, folded, { preserveParagraphs: !cfg.paragraphFolds });
   };
   let foldBtn = null;
-  function applyFolds() {
+  function applyFolds(restoreKey) {
     const list = kids();
     const plan = foldPlan(list.map(info), folded);
     list.forEach((c, i) => {
@@ -243,10 +282,12 @@ export function mountEditor(cfg) {
         delete c.dataset.fk;
       }
     });
-    planParagraphs(list);
+    planParagraphs(list, restoreKey);
     ed.querySelectorAll("[data-lk]").forEach((li) => { delete li.dataset.lk; delete li.dataset.lf; });
     ed.querySelectorAll(".li-fold-c").forEach((l) => l.classList.remove("li-fold-c"));
-    for (const { li, lists, key, count } of lineParents()) {
+    for (const entry of lineParents()) {
+      restoreKey?.(entry);
+      const { li, lists, key } = entry;
       const on = folded.has(key);
       li.dataset.lk = key;
       li.dataset.lf = on ? "1" : "0";
@@ -264,7 +305,7 @@ export function mountEditor(cfg) {
     const k = h.dataset.fk;
     if (!k) return;
     const on = to ?? !folded.has(k);
-    on ? folded.add(k) : folded.delete(k);
+    setFold(k, on);
     applyFolds();
     persistFolds();
     rememberParagraphFolds();
@@ -281,20 +322,20 @@ export function mountEditor(cfg) {
   const listItems = (list) => [...list.querySelectorAll("li")].map((li) => {
     let depth = 0;
     for (let up = li.parentElement?.closest("li"); up && list.contains(up); up = up.parentElement?.closest("li")) depth++;
-    return JSON.stringify([depth, rawOwnText(li)]);
+    return JSON.stringify([depth, rawOwnText(li), ...lineFiles(li)]);
   });
   let hiddenSnap = [];
   const takeSnap = () => {
     hiddenSnap = [
       ...[...ed.querySelectorAll(".li-fold-c")].map((node) => ({ node, items: listItems(node) })),
       ...[...hiddenParagraphs].map(([node, owners]) => ({
-        node, items: [paragraphItem(node)], owners: [...owners].map((owner) => owner.dataset.fk),
+        node, items: [paragraphItem(node, lineFiles(node))], owners: [...owners].map((owner) => owner.dataset.fk),
       })),
     ];
   };
   const hiddenLost = () => hiddenSnap.filter(({ node, items, owners }) => {
     if (!ed.contains(node)) return true;
-    if (owners) return paragraphItem(node) !== items[0];
+    if (owners) return paragraphItem(node, lineFiles(node)) !== items[0];
     const have = new Map();
     for (const k of listItems(node)) have.set(k, (have.get(k) || 0) + 1);
     return items.some((k) => { const n = have.get(k) || 0; have.set(k, n - 1); return n <= 0; });
@@ -316,8 +357,9 @@ export function mountEditor(cfg) {
     clearTimeout(timer);
     timer = null;
     const gone = new Set(lost.filter(({ owners }) => !owners).map(({ items }) => JSON.stringify(items)));
-    for (const { owners } of lost) owners?.forEach((key) => folded.delete(key));
+    for (const { owners } of lost) owners?.forEach((key) => setFold(key, false));
     loadInto(ed, goodMd ?? last, cfg.fileUrl, cfg.journalExcerpt);
+    noteTables.clearHistory();
     noteTables.refresh();
     markEmpty();
     applyFolds();
@@ -342,10 +384,11 @@ export function mountEditor(cfg) {
     const k = li.dataset.lk;
     if (!k) return;
     const on = to ?? !folded.has(k);
-    on ? folded.add(k) : folded.delete(k);
+    setFold(k, on);
     applyFolds();
     persistFolds();
     takeSnap();
+    goodMd = htmlToMd(ed);
     const s = getSelection();
     if (on && s?.rangeCount && li.querySelector(".li-fold-c") && !ed.contains(s.anchorNode)) return;
     if (on && s?.anchorNode && [...li.querySelectorAll(".li-fold-c")].some((l) => l.contains(s.anchorNode))) {
@@ -359,7 +402,7 @@ export function mountEditor(cfg) {
   const foldAll = () => {
     const heads = kids().filter((c) => c.dataset.fk);
     const allOn = heads.length && heads.every((h) => h.dataset.fold === "1");
-    heads.forEach((h) => (allOn ? folded.delete(h.dataset.fk) : folded.add(h.dataset.fk)));
+    heads.forEach((h) => setFold(h.dataset.fk, !allOn));
     applyFolds();
     persistFolds();
     rememberParagraphFolds();
@@ -376,7 +419,21 @@ export function mountEditor(cfg) {
     const i = ownerHeading(kids().map(info), kids().indexOf(top));
     if (i >= 0) toggleFold(kids()[i], to);
   };
-  if (cfg.foldScope) getFolds(cfg.foldScope).then((s) => { folded = s; applyFolds(); takeSnap(); });
+  if (cfg.foldScope) getFolds(cfg.foldScope).then((s) => {
+    // A fold or guarded paste can occur while the initial settings request is still in flight.
+    const pending = pendingFolds;
+    pendingFolds = null;
+    folded = s;
+    for (const [key, on] of pending) setFold(key, on);
+    let upgraded = false;
+    applyFolds(({ key, legacyKey }) => {
+      if (key === legacyKey || !folded.delete(legacyKey)) return;
+      if (!pending.has(key)) folded.add(key);
+      upgraded = true;
+    });
+    if (upgraded || pending.size) setFolds(cfg.foldScope, folded, { preserveParagraphs: !cfg.paragraphFolds });
+    takeSnap();
+  });
 
   const noteTables = bindNoteTables(ed, () => { applyFolds(); schedule(); cfg.onExcelChanged?.(); }, {
     documentMarkdown: cfg.documentMarkdown || (() => htmlToMd(ed)),
@@ -408,48 +465,11 @@ export function mountEditor(cfg) {
   bar.insertBefore(foldBtn, fmt.shortcutSwitch);
   if (!cfg.compact && !cfg.shared) bar.append(status);
 
-  // An image gets its own block (its own line in the markdown), with an empty line after it to keep typing.
-  function placeImage(html) {
-    const s = getSelection();
-    let top = s.anchorNode && ed.contains(s.anchorNode) ? (s.anchorNode.nodeType === 3 ? s.anchorNode.parentElement : s.anchorNode) : null;
-    while (top && top !== ed && top.parentElement !== ed) top = top.parentElement;
-    if (!top || top === ed) {
-      ed.insertAdjacentHTML("beforeend", `<div>${html}</div><div><br></div>`);
-      top = ed.lastElementChild;
-    } else {
-      const empty = !top.textContent.trim() && !top.querySelector("img");
-      if (empty) top.innerHTML = html;
-      else top.insertAdjacentHTML("afterend", `<div>${html}</div>`);
-      const holder = empty ? top : top.nextElementSibling;
-      if (!holder.nextElementSibling) holder.insertAdjacentHTML("afterend", "<div><br></div>");
-      top = holder.nextElementSibling;
-    }
-    const r = document.createRange();
-    r.selectNodeContents(top);
-    r.collapse(true);
-    s.removeAllRanges();
-    s.addRange(r);
-    applyFolds();
-  }
-
-  // ---- images: upload, then insert <img data-file="files/…">
-  async function insertImage(file) {
-    const ext = IMG_EXT[file.type] || ".png";
-    setStatus("이미지 저장 중…");
-    try {
-      const rel = await cfg.upload(file, "image" + ext);
-      ed.focus();
-      placeImage(`<img src="${cfg.fileUrl(rel)}" data-file="${rel}" alt="">`);
-      schedule();
-      setStatus("이미지 붙여넣음 · 눌러서 크기 변경");
-    } catch (e) {
-      setStatus("이미지 실패: " + e.message, true);
-    }
-  }
   const imagesOf = (dt) => [...(dt?.files || [])].filter((f) => f.type.startsWith("image/"));
 
   // V-007: OneNote / Word / Outlook / web HTML becomes paragraphs, lists, headings, to-dos, tables and stored pictures
   const notePaste = createNotePaste({ ed, fileUrl: cfg.fileUrl, upload: cfg.upload, noteTables, setStatus, schedule, applyFolds });
+  cleanups.push(notePaste.destroy);
   let composing = false; // IME guard: a paste during composition stays plain text
   ed.addEventListener("compositionstart", () => {
     composing = true;
@@ -468,10 +488,10 @@ export function mountEditor(cfg) {
     const clip = e.clipboardData;
     const text = clip.getData("text/plain");
     const html = clip.getData("text/html");
-    const bitmaps = text.trim() ? [] : imagesOf(clip); // read now: the clipboard is gone after the first await
+    const bitmaps = text.trim() || composing ? [] : imagesOf(clip); // read now: the clipboard is gone after the first await
     // Priority: sheet table (V-001) > document (V-007) > plain text > picture. Office and Excel also put a picture of what
     // was copied on the clipboard; text always wins over it, the picture is only the fallback when nothing else is there.
-    const plan = composing ? null : planPaste({ html, text, keepSingleExcelCell: true });
+    const plan = composing ? null : planPaste({ html, text, keepSingleExcelCell: true, notePictures: true });
     const range = selectionRange();
     const parent = paragraphAt(range?.startContainer);
     const blockPaste = plan?.kind === "table" || (plan?.kind === "doc" ? !isInlineDoc(plan.block) : /[\r\n]/.test(text));
@@ -481,11 +501,11 @@ export function mountEditor(cfg) {
       return;
     }
     const doc = plan?.kind === "doc"
-      ? await notePaste.pasteDoc(plan.block, () => guardFolded(e, selectionRange(), true))
+      ? await notePaste.pasteDoc(plan.block, () => guardFolded(e, selectionRange(), true), bitmaps.length > 0)
       : null;
     if (doc?.done) return;
     if (bitmaps.length) {
-      for (const f of bitmaps) await insertImage(f);
+      await notePaste.pasteFiles(bitmaps, () => guardFolded(e, selectionRange(), true));
       return;
     }
     if (text) {
@@ -495,12 +515,23 @@ export function mountEditor(cfg) {
       toast(doc.notes[0], { error: true }); // nothing could be taken over: say why
     }
   });
-  ed.addEventListener("dragover", (e) => imagesOf(e.dataTransfer).length && e.preventDefault());
+  ed.addEventListener("dragover", (e) => {
+    // In protected mode the browser exposes item types before it exposes any File objects.
+    if ([...e.dataTransfer.items].some(item => item.kind === "file" && item.type.startsWith("image/"))) e.preventDefault();
+  });
   ed.addEventListener("drop", async (e) => {
     const imgs = imagesOf(e.dataTransfer);
     if (!imgs.length) return;
     e.preventDefault();
-    for (const f of imgs) await insertImage(f);
+    if (composing || e.target.closest('[contenteditable="false"]')) return;
+    const range = document.caretRangeFromPoint(e.clientX, e.clientY);
+    ed.focus({ preventScroll: true });
+    if (range && ed.contains(range.startContainer)) {
+      const sel = getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+    await notePaste.pasteFiles(imgs, () => guardFolded(e, selectionRange(), true));
   });
 
   // image size bar: auto / small / fixed px, plus a drag handle (D-12: buttons, not a dropdown)
@@ -566,7 +597,7 @@ export function mountEditor(cfg) {
     handle.hidden = false;
     paintBar();
     placeBar();
-    if (!target.complete) target.addEventListener("load", () => { paintBar(); placeBar(); }, { once: true });
+    if (!target.complete) target.addEventListener("load", () => { if (img === target) { paintBar(); placeBar(); } }, { once: true });
   }
   function hideBar(force = false) {
     if (pinned && !force) return;
@@ -599,7 +630,15 @@ export function mountEditor(cfg) {
   ed.addEventListener("mouseleave", hideSoon);
   ib.addEventListener("mouseleave", hideSoon);
   ed.addEventListener("click", (e) => {
-    if (e.target.tagName === "IMG") showBar(e.target, true);
+    if (e.target.matches('img[data-file]') && !e.target.closest('[contenteditable="false"]') && !e.shiftKey) {
+      ed.focus({ preventScroll: true });
+      const range = document.createRange();
+      range.selectNode(e.target);
+      const sel = getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      showBar(e.target, true);
+    }
     else if (pinned) hideBar(true);
   });
   handle.addEventListener("pointerdown", (e) => {
@@ -688,7 +727,7 @@ export function mountEditor(cfg) {
     for (const [child, parents] of hiddenParagraphs) {
       if (range.intersectsNode(child)) parents.forEach((parent) => owners.add(parent));
     }
-    if (paragraph && range.collapsed) { // Enter at the end of a folded line would split the hidden sub-lines off
+    if (paragraph) { // A block insertion can split a folded parent even when replacing only its visible text.
       const node = range.startContainer;
       const parent = paragraphAt(node);
       if (parent?.dataset.fold === "1") owners.add(parent);
@@ -837,6 +876,8 @@ export function mountEditor(cfg) {
     getMd: () => htmlToMd(ed),
     // Replace the text from outside (another view saved). The caller decides when it is safe (not typing).
     setMd(md) {
+      notePaste.invalidate();
+      noteTables.clearHistory();
       loadInto(ed, md || "", cfg.fileUrl, cfg.journalExcerpt);
       noteTables.refresh();
       last = htmlToMd(ed);

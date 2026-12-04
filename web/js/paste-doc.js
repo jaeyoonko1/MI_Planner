@@ -14,11 +14,12 @@
 
 import {
   applyStyle, baseStyle, collectRuns, cssPx, excelOverflowOf, hasContentOutsideTables, htmlToBlocks, isExcelHtml,
-  pasteNotes, registerBlockParser, runsToLines, runsToMarkdown, styleOf, tableBlockToSource, tableFromNode, textOf,
+  PASTE_IMAGE_LIMIT, pasteNotes, registerBlockParser, runsToLines, runsToMarkdown, styleOf, tableBlockToSource, tableFromNode, textOf,
   tsvToBlock, walk,
 } from "./paste-html.js";
+import { columnName } from "./excel-ribbon-model.js";
 
-export const DOC_LIMITS = { html: 6000000, items: 4000, images: 30, imageBytes: 12 * 1024 * 1024, level: 8 };
+export const DOC_LIMITS = { html: 6000000, items: 4000, images: PASTE_IMAGE_LIMIT, imageBytes: 12 * 1024 * 1024, level: 8 };
 export const INDENT_PX = 44; // one indent level: OneNote and Word step by .375in / .5in (36 / 48 px)
 const NBSP_LEVEL = 4; // this many leading non-breaking spaces count as one indent level
 
@@ -144,13 +145,20 @@ function takeMark(node, lines) {
 
 // ---------------------------------------------------------------- images --
 /** What a pasted <img> points at. Only data:, blob: and this app's own files can be read; the rest is never fetched. */
-export function classifyImageSrc(src) {
+const ATTACHMENT_PATH = /^\/api\/(?:pages|todos\/\d+)\/file$/;
+export function classifyImageSrc(src, origin = globalThis.location?.origin) {
   const s = String(src || "").trim();
   if (/^data:image\//i.test(s)) return "data";
-  if (/^blob:/i.test(s)) return "blob";
-  if (/^\/api\//.test(s)) return "app";
   if (/^file:/i.test(s) || /^[a-z]:[\\/]/i.test(s) || s.startsWith("\\\\")) return "file";
-  if (/^https?:/i.test(s)) return "web";
+  if (/^(?:https?:|blob:|\/)/i.test(s)) {
+    try {
+      if (!origin && s.startsWith("/")) return ATTACHMENT_PATH.test(s.split(/[?#]/, 1)[0]) ? "app" : "web";
+      const url = new URL(s, origin);
+      if (url.protocol === "blob:") return !origin || url.origin === origin ? "blob" : "web";
+      if (url.origin === origin && ATTACHMENT_PATH.test(url.pathname)) return "app";
+      return "web";
+    } catch { return "other"; }
+  }
   return "other";
 }
 
@@ -220,26 +228,37 @@ function mergeLines(lines) {
   return runsToLines(merged)[0] || [];
 }
 
+function tableItems(table) {
+  return [{ k: "table", block: table }, ...(table.pictures || []).map(image => ({
+    k: "p", level: 0, cellPicture: image.src,
+    lines: [[{ ...baseStyle(), text: columnName(image.col) + (image.row + 1) + " · " }, { image }]],
+  }))];
+}
+
 function walkDocument(body, doc, rules) {
   const st = {
     rules,
     items: [],
     images: new Map(),
     truncated: false,
+    remember(image) {
+      if (st.images.has(image.src)) return true;
+      if (st.images.size >= DOC_LIMITS.images) { st.skippedImages = (st.skippedImages || 0) + 1; return false; }
+      st.images.set(image.src, image);
+      return true;
+    },
     image(node) {
       const css = styleOf(node, rules);
       const num = (v) => (v ? parseFloat(v) || 0 : 0);
       const w = num(node.attrs.width) || num(css.width);
       const h = num(node.attrs.height) || num(css.height);
       const src = (node.attrs.src || "").trim();
-      const tag = tagFromImage(node.attrs.alt || node.attrs.title, (w && w <= 32) || (h && h <= 32) || (!w && !h));
+      const attachment = Boolean(node.attrs["data-file"]);
+      const tag = !attachment ? tagFromImage(node.attrs.alt || node.attrs.title, (w && w <= 32) || (h && h <= 32) || (!w && !h)) : null;
       if (tag !== null) return { tag };
-      if (!src || (w && w <= 2) || (h && h <= 2)) return null;
-      if (!st.images.has(src)) {
-        if (st.images.size >= DOC_LIMITS.images) { st.skippedImages = (st.skippedImages || 0) + 1; return null; }
-        st.images.set(src, { src, alt: node.attrs.alt || "" });
-      }
-      return { image: st.images.get(src) };
+      if (!src || (!attachment && ((w && w <= 2) || (h && h <= 2)))) return null;
+      const image = { src, alt: node.attrs.alt || "", width: node.attrs["data-w"] };
+      return st.remember(image) ? { image } : null;
     },
   };
   const push = (item) => {
@@ -345,7 +364,6 @@ function walkDocument(body, doc, rules) {
   function flushLoose(loose, ctx) {
     if (!loose.length) return;
     const nodes = loose.splice(0);
-    if (!nodes.some((n) => (n.text !== undefined ? /[^\s ]/.test(n.text) : n.tag === "img" || n.tag === "br" || textOf(n).trim()))) return;
     emitLeaf({ tag: "div", attrs: {}, children: nodes, parent: null }, ctx);
   }
 
@@ -368,7 +386,11 @@ function walkDocument(body, doc, rules) {
       return;
     }
     const block = tableFromNode(node, rules);
-    if (block.rows.length) push({ k: "table", block });
+    if (block.rows.length) {
+      for (const picture of block.pictures || []) st.remember(picture);
+      st.skippedImages = (st.skippedImages || 0) + (block.skippedPictures || 0);
+      tableItems(block).forEach(push);
+    }
   }
 
   return { st, walkChildren, emitTable };
@@ -456,7 +478,7 @@ function listBlocks(group, format, refs, eol) {
   let rootOrdered = null;
   for (const item of group) {
     const text = lineText(item, format, refs);
-    if (!text && item.mark === null) continue;
+    if (!text && item.mark === null && !item.lines.some(line => line.some(run => run.image))) continue;
     const depth = Math.max(0, Math.min(item.depth - shift, prev + 1, DOC_LIMITS.level));
     const ordered = item.ordered;
     if (depth === 0 && rootOrdered !== null && rootOrdered !== ordered) { // a different list type starts a new block
@@ -481,7 +503,7 @@ function listBlocks(group, format, refs, eol) {
  * Document block -> note markdown. `format: false` keeps the structure (paragraphs, lists, headings, to-dos, pictures) but
  * drops bold / color / size / links. `refs`: image src -> stored `files/...` path (images without one are left out).
  */
-export function docToMarkdown(block, { format = true, refs = new Map(), eol = "\n" } = {}) {
+export function docToMarkdown(block, { format = true, refs = new Map(), eol = "\n", tableSource } = {}) {
   const out = [];
   let group = [];
   const flush = () => { out.push(...listBlocks(group, format, refs, eol)); group = []; };
@@ -489,6 +511,7 @@ export function docToMarkdown(block, { format = true, refs = new Map(), eol = "\
     if (item.k === "li") { group.push(item); continue; }
     flush();
     if (item.k === "p") {
+      if (item.cellPicture && !refs.has(item.cellPicture)) continue;
       const text = lineText(item, format, refs);
       if (text) out.push("  ".repeat(item.level) + escapeLineStart(text));
     } else if (item.k === "h") {
@@ -502,7 +525,7 @@ export function docToMarkdown(block, { format = true, refs = new Map(), eol = "\
     } else if (item.k === "raw") {
       out.push(item.src.replace(/\r\n?|\n/g, eol).replace(/\s+$/, ""));
     } else if (item.k === "table") {
-      out.push(tableBlockToSource(item.block, { format, eol }));
+      out.push(tableSource?.(item.block, format) ?? tableBlockToSource(item.block, { format, eol }));
     }
   }
   flush();
@@ -551,16 +574,22 @@ export function describeDoc(block, storedImages = block.images.length) {
 }
 
 /** Notes about what could not be taken over. `failed`: counts from the picture step. */
-export function docNotes(block, failed = {}) {
+export function docNotes(block, failed = {}, refs = new Map(), richTables = new Map()) {
   const notes = [];
+  const cells = block.items.filter(item => item.cellPicture && refs.has(item.cellPicture)).length;
+  if (cells) notes.push("셀 안 그림 " + cells + "개는 붙인 표의 셀 주소와 함께 표 아래에 놓았어요.");
   if (failed.file) notes.push("그림 " + failed.file + "개는 내 컴퓨터의 파일 경로라 브라우저가 읽을 수 없어요. 원노트에서 그림만 따로 복사해 붙이면 들어가요");
   if (failed.web) notes.push("그림 " + failed.web + "개는 인터넷 주소라 가져오지 않았어요 (외부 접속 금지)");
   if (failed.unsupported) notes.push("그림 " + failed.unsupported + "개는 지원하지 않는 형식(EMF·SVG 등)이에요");
   if (failed.big) notes.push("그림 " + failed.big + "개는 " + Math.round(DOC_LIMITS.imageBytes / 1048576) + "MB가 넘어 건너뛰었어요");
   if (failed.error) notes.push("그림 " + failed.error + "개는 저장하지 못했어요");
+  if (failed.other) notes.push("그림 " + failed.other + "개는 클립보드에서 원본을 읽을 수 없어요");
   if (block.skippedImages) notes.push("그림은 " + DOC_LIMITS.images + "개까지만 가져와요 (" + block.skippedImages + "개 건너뜀)");
   if (block.truncated) notes.push("내용이 많아 앞쪽 " + DOC_LIMITS.items.toLocaleString("ko-KR") + "줄만 붙였어요");
-  for (const item of block.items) if (item.k === "table") notes.push(...pasteNotes(item.block));
+  for (const item of block.items) if (item.k === "table") {
+    const rich = richTables.get(item.block);
+    notes.push(...pasteNotes(rich?.notesBlock || item.block, { preserveMerges: !!rich?.excelSource, notePictures: true }));
+  }
   return [...new Set(notes)].slice(0, 4);
 }
 
@@ -568,7 +597,7 @@ export function docNotes(block, failed = {}) {
  * Clipboard -> what to paste: `{ kind: "table", block, via }`, `{ kind: "doc", block }` or null (plain text paste).
  * Order: a sheet (only a table) > a document (anything richer than one plain line) > tab separated text.
  */
-export function planPaste({ html = "", text = "", keepSingleExcelCell = false }) {
+export function planPaste({ html = "", text = "", keepSingleExcelCell = false, notePictures = false }) {
   let block = null;
   if (html.trim()) {
     try {
@@ -578,7 +607,16 @@ export function planPaste({ html = "", text = "", keepSingleExcelCell = false })
       block = null; // hostile / absurdly nested HTML: the plain text is still pasted
     }
   }
-  if (block?.type === "table" && block.rows.length) return { kind: "table", block, via: "html" };
+  if (block?.type === "table" && block.rows.length) {
+    if (notePictures && block.pictures?.length) {
+      const doc = { type: "doc", items: tableItems(block), source: block.excel ? "Excel" : "",
+        images: [...new Map(block.pictures.map(image => [image.src, image])).values()],
+        hasFormat: !!block.excel || block.hasFormat, skippedImages: block.skippedPictures };
+      doc.stats = docStats(doc);
+      return { kind: "doc", block: doc };
+    }
+    return { kind: "table", block, via: "html" };
+  }
   if (block?.type === "doc" && (block.items.length || block.images.length)) {
     if (!isPlainLine(block) || (block.hasExcelOverflow && !text)) return { kind: "doc", block };
   }
