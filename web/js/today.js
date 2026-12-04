@@ -34,6 +34,14 @@ function stalledPanel(data, filter, onFilter) {
   const info = data.evaluations_stalled || { total: 0, levels: {}, limit: 0 };
   const items = data.evaluations || [];
   const shown = filter === "severe" ? items.filter((item) => item.warn === 2) : items;
+  if (!info.total) {  // nothing stalled: one line instead of a card that pushes the journal down (V-061)
+    const line = el("section", "stall-line");
+    line.setAttribute("aria-label", "밀린 평가 단계");
+    const board = el("a", "quiet", "평가 현황판");
+    board.href = "#/evaluations";
+    line.append(svg("check", "i s"), el("b", "", "밀린 단계 없음"), board);
+    return line;
+  }
   const section = el("section", "panel stall");
   section.setAttribute("aria-label", "밀린 평가 단계");
   const counts = el("span", "stall-counts");

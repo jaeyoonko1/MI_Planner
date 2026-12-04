@@ -405,6 +405,11 @@ td[data-id]:hover { background: color-mix(in srgb, var(--stage, var(--blue)) 24%
 .eb-mos { color: var(--sel-fg); }
 
 .stall-host { margin-bottom: var(--gap); }
+.stall-line { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 12px; color: var(--muted); font-size: 12px; }
+.stall-line b { font-weight: 650; color: var(--text-2); }
+.stall-line .i { width: 14px; height: 14px; color: var(--green, var(--muted)); }
+.stall-line a { margin-left: auto; color: var(--muted); font-size: 12px; text-decoration: none; }
+.stall-line a:hover, .stall-line a:focus-visible { color: var(--text); text-decoration: underline; }
 .stall .panel-head h2 svg { color: var(--warn-fg); }
 .stall-counts { display: inline-flex; gap: 6px; flex-wrap: wrap; }
 .stall-counts b { padding: 1px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 650; }
