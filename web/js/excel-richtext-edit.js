@@ -37,7 +37,7 @@ function sliceRuns(runs, start, end) {
   return result;
 }
 
-function toLines(runs) {
+function toLines(runs, merge = true) {
   const lines = [[]];
   for (const run of runs) {
     run.text.split("\n").forEach((text, index) => {
@@ -46,7 +46,7 @@ function toLines(runs) {
       const line = lines.at(-1);
       const prev = line.at(-1);
       // Keep additional metadata from versions supported by the owning reader.
-      if (prev && Object.keys(prev).length === 2 && Object.keys(run).length === 2
+      if (merge && prev && Object.keys(prev).length === 2 && Object.keys(run).length === 2
           && sameExcelTextStyles(prev.styles, run.styles)) prev.text += text;
       else line.push({ ...run, text });
     });
@@ -140,6 +140,34 @@ export function replaceCharacters(cell, start, end, text, { inherit = true } = {
   if (cell.richText) next.richText = toLines([...prefix, { ...target, text, styles: target?.styles ?? {} },
     ...sliceRuns(runs, end, cell.displayText.length)]);
   return next;
+}
+
+// Literal matching provides sorted, disjoint offsets in the original text.
+export function replaceCharacterMatches(cell, matches, replacement) {
+  const runs = runsOf(cell), edited = [];
+  let index = 0, offset = 0, consumed = 0;
+  function consume(end, keep) {
+    let first;
+    while (consumed < end) {
+      const run = runs[index];
+      const next = Math.min(end, offset + run.text.length);
+      if (next > consumed) {
+        first ??= run;
+        if (keep) edited.push({ ...run, text: run.text.slice(consumed - offset, next - offset) });
+      }
+      consumed = next;
+      if (consumed === offset + run.text.length) { index++; offset = consumed; }
+    }
+    return first;
+  }
+  for (const match of matches) {
+    consume(match.index, true);
+    const unchanged = match[0] === replacement;
+    const first = consume(match.index + match[0].length, unchanged);
+    if (!unchanged && replacement) edited.push({ ...first, text: replacement });
+  }
+  consume(cell.displayText.length, true);
+  return toLines(edited, false);
 }
 
 // Host owns document history, persistence and error reporting. Each mount owns only its draft.

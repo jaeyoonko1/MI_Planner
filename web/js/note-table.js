@@ -1260,5 +1260,8 @@ export function bindNoteTables(editor, changed, excel) {
     if (index >= 0) undoStack.splice(index, 1);
   }
 
-  return { refresh, refreshViews, insert, pasteBlock, remember, forget, destroy: () => { disposed = true; chartView?.destroy(); excelLayout.disconnect(); } };
+  return { refresh, refreshViews, insert, pasteBlock, remember, forget, destroy: () => {
+    disposed = true; chartView?.destroy(); excelLayout.disconnect();
+    for (const block of editor.querySelectorAll('[data-excel-id]')) block._excelQueryCleanup?.();
+  } };
 }

@@ -539,6 +539,7 @@ function paint() {
       content: t.note || "",
       revision: t.note_revision,
       draftKey: `memo:${id}`,
+      tableViewKey: t.issue_uid ? `issue:${t.issue_uid}` : undefined,
       loadLatest: async () => {
         const task = await api.getTodo(id);
         return { content: task.note || "", revision: task.note_revision };

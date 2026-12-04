@@ -1,0 +1,33 @@
+export async function runPanelChecks(fixture) {
+ const results=[];
+ const tick=()=>new Promise(r=>setTimeout(r,15));
+ const el=s=>document.querySelector(s);
+ const b=text=>Array.from(document.querySelectorAll("dialog button")).find(b=>b.textContent===text);
+ const click=async(text)=>{b(text).click();await tick();};
+ const assert=(name,ok)=>{if(!ok)throw Error(name);results.push(name);};
+ fixture.open("search");
+ const inputs=document.querySelectorAll("dialog input");
+ inputs[0].value="가나";inputs[1].value="새 값";
+ await click("미리보기");
+ await click("다음"); assert("next across hidden row",fixture.context.lastRevealed.rowId==="r3");
+ await click("이전"); assert("previous",fixture.context.lastRevealed.rowId==="r1");
+ await click("2개 모두 바꾸기");assert("single commit",fixture.history()===1 && !el("dialog"));
+ document.querySelector("#undo").click();assert("undo",el("tbody").textContent.includes("가나다"));
+ document.querySelector("#redo").click();assert("redo",el("tbody").textContent.includes("새 값다"));
+ fixture.open("go");const addr=el("dialog input");addr.value="A3";
+ await click("대상 확인");assert("hidden go empty",el("output").textContent.includes("0개"));
+ addr.value="A4";await click("대상 확인");await click("1개 선택");assert("go to ID",fixture.context.getState().targets[0].rowId==="r3");
+ fixture.open("search");const first=el("dialog input");first.value="새 값다";
+ first.dispatchEvent(new CompositionEvent("compositionstart",{bubbles:true}));
+ first.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true,isComposing:true}));
+ assert("IME enter suppressed",!el("dialog li"));first.dispatchEvent(new CompositionEvent("compositionend",{bubbles:true}));
+ first.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));await tick();
+ assert("keyboard preview",!!el("dialog li"));fixture.context.conflict=true;
+ await click("2개 모두 바꾸기");assert("commit conflict keeps draft",!!el("dialog") && first.value==="새 값다" && fixture.history()===1);
+ fixture.context.conflict=false;await click("닫기");assert("focus restored",document.activeElement===el("#open"));
+ fixture.open("filter");el("dialog input[type=checkbox]").checked=false;await click("기준 추가");
+ el(".query-criteria input").value="결과 없음";await click("미리보기");
+ assert("empty projection preview",el("output").textContent.includes("표시 0행"));await click("보기 적용");
+ assert("filter retains source and clears targets",!el("tbody tr")&&fixture.context.getState().markdown.includes("숨김")&&fixture.context.getState().targets.length===0&&fixture.history()===1);
+ return results;
+}

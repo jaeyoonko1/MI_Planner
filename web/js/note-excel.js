@@ -1,6 +1,6 @@
 import {
   clearExcelRange, copyExcelRange, editExcelCellInput, EXCEL_RANGE_TYPE, fillExcelRange,
-  pasteCopiedExcelRange, pasteExcelRange, pasteExcelTextRange, readExcelTable, replaceExcelTable, resizeExcelAxis, sortExcelRows,
+  pasteCopiedExcelRange, pasteExcelRange, pasteExcelTextRange, readExcelTable, replaceExcelTable, reorderExcelRows, resizeExcelAxis, sortExcelRows,
 } from "./excel-table-block.js";
 import { registerContext } from "./contextmenu.js";
 import { mdToHtml } from "./mdconv.js";
@@ -24,6 +24,9 @@ import { openRichTextEditor } from './excel-richtext-edit.js';
 import { excelEditableTextCell, replaceExcelDisplay } from './excel-number-presentation.js';
 import { openExcelNumberPanel } from './excel-number-panel.js';
 import { excelNumberDisplayOptions } from './excel-number-context.js';
+import { openExcelQueryPanel } from './excel-table-query-panel.js';
+import { queryView } from './excel-table-query.js';
+import { excelQueryStore, isExcelQueryMetadata, revealExcelQueryBody } from './excel-query-state.js';
 
 let copiedCharacterFormat;
 
@@ -135,7 +138,7 @@ function measureColumnWidths(grid, { c0, c1 }) {
   return widths;
 }
 
-export function mountNoteExcel(block, { documentMarkdown, changed, commitDocument, documentHistory, ribbonHost, extensions = {} }) {
+export function mountNoteExcel(block, { documentMarkdown, changed, commitDocument, documentHistory, ribbonHost, viewKey, extensions = {} }) {
   const commands = { formula: openExcelFormulaPanel, chart: openNoteExcelChart,
     'conditional-format': openExcelConditional, 'cell-styles': openExcelCellStyles, 'number-format': openExcelNumberPanel, ...extensions };
   const id = block.dataset.excelId;
@@ -150,6 +153,11 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
   let selection;
   let painted = new Set();
   let ribbon;
+  let explicitTargets = null;
+  let selectionInvalid = false;
+  let projectionSignature, projection, appliedProjection;
+  let clearQueryReveal = () => {};
+  const views = excelQueryStore(viewKey, message => toast(message, { error: true }));
   let documentRoot = block.closest('.note-layout') ?? block.parentElement;
   const currentBlock = () => documentRoot.querySelector(`[data-excel-id="${CSS.escape(id)}"]`);
 
@@ -162,6 +170,7 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
   }
   const cellAt = (table, [row, column]) => table.rows.find(item => item.id === row).cells[table.columns.indexOf(column)];
   function select(cell, focus = true, start = cell) {
+    explicitTargets = null; selectionInvalid = false;
     if (active && active !== cell) active.tabIndex = -1;
     active = cell;
     anchor = start;
@@ -172,6 +181,25 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
   }
 
   function paintSelection() {
+    if (selectionInvalid || !active) {
+      for (const cell of painted) { delete cell.dataset.edge; cell.removeAttribute('aria-selected'); }
+      painted = new Set();
+      selection = active ? cellBounds(active) : null;
+      return;
+    }
+    if (explicitTargets) {
+      const ids = new Set(explicitTargets.map(item => item.rowId + '/' + item.columnId));
+      const cells = [...grid().querySelectorAll('td')].filter(cell => ids.has(location(cell).join('/')));
+      for (const cell of painted) if (!cells.includes(cell)) { delete cell.dataset.edge; cell.removeAttribute('aria-selected'); }
+      for (const cell of cells) { cell.setAttribute('aria-selected', 'true'); cell.dataset.edge = 'tblr'; }
+      painted = new Set(cells);
+      if (cells.length) {
+        const boxes = cells.map(cellBounds);
+        selection = { r0: Math.min(...boxes.map(b => b.r0)), c0: Math.min(...boxes.map(b => b.c0)),
+          r1: Math.max(...boxes.map(b => b.r1)), c1: Math.max(...boxes.map(b => b.c1)) };
+      }
+      return;
+    }
     const first = cellBounds(anchor);
     const last = cellBounds(active);
     selection = normalizeRange([first.r0, first.c0], [last.r0, last.c0]);
@@ -260,6 +288,9 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
   function editStructure({ axis, side }) {
     const table = readExcelTable(documentMarkdown(), id);
     if (!table || field) return;
+    if (!completeSelection(getState())) {
+      toast('보이는 연속 범위에서만 행이나 열을 바꿀 수 있어요.'); return;
+    }
     const byRow = axis === "row";
     const { r0, r1, c0, c1 } = selection;
     const first = byRow ? r0 : c0;
@@ -506,20 +537,150 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
   grid().setAttribute("role", "grid");
   grid().setAttribute("aria-multiselectable", "true");
   select(grid().querySelector("td"), false);
+  const viewNotice = document.createElement('div'); viewNotice.className = 'excel-query-notice';
+  viewNotice.contentEditable = 'false'; viewNotice.hidden = true;
+  const viewMessage = document.createElement('span'), resetView = document.createElement('button');
+  resetView.type = 'button'; resetView.textContent = '필터 초기화';
+  resetView.addEventListener('click', event => {
+    event.stopPropagation(); views.set(id, { header: true, filters: [] }); projectionSignature = null;
+    applyProjection(); ribbon?.update();
+  });
+  viewNotice.append(viewMessage, resetView); block.append(viewNotice);
+  function projected(markdown, table) {
+    const view = views.get(id), signature = markdown + '\0' + JSON.stringify(view);
+    if (signature !== projectionSignature) {
+      projection = queryView({ markdown, tableId: id, hiddenRowIds: [], hiddenColumnIds: [] }, view);
+      projectionSignature = signature;
+    }
+    return projection;
+  }
+  function applyProjection() {
+    if (!block.isConnected || field) return;
+    if (!block.hasAttribute('data-excel-visible')) { viewNotice.hidden = true; return; }
+    const markdown = documentMarkdown(), table = readExcelTable(markdown, id);
+    if (!table) return;
+    const view = projected(markdown, table), rows = new Set(view.visibleRowIds), columns = new Set(view.visibleColumnIds);
+    if (appliedProjection && JSON.stringify(appliedProjection) !== JSON.stringify([view.visibleRowIds, view.visibleColumnIds])) {
+      selectionInvalid = true; explicitTargets = [];
+    }
+    appliedProjection = [view.visibleRowIds, view.visibleColumnIds];
+    for (const [r, row] of [...grid().rows].entries()) {
+      row.hidden = !rows.has(table.rows[r]?.id);
+      for (const cell of row.cells) cell.hidden = !columns.has(cell.dataset.excelColumn);
+    }
+    viewNotice.hidden = !view.projected;
+    viewMessage.textContent = `${view.visibleRowIds.length}/${table.rows.length}행 표시 · 필터 제외 ${view.filteredRowIds.length}행`;
+    if (active && !active.isConnected) {
+      const rebound = grid().querySelector(selectorFor(location(active)));
+      if (rebound && rows.has(rebound.dataset.excelRow) && columns.has(rebound.dataset.excelColumn)) {
+        const start = anchor && grid().querySelector(selectorFor(location(anchor)));
+        const previousTargets = explicitTargets, wasInvalid = selectionInvalid;
+        select(rebound, false, start ?? rebound);
+        explicitTargets = previousTargets; selectionInvalid = wasInvalid;
+      }
+    }
+    if (!active || !active.isConnected || !rows.has(active.dataset.excelRow) || !columns.has(active.dataset.excelColumn)) {
+      const previous = active ? cellBounds(active) : { r0: 0, c0: 0 };
+      const candidates = [...grid().querySelectorAll('td')].filter(cell => rows.has(cell.dataset.excelRow) && columns.has(cell.dataset.excelColumn));
+      candidates.sort((a, b) => Math.abs(cellBounds(a).r0 - previous.r0) + Math.abs(cellBounds(a).c0 - previous.c0)
+        - Math.abs(cellBounds(b).r0 - previous.r0) - Math.abs(cellBounds(b).c0 - previous.c0));
+      const hadFocus = active === document.activeElement;
+      if (candidates[0]) select(candidates[0], hadFocus);
+      else { active = null; anchor = null; }
+      selectionInvalid = true; explicitTargets = []; paintSelection();
+    }
+    paintSelection();
+  }
   const getState = () => {
     if (!block.isConnected) return null;
     const markdown = documentMarkdown();
     const table = readExcelTable(markdown, id);
-    if (!table || !active || !block.isConnected) return null;
-    const cell = cellAt(table, location(active));
+    if (!table || !block.isConnected) return null;
+    const view = projected(markdown, table);
+    const validActive = active && view.visibleRowIds.includes(active.dataset.excelRow) && view.visibleColumnIds.includes(active.dataset.excelColumn);
+    const cell = validActive ? cellAt(table, location(active)) : null;
+    const targets = !selectionInvalid && validActive ? (explicitTargets ?? [...grid().querySelectorAll('td')]
+      .filter(cell => view.visibleRowIds.includes(cell.dataset.excelRow) && view.visibleColumnIds.includes(cell.dataset.excelColumn)
+        && intersects(selection, cellBounds(cell)))
+      .map(cell => ({ rowId: cell.dataset.excelRow, columnId: cell.dataset.excelColumn }))) : [];
     const inputValue = cell?.formula ? excelFormulaSource(table, cell.formula)
       : cell?.value?.raw ?? cell?.displayText ?? '';
-    return { markdown, table, tableId: id, rowId: active.dataset.excelRow, columnId: active.dataset.excelColumn,
+    return { markdown, table, tableId: id, rowId: validActive ? active.dataset.excelRow : null, columnId: validActive ? active.dataset.excelColumn : null,
       displayOptions: excelNumberDisplayOptions(markdown, id),
-      range: { ...selection }, cell, inputValue, editing: !!field, richEditing: !!richEditor,
+      range: selectionInvalid ? null : { ...selection }, targets, noSelection: !targets.length, ...view,
+      hiddenRowIds: [], hiddenColumnIds: [], isQueryMetadata: entry => isExcelQueryMetadata(markdown, entry),
+      cell, inputValue, editing: !!field, richEditing: !!richEditor,
       characterStyles: richEditor?.copyFormat(), composing };
   };
+  function completeSelection(state) {
+    if (!state?.range || state.noSelection) return false;
+    const ids = new Set(state.targets.map(item => item.rowId + '/' + item.columnId));
+    return [...grid().querySelectorAll('td')].filter(cell => intersects(state.range, cellBounds(cell)))
+      .every(cell => ids.has(location(cell).join('/')));
+  }
+  function changesHiddenCells(before, after, view) {
+    for (const row of before.rows) for (const columnId of before.columns) {
+      if (view.visibleRowIds.includes(row.id) && view.visibleColumnIds.includes(columnId)) continue;
+      const next = after.rows.find(item => item.id === row.id);
+      const c = after.columns.indexOf(columnId);
+      if (!next || c < 0 || JSON.stringify(row.cells[before.columns.indexOf(columnId)]) !== JSON.stringify(next.cells[c])) return true;
+    }
+    return false;
+  }
+  function clearTargets(state) {
+    let table = state.table;
+    for (const target of state.targets) {
+      const cell = grid().querySelector(selectorFor([target.rowId, target.columnId]));
+      table = cell && table && clearExcelRange(table, cellBounds(cell));
+    }
+    return { table };
+  }
+  function queryContext() {
+    return { getState, getView: () => views.get(id),
+      setView: (tableId, view) => {
+        if (tableId !== id) throw new Error('표가 바뀌었어요. 다시 여세요.');
+        views.set(id, view); projectionSignature = null; applyProjection(); ribbon?.update();
+      },
+      focus: () => active?.focus(),
+      selectTargets: hits => {
+        const state = getState();
+        const cells = hits.map(hit => grid().querySelector(selectorFor([hit.rowId, hit.columnId])));
+        if (!state || !cells.length || cells.some(cell => !cell || cell.hidden || cell.parentElement.hidden)) throw new Error('보이는 대상을 다시 확인하세요.');
+        select(cells[0], false); explicitTargets = hits.map(({ rowId, columnId }) => ({ rowId, columnId })); paintSelection(); ribbon?.update();
+      },
+      clearReveal: () => clearQueryReveal(),
+      revealTarget: (hit, { keepSelection = false } = {}) => {
+        clearQueryReveal();
+        if (hit.rowId && hit.columnId) {
+          const target = grid().querySelector(selectorFor([hit.rowId, hit.columnId]));
+          if (!target || target.hidden || target.parentElement.hidden) throw new Error('표시 대상을 다시 확인하세요.');
+          if (keepSelection) {
+            target.classList.add('excel-query-hit');
+            clearQueryReveal = () => target.classList.remove('excel-query-hit');
+          } else {
+            select(target, false); selectionInvalid = true; explicitTargets = []; paintSelection();
+            ribbon?.update();
+          }
+          target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        } else clearQueryReveal = revealExcelQueryBody(block.closest('.note-layout') ?? block.parentElement, documentMarkdown(), hit);
+      },
+      commit: (next, options) => {
+        const state = getState();
+        if (!state || state.markdown !== options.expected) return false;
+        const after = readExcelTable(next, id);
+        if (!after) return false;
+        const reordered = options.label === '다중 기준 정렬' && reorderExcelRows(state.table, after.rows.map(row => row.id));
+        if (reordered ? JSON.stringify(reordered) !== JSON.stringify(after) : changesHiddenCells(state.table, after, state)) return false;
+        return !!commitDocument?.(next, { ...options,
+          location: state.rowId ? { tableId: id, rowId: state.rowId, columnId: state.columnId } : undefined });
+      },
+    };
+  }
   function commitTable(result) {
+    const state = getState();
+    if (state && result?.table && changesHiddenCells(state.table, result.table, state)) {
+      toast('숨은 셀에 영향을 주는 작업은 적용하지 않았어요. 필터나 선택을 확인하세요.', { error: true }); return false;
+    }
     if (!result?.table) {
       toast(result?.error === 'content' ? '다른 셀에 값이 있어 병합하지 않았어요. 값을 옮긴 뒤 다시 시도하세요.'
         : result?.error === 'destination' ? '선택 범위 아래 셀에 값이 있어 합계를 넣지 않았어요. 빈 셀을 확보하세요.'
@@ -535,6 +696,7 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
   }
   function execute(command, value) {
     if (composing) return;
+    applyProjection(); ribbon?.update();
     if (command === 'character-edit') { editCharacters(active); return; }
     if (richEditor) {
       if (command === 'undo' || command === 'redo') { richEditor[command](); return; }
@@ -565,6 +727,13 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
     const state = getState();
     if (!state || field) return;
     const { table, range, cell } = state;
+    if (command === 'query') { openExcelQueryPanel(queryContext(), value); return; }
+    if (state.noSelection && !['undo', 'redo', 'duplicate-bundle'].includes(command)) {
+      toast('편집 대상이 없어요. 보이는 셀을 다시 선택하세요.'); return;
+    }
+    if (!completeSelection(state) && ['fill', 'merge', 'structure', 'aggregate', 'cell-styles', 'chart', 'conditional-format', 'copy', 'cut', 'paste', 'paste-plain'].includes(command)) {
+      toast('이 명령은 보이는 연속 범위에서 사용하세요. 숨은 셀이나 비연속 선택을 포함해 범위를 넓히지 않았어요.'); return;
+    }
     if (['copy', 'cut', 'paste', 'paste-plain'].includes(command)) { clipboardCommand(command, state); return; }
     if (command === 'duplicate-bundle') {
       const copy = copyExcelBundle(state.markdown, id);
@@ -594,7 +763,7 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
     let result;
     if (command === 'aggregate') result = aggregateExcelRange(table, range, value, crypto.randomUUID());
     else if (command === 'fill') result = fillExcelRange(table, range, value);
-    else if (command === 'clear') result = { table: clearExcelRange(table, range) };
+    else if (command === 'clear') result = clearTargets(state);
     else if (command === 'merge') result = mergeExcelRange(table, range, value);
     else if (command === 'size') {
       if (value.axis === 'column') {
@@ -616,7 +785,13 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
         patch.border = null;
       } else if (command === 'indent') patch = { 'padding-left': `${Math.max(0, Math.min(200, (parseFloat(cell?.styles?.['padding-left']) || 0) + value * 12))}px` };
       else patch = command === 'clear-format' ? {} : { [command]: value };
-      result = formatExcelRange(table, range, patch, { clear: command === 'clear-format' });
+      let next = table;
+      for (const target of state.targets) {
+        const cell = grid().querySelector(selectorFor([target.rowId, target.columnId]));
+        next = cell && formatExcelRange(next, cellBounds(cell), patch, { clear: command === 'clear-format' }).table;
+        if (!next) break;
+      }
+      result = { table: next };
     }
     commitTable(result);
   }
@@ -624,7 +799,8 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
     const current = () => {
       const now = getState();
       return now && block.dataset.excelActive && now.markdown === state.markdown && now.rowId === state.rowId
-        && now.columnId === state.columnId && JSON.stringify(now.range) === JSON.stringify(state.range);
+        && now.columnId === state.columnId && JSON.stringify(now.range) === JSON.stringify(state.range)
+        && JSON.stringify(now.targets) === JSON.stringify(state.targets);
     };
     try {
       if (command === 'copy' || command === 'cut') {
@@ -660,7 +836,8 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
     leave: target => { if (richEditor && !field?.contains(target)) richEditor.finish(true, false); },
     extensionReason: command => Object.hasOwn(commands, command) ? '' : '해당 전용 기능은 아직 연결되지 않았어요. 지원 완료로 처리하지 않아요.' }, ribbonHost);
   block._excelExecute = execute;
-  block._excelRibbonUpdate = ribbon.update;
+  block._excelRibbonUpdate = () => { applyProjection(); ribbon.update(); };
+  block._excelQueryCleanup = () => clearQueryReveal();
   block._tableHistory = {
     editing: () => !!field,
     canUndo: () => undo.length > 0,
@@ -670,8 +847,8 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
   };
   registerContext(block, ({ target }) => {
     const cell = target.closest("td[data-excel-row]");
-    if (!cell || field || !block.hasAttribute("data-excel-visible")) return null;
-    if (!intersects(selection, cellBounds(cell))) select(cell);
+    if (!cell || cell.hidden || cell.parentElement.hidden || field || !block.hasAttribute("data-excel-visible")) return null;
+    if (selectionInvalid || !intersects(selection, cellBounds(cell))) select(cell);
     const groups = structureCommands.map(group => group.map(command => ({
       label: command.label, icon: command.icon, keys: "Alt+Shift+" + command.hint,
       danger: !command.side, run: () => editStructure(command),
@@ -688,7 +865,9 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
     return [[{ label: "열 너비 자동 맞춤", run: autoFitColumns }, sort], ...groups];
   });
   block.addEventListener("focusin", event => {
-    if (event.target !== active && event.target.matches("td[data-excel-row]")) select(event.target, false);
+    applyProjection();
+    if (event.target !== active && event.target.matches("td[data-excel-row]") && !event.target.hidden && !event.target.parentElement.hidden) select(event.target, false);
+    ribbon?.update();
   });
   block.addEventListener("pointerdown", resizeColumn);
   block.addEventListener('pointerdown', event => {
@@ -700,7 +879,9 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
   }, true);
   block.addEventListener("mousedown", event => {
     dragging = false;
+    applyProjection();
     const cell = event.target.closest("td[data-excel-row]");
+    if (cell && (cell.hidden || cell.parentElement.hidden)) return;
     if (richEditor && cell && field?.parentElement !== cell) {
       event.preventDefault();
       const position = location(cell);
@@ -736,6 +917,9 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
     if (field || !block.hasAttribute("data-excel-visible") || !event.target.closest("td[data-excel-row]")) return;
     event.preventDefault();
     event.stopPropagation();
+    if (!completeSelection(getState())) {
+      toast('클립보드를 바꾸지 않았어요. 보이는 연속 범위를 다시 선택하세요.'); return;
+    }
     if (!event.clipboardData) return;
     const cut = event.type === "cut";
     const table = readExcelTable(documentMarkdown(), id);
@@ -769,6 +953,8 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
     event.stopPropagation();
     event.preventDefault();
     if (field || !block.hasAttribute("data-excel-visible")) return;
+    const viewState = getState();
+    if (!viewState || viewState.noSelection) { toast('보이는 셀을 다시 선택한 뒤 붙여넣으세요.'); return; }
     const payload = event.clipboardData?.getData(EXCEL_RANGE_TYPE);
     const html = !payload && event.clipboardData?.getData("text/html");
     const plan = html && planPaste({ html, keepSingleExcelCell: true });
@@ -788,6 +974,9 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
     if (excel && result.table) {
       const applied = applyObservedExcelFormulas(result.table, plan.block, { r0: cell.parentElement.rowIndex, c0: Number(cell.dataset.excelX) });
       result.table = applied.table; notesBlock = applied.notesBlock;
+    }
+    if (result.table && changesHiddenCells(table, result.table, viewState)) {
+      toast('붙여넣기가 숨은 셀에 닿아 적용하지 않았어요. 필터나 붙일 범위를 확인하세요.', { error: true }); return;
     }
     const before = block.dataset.src;
     const after = result.table && replaceExcelTable(before, id, result.table);
@@ -809,9 +998,11 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
     if (values?.error === "merge") notes.push("기존 병합에 값이 겹쳐 이 범위는 값만 붙일 수 없어요.");
     else if (paste && !valuesSource) notes.push("표 크기 한도로 이 범위는 값만 붙일 수 없어요.");
     const entry = { before, after, position, range: true };
+    const pastedView = JSON.stringify(views.get(id));
     remember(entry);
     function isCurrent() {
       return block.isConnected && !field && undo.at(-1) === entry && block.dataset.src === entry.after
+        && JSON.stringify(views.get(id)) === pastedView
         && readExcelTable(documentMarkdown(), id);
     }
     showPasteChip({
@@ -859,11 +1050,18 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
     }
     const fill = mod && !event.shiftKey && (key === "d" || key === "r");
     if (mod && !fill) return;
+    const current = getState();
+    if (!current) { event.preventDefault(); toast('표 원문이 바뀌었어요. 현재 표를 다시 여세요.'); return; }
+    if (current?.noSelection && (fill || event.key === 'Delete' || event.key === 'F2' || event.key === 'Enter' || event.key.length === 1)) {
+      event.preventDefault(); toast('편집 대상이 비워졌어요. 보이는 셀을 다시 선택하세요.'); return;
+    }
     if (event.key === "F2" || event.key === "Enter") {
       event.preventDefault();
       edit(cell);
     } else if (fill || (event.key === "Delete" && !event.shiftKey)) {
       event.preventDefault();
+      if (!fill && current?.targets?.length) { commitTable(clearTargets(current)); return; }
+      if (!completeSelection(current)) { toast('숨은 셀을 포함한 비연속 범위에는 채우지 않았어요.'); return; }
       const table = readExcelTable(documentMarkdown(), id);
       const result = table && (fill ? fillExcelRange(table, selection, key === "d" ? "down" : "right")
         : { table: clearExcelRange(table, selection) });
@@ -893,10 +1091,13 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
     } else if (Object.hasOwn(directions, event.key)) {
       event.preventDefault();
       const [dx, dy] = directions[event.key];
-      const x = Number(cell.dataset.excelX) + dx * (dx > 0 ? cell.colSpan : 1);
-      const y = cell.parentElement.rowIndex + dy * (dy > 0 ? cell.rowSpan : 1);
+      const bounds = cellBounds(cell);
+      const x = dx > 0 ? current.sourceColumns.find(c => c > bounds.c1)
+        : dx < 0 ? current.sourceColumns.findLast(c => c < bounds.c0) : bounds.c0;
+      const y = dy > 0 ? current.sourceRows.find(r => r > bounds.r1)
+        : dy < 0 ? current.sourceRows.findLast(r => r < bounds.r0) : bounds.r0;
       const table = grid();
-      if (x < 0 || y < 0 || y >= table.rows.length) return;
+      if (x === undefined || y === undefined || y >= table.rows.length) return;
       const target = gridCellAt(table, y, x);
       if (target) select(target, true, event.shiftKey ? anchor : target);
     }

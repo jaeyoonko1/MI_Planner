@@ -843,3 +843,6 @@ mi-excel-table v1/v2의 기존 구조를 유지하고 richText run은 text/style
 
 ## V-055 숫자 표시와 문서 날짜 체계
 기존 엄격 표 필드/HTTP API/DB/이관은 변경하지 않는다. 별도 mi-excel-number-context v1은 tableId와 명시 dateSystem만 저장하며 기본은 미상이다. raw·수식·타입과 표시를 분리하고 저장·재열기·복제·삭제/Undo·검색 투영은 [V055-NUMBER-FORMAT](V055-NUMBER-FORMAT.md)의 계약을 따른다. 기존 옵션 없는 호출은 호환하고 제품의 날짜 옵션은 사용자 확인 값만 사용한다.
+
+## V-053 조회와 원문 범위
+원문 표·행·열·range는 canonical이며 queryView의 sourceRows/sourceColumns·visible ID 집합은 화면 투영일 뿐이다. 조회/보기 설정은 파일이나 DB/API에 쓰지 않는다. 기존 issue_uid(검증된 기본 페이지와 공유)·page_uid 및 tableId로 브라우저 로컬 mi.excel.query.v1 설정을 구분한다. 필터/머리글만 저장하고 손상 설정은 대상 없음으로 복구 경로를 제공한다. 원문 편집은 expected·revision과 명시 stableID로 기존 문서 큐에 한 번 확정하며 타입/수식 엔진·검색 보호 블록 계약을 유지한다. API/DB/마이그레이션·환경·배포·의존성 변경은 없다.

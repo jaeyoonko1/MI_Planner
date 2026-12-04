@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>표 조회 패널 합성 검증</title>
+<link rel="stylesheet" href="../css/theme.css">
+<link rel="stylesheet" href="../css/excel-query.css">
+<style>body{background:var(--bg);color:var(--text);font:14px var(--font);padding:2rem}td{padding:.4rem 1rem;border-bottom:1px solid var(--line)}</style>
+<h1>표 조회 패널 합성 검증</h1>
+<button id="open">표 조회와 편집</button> <button id="undo">되돌리기</button> <button id="redo">다시 실행</button>
+<table><tbody></tbody></table>
+<script type="module">
+import { openExcelQueryPanel } from "../js/excel-table-query-panel.js";
+import { queryView } from "../js/excel-table-query.js";
+import { serializeExcelTable,readExcelTable } from "../js/excel-table-block.js";
+const rows=[["항목","값"],["가나다","3"],["숨김","2"],["가나다","1"]].map((values,r)=>({
+  id:"r"+r,cells:values.map(text=>({displayText:text,value:null}))
+}));
+const runChecks=new URLSearchParams(location.search).has("checks");
+if (runChecks) {
+  sessionStorage.removeItem("query-document");
+  sessionStorage.removeItem("query-view");
+}
+let markdown=sessionStorage.getItem("query-document")??serializeExcelTable({version:1,id:"sample",columns:["name","value"],rows});
+let view=JSON.parse(sessionStorage.getItem("query-view")??"{}"), targets=[], past=[],future=[];
+const launch=document.querySelector("#open");
+const context={
+  getState:()=>({markdown,tableId:"sample",targets,hiddenRowIds:["r2"]}),
+  getView:()=>view,setView:(id,v)=>{view=v;sessionStorage.setItem("query-view",JSON.stringify(v));render();},
+  commit:(md,{expected})=>{
+    if(md===markdown || expected!==markdown || context.conflict)return false;
+    past.push(markdown);future=[];markdown=md;render();return true;
+  },
+  revealTarget:h=>{context.lastRevealed=h;},
+  selectTargets:items=>{targets=items;},
+  focus:()=>launch.focus()
+};
+function render() {
+  const projection=queryView(context.getState(),view);
+  targets=targets.filter(h=>projection.visibleRowIds.includes(h.rowId)&&projection.visibleColumnIds.includes(h.columnId));
+  const body=document.querySelector("tbody");body.replaceChildren();
+  for(const r of projection.sourceRows){
+    const tr=body.insertRow();
+    for(const c of projection.sourceColumns)tr.insertCell().textContent=readExcelTable(markdown,"sample").rows[r].cells[c]?.displayText??"";
+  }
+  sessionStorage.setItem("query-document",markdown);
+}
+launch.onclick=()=>openExcelQueryPanel(context);
+document.querySelector("#undo").onclick=()=>{if(past.length){future.push(markdown);markdown=past.pop();render();}};
+document.querySelector("#redo").onclick=()=>{if(future.length){past.push(markdown);markdown=future.pop();render();}};
+window.fixture={context,open:mode=>openExcelQueryPanel(context,mode),history:()=>past.length};
+render();
+if (runChecks) {
+  const report=document.createElement("pre");
+  document.body.append(report);
+  try {
+    const { runPanelChecks }=await import("./excel_query_panel_checks.mjs");
+    report.textContent=(await runPanelChecks(window.fixture)).join("\n");
+    report.dataset.result="pass";
+  } catch (error) {
+    report.textContent=error.message;
+    report.dataset.result="fail";
+    throw error;
+  }
+}
+</script>
+</html>

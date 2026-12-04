@@ -326,8 +326,10 @@ function withCellValue(cell, displayText, value) {
 }
 
 /** Edit a cell by stable IDs. A covered coordinate must be edited through its merge anchor. */
-export function editExcelCell(table, rowId, columnId, { displayText, value, formulaSource }) {
+export function editExcelCell(table, rowId, columnId, { displayText, value, formulaSource, richText }) {
   if (!isSupported(table) || typeof displayText !== "string" || !validValue(value)) return null;
+  if (richText !== undefined && (formulaSource !== undefined || !validRichText(richText)
+    || richText.map(line => line.map(run => run.text).join("")).join("\n") !== displayText)) return null;
   if (formulaSource !== undefined && (typeof formulaSource !== "string" || !formulaSource.startsWith("=")
     || formulaSource.length > MAX_EXCEL_FORMULA_LENGTH || displayText !== "" || value !== null)) return null;
   const y = table.rows.findIndex(row => row.id === rowId);
@@ -346,6 +348,7 @@ export function editExcelCell(table, rowId, columnId, { displayText, value, form
   const rows = [...table.rows];
   rows[y] = { ...row, cells: [...row.cells] };
   rows[y].cells[x] = withCellValue(cell, displayText, value);
+  if (richText !== undefined) rows[y].cells[x].richText = richText;
   if (formulaSource !== undefined) rows[y].cells[x].formula = bindExcelFormula(table, formulaSource);
   const edited = withRows(table, rows);
   return serializeExcelTable(edited) === null ? null : edited;

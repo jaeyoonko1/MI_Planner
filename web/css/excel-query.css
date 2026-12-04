@@ -1,0 +1,59 @@
+.excel-query-hit { outline: 2px solid var(--accent); outline-offset: 2px; }
+::highlight(excel-query-hit) { background-color: var(--sel-bg); color: var(--sel-fg); }
+.excel-query-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px; font-size: var(--fs-min); color: var(--muted); }
+.excel-query-notice[hidden] { display: none; }
+.excel-query-notice button { min-height: 28px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); color: var(--text); }
+.excel-query {
+  box-sizing: border-box;
+  width: min(43rem, calc(100vw - 2rem));
+  max-height: min(85vh, 52rem);
+  overflow: auto;
+  margin: auto;
+  padding: 1.25rem;
+  border: 1px solid var(--line-2);
+  border-radius: 14px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow-pop);
+  font: 14px/1.5 var(--font);
+}
+.excel-query::backdrop { background: var(--scrim); }
+.excel-query header, .excel-query nav, .excel-query footer, .excel-query .query-pager {
+  display: flex; align-items: center; flex-wrap: wrap; gap: .5rem;
+}
+.excel-query header { justify-content: space-between; }
+.excel-query h2 { margin: 0; font-size: 1.2rem; }
+.excel-query nav { margin: 1rem 0; padding-bottom: .875rem; border-bottom: 1px solid var(--line); }
+.excel-query section:first-of-type {
+  display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: .7rem;
+}
+.excel-query label { display: grid; gap: .25rem; min-width: 0; color: var(--text-2); }
+.excel-query label:has([type=checkbox]) { display: flex; align-items: center; gap: .5rem; }
+.excel-query :is(input,select,button) {
+  box-sizing: border-box; min-width: 0; max-width: 100%; min-height: 34px;
+  padding: .35rem .65rem; border: 1px solid var(--line-2); border-radius: 6px;
+  background: var(--panel-2); color: var(--text); font: inherit;
+}
+.excel-query input[type=checkbox] { min-height: auto; accent-color: var(--blue); }
+.excel-query button { cursor: pointer; }
+.excel-query button:hover { background: var(--hover); }
+.excel-query button[aria-pressed=true], .excel-query button[aria-current=true] {
+  background: var(--sel-bg); border-color: var(--sel-bd); color: var(--sel-fg);
+}
+.excel-query :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.excel-query button.primary { background: var(--blue-s); color: var(--on-blue); }
+.excel-query output { display: block; margin: .85rem 0; color: var(--text-2); }
+.excel-query ol, .excel-query section > p {
+  max-height: 13rem; overflow: auto; overflow-wrap: anywhere; background: var(--bg-2);
+  border-radius: 6px; margin: .5rem 0; padding: .45rem .65rem .45rem 2.75rem;
+}
+.excel-query li button { width: 100%; text-align: left; overflow-wrap: anywhere; white-space: pre-wrap; }
+.excel-query li + li { margin-top: .2rem; }
+.excel-query footer { justify-content: flex-end; }
+.excel-query .query-criteria { grid-column: 1 / -1; }
+.excel-query .query-criteria > div { display: flex; align-items: end; gap: .5rem; margin-bottom: .4rem; }
+.excel-query .query-criteria label { flex: 1; }
+@media(max-width: 540px) {
+  .excel-query section:first-of-type { grid-template-columns: minmax(0,1fr); }
+  .excel-query .query-criteria > div { flex-wrap: wrap; }
+}

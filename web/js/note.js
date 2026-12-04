@@ -70,6 +70,7 @@ function loadCss() {
   const charts = document.createElement('link'); charts.rel = 'stylesheet'; charts.href = '/css/note-excel-chart.css'; document.head.append(charts);
   const characters = document.createElement('link'); characters.rel = 'stylesheet'; characters.href = '/css/excel-richtext-edit.css'; document.head.append(characters);
   const numbers = document.createElement('link'); numbers.rel = 'stylesheet'; numbers.href = '/css/excel-number-panel.css'; document.head.append(numbers);
+  const query = document.createElement('link'); query.rel = 'stylesheet'; query.href = '/css/excel-query.css'; document.head.append(query);
 }
 
 /**
@@ -381,6 +382,7 @@ export function mountEditor(cfg) {
     commitDocument: cfg.commitExcelDocument,
     documentHistory: cfg.excelDocumentHistory,
     ribbonHost: excelRibbonHost,
+    viewKey: cfg.tableViewKey || cfg.draftKey,
   });
   noteTables.refresh();
   cleanups.push(noteTables.destroy);
@@ -875,6 +877,8 @@ export function renderNote(host, page) {
     autoLink: true,
     revision: page.content_revision,
     draftKey: `page:${path}`,
+    tableViewKey: page.meta?.task_id != null && page.meta?.task_uid ? `issue:${page.meta.task_uid}`
+      : page.meta?.page_uid ? `page:${page.meta.page_uid}` : `page-path:${path}`,
     loadLatest: async () => {
       const fresh = await api.page(path);
       return { content: fresh.content, revision: fresh.content_revision, layout: fresh.meta?.note_layout };

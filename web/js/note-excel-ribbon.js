@@ -80,6 +80,7 @@ export function mountExcelRibbon(block, context, host) {
   button(editing, '내용 지우기', 'clear'); button(editing, '서식 지우기', 'clear-format');
   button(editing, '오름차순', 'sort', 1); button(editing, '내림차순', 'sort', -1);
   button(editing, '되돌리기', 'undo'); button(editing, '다시 실행', 'redo');
+  for (const [label, mode] of [['찾기·바꾸기', 'search'], ['다중 기준 정렬', 'sort'], ['필터', 'filter'], ['이동·조건 선택', 'go']]) button(editing, label, 'query', mode);
   const extensions = group('삽입·규칙');
   button(extensions, '표·연결 차트 복제', 'duplicate-bundle');
   for (const [label, command] of [['차트', 'chart'], ['수식 편집', 'formula'], ['조건부 서식', 'conditional-format'], ['표·셀 서식', 'cell-styles'], ['숫자 표시 형식', 'number-format']]) {
@@ -101,12 +102,14 @@ export function mountExcelRibbon(block, context, host) {
     const valid = state && block.hasAttribute('data-excel-visible');
     if (!block.hasAttribute('data-excel-visible')) ribbon.hidden = true;
     const reason = !valid ? '표가 중복되었거나 원문이 바뀌었어요.' : state.composing ? '한글 조합 중 · 조합을 끝낸 뒤 명령을 사용하세요.'
+      : state.noSelection ? '편집 대상 없음 · 보이는 셀을 다시 선택하거나 필터를 초기화하세요.'
       : state.richEditing ? '문자 선택 편집 · 글꼴은 선택 문자만, 나머지 명령은 확정 뒤 셀 전체에 적용해요. Enter 확정 · Esc 취소'
       : state.editing ? '수식·숫자 원문 입력 중 · 리본 명령은 입력 확정 뒤 셀 전체에 적용해요.' : '';
     status.textContent = reason || `${RANGE_LABEL(state.range)} · 셀 전체`;
-    name.textContent = valid ? RANGE_LABEL(state.range) : '선택 없음';
+    name.textContent = valid && state.range ? RANGE_LABEL(state.range) : '선택 없음';
     for (const input of controls) {
       input.disabled = !valid || !!state?.composing;
+      input.disabled ||= !!state?.noSelection && !['query', 'undo', 'redo', 'duplicate-bundle'].includes(input.dataset.command);
       if (input.dataset.characterCommand) input.hidden = !state?.richEditing;
       input.title = reason || input.getAttribute('aria-label') || input.textContent;
     }
