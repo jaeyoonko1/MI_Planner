@@ -1,0 +1,14 @@
+.excel-number-panel { width: min(32rem, calc(100vw - 3rem)); max-height: calc(100dvh - 2rem); overflow: auto; box-sizing: border-box; padding: 20px; border: 1px solid var(--line-2); border-radius: 12px; color: var(--text); background: var(--pop-bg); box-shadow: var(--shadow-pop); font: var(--fs)/1.5 var(--font); }
+.excel-number-panel::backdrop { background: var(--scrim); }
+.excel-number-panel h2 { margin: 0 0 10px; font-size: 1.15em; }
+.excel-number-panel p { color: var(--text-2); }
+.excel-number-panel label { display: grid; gap: 4px; margin: 10px 0; }
+.excel-number-panel :is(select,input,button) { min-width: 0; padding: 6px 9px; border: 1px solid var(--line-2); border-radius: 6px; color: var(--text); background: var(--panel); font: inherit; }
+.excel-number-panel :is(select,input,button):focus-visible { outline: 2px solid var(--accent); }
+.excel-number-panel output { display: block; max-height: 9rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.excel-number-panel .excel-number-error { color: var(--red); overflow-wrap: anywhere; }
+.excel-number-panel footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: 14px; }
+.excel-number-panel footer button:last-child { color: var(--sel-fg); background: var(--sel-bg); border-color: var(--sel-bd); }
+.excel-number-panel button:disabled { opacity: .5; }
+.excel-number-notice { margin: 6px 0; padding: 6px 9px; color: var(--text-2); background: var(--panel); border: 1px solid var(--line-2); border-radius: 6px; font: var(--fs-min)/1.5 var(--font); white-space: normal; }
+.raw[data-number-metadata] { padding: 6px 9px; color: var(--text-2); background: var(--panel); font: var(--fs-min)/1.5 var(--font); }

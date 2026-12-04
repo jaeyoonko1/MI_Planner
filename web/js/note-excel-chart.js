@@ -3,6 +3,7 @@ import {
   readExcelChart, removeExcelChart, replaceExcelChart,
 } from "./excel-chart-block.js";
 import { resolveExcelChartData } from "./excel-chart-data.js";
+import { excelNumberDisplayOptions } from './excel-number-context.js';
 import { drawExcelChart, excelChartColor, excelChartGeometry } from "./excel-chart-plot.js";
 import { readExcelTable } from "./excel-table-block.js";
 import { segment } from "./mdblocks.js";
@@ -87,8 +88,8 @@ function remove(context, definition) {
   return next !== null && context.commit(next, { expected: markdown, label: "차트 삭제" });
 }
 
-function paintPlot(parent, chart, table, canvasObservers) {
-  const data = resolveExcelChartData(table, chart.source);
+function paintPlot(parent, chart, table, canvasObservers, displayOptions) {
+  const data = resolveExcelChartData(table, chart.source, displayOptions);
   const geometry = data.status === "ready" ? excelChartGeometry(chart.kind, data) : null;
   const { title, xTitle, yTitle } = chart.presentation ?? defaultPresentation;
   if (!geometry) {
@@ -197,7 +198,7 @@ export function mountNoteExcelCharts(root, context) {
       const status = element("p", "note-chart-status");
       status.setAttribute("role", "status");
       view.append(heading, status);
-      paintPlot(view, chart, table, canvasObservers);
+      paintPlot(view, chart, table, canvasObservers, excelNumberDisplayOptions(markdown, tableId));
       block.append(view);
       block.classList.add("note-chart-block");
       const rawTitle = block.title;
@@ -275,7 +276,7 @@ export function openNoteExcelChart(context, chartId) {
   form.append(displayFields);
   const message = element("p", "note-chart-message");
   message.setAttribute("role", "status");
-  const initialData = resolveExcelChartData(table, source);
+  const initialData = resolveExcelChartData(table, source, excelNumberDisplayOptions(state.markdown, tableId));
   message.textContent = labels[initialData.status] ?? "";
   let buildSource = () => ({ ...source, xAxis: kind.value === "scatter" ? "number" : "category" });
   if (table) {
@@ -390,7 +391,7 @@ export function openNoteExcelChart(context, chartId) {
     }
     if (table) {
       const latestTable = readExcelTable(latest.markdown, tableId);
-      const data = resolveExcelChartData(latestTable, nextSource);
+      const data = resolveExcelChartData(latestTable, nextSource, excelNumberDisplayOptions(latest.markdown, tableId));
       if (data.status !== "ready") {
         message.textContent = labels[data.status];
         return;

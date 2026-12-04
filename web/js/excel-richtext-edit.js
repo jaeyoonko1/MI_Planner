@@ -124,13 +124,17 @@ export function formatCharacters(cell, start, end, command, value, inherited = {
     ...sliceRuns(runs, end, cell.displayText.length)]) };
 }
 
+export function sliceExcelCharacters(cell, start, end) {
+  return { ...cell, displayText: cell.displayText.slice(start, end), richText: toLines(sliceRuns(runsOf(cell), start, end)) };
+}
+
 // The draft's value is deliberately untouched. Only the value-model owner can resolve a text edit.
-export function replaceCharacters(cell, start, end, text) {
+export function replaceCharacters(cell, start, end, text, { inherit = true } = {}) {
   [start, end] = bounds(cell.displayText, start, end);
   if (cell.displayText.slice(start, end) === text) return cell;
   const runs = runsOf(cell);
   const prefix = sliceRuns(runs, 0, start);
-  const target = sliceRuns(runs, start, end)[0] ?? prefix.at(-1) ?? runs[0];
+  const target = inherit ? sliceRuns(runs, start, end)[0] ?? prefix.at(-1) ?? runs[0] : null;
   const displayText = cell.displayText.slice(0, start) + text + cell.displayText.slice(end);
   const next = { ...cell, displayText };
   if (cell.richText) next.richText = toLines([...prefix, { ...target, text, styles: target?.styles ?? {} },
@@ -340,10 +344,12 @@ export function mountRichTextEditor(host, { cell, submit, close, isRibbonTarget 
 }
 
 // resolveText is the value owner's synchronous, recalculating table operation.
-export function openRichTextEditor(host, context, { resolveText, reportError, ...options }) {
+export function openRichTextEditor(host, context, { resolveText, reportError, editableCell = cell => cell, projectDraft = draft => draft, ...options }) {
   const opening = context.getState();
   const { markdown, table, tableId, rowId, columnId } = opening;
-  return mountRichTextEditor(host, { ...options, cell: opening.cell ?? { displayText: "", value: null },
+  const cell = editableCell(opening.cell ?? { displayText: "", value: null });
+  if (!cell) throw new Error("원문과 문자 서식을 안전하게 분리할 수 없어요.");
+  return mountRichTextEditor(host, { ...options, cell,
     submit({ draft, textChanged }) {
       const current = context.getState();
       if (!current || current.markdown !== markdown || current.tableId !== tableId || current.rowId !== rowId || current.columnId !== columnId) {
@@ -361,14 +367,15 @@ export function openRichTextEditor(host, context, { resolveText, reportError, ..
       }
       const x = updated.columns.indexOf(columnId), y = updated.rows.findIndex(row => row.id === rowId);
       const target = updated.rows[y]?.cells[x];
-      if (!target || (draft.richText && !target.formula && draft.displayText !== target.displayText)) {
+      const projected = target && !target.formula && draft.richText ? projectDraft(draft, target) : null;
+      if (!target || (draft.richText && !target.formula && projected?.displayText !== target.displayText)) {
         reportError("계산된 표시 값에 문자 서식을 안전하게 적용할 수 없어요.");
         return false;
       }
-      if (draft.richText && !target.formula) {
+      if (projected) {
         const rows = [...updated.rows];
         rows[y] = { ...rows[y], cells: [...rows[y].cells] };
-        rows[y].cells[x] = { ...target, richText: draft.richText };
+        rows[y].cells[x] = { ...target, richText: projected.richText };
         updated = { ...updated, rows };
       }
       const next = replaceExcelTable(markdown, tableId, updated);

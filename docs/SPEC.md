@@ -840,3 +840,6 @@ V-019 호환 보완: `016_legacy_page_backfill.sql`의 `issue_page_legacy_backfi
 
 ## V-051 문자 편집 호환
 mi-excel-table v1/v2의 기존 구조를 유지하고 richText run은 text/styles에 선택적 script(sup/sub)와 안전한 href를 허용한다. href는 http(s)/mailto/onenote/ftp 스킴·길이8192 이하·ECMAScript 공백·C0/DEL·역슬래시 없음으로 검증하고 HTML 속성을 escape한다. 수식 셀은 richText를 갖지 않는다. 표시 서식만 바꾸면 value.raw와 numberFormat을 보존하고 텍스트 변경은 기존 V048 값 해석 API를 사용한다. DB/HTTP API/마이그레이션/설정/배포 변경은 없다.
+
+## V-055 숫자 표시와 문서 날짜 체계
+기존 엄격 표 필드/HTTP API/DB/이관은 변경하지 않는다. 별도 mi-excel-number-context v1은 tableId와 명시 dateSystem만 저장하며 기본은 미상이다. raw·수식·타입과 표시를 분리하고 저장·재열기·복제·삭제/Undo·검색 투영은 [V055-NUMBER-FORMAT](V055-NUMBER-FORMAT.md)의 계약을 따른다. 기존 옵션 없는 호출은 호환하고 제품의 날짜 옵션은 사용자 확인 값만 사용한다.

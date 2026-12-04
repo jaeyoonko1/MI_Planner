@@ -20,7 +20,9 @@
 import { IMG_ATTR_RE, imgCssWidth, imgSuffix, parseImgAttr } from "./memocore.js";
 import { listTree, segment } from "./mdblocks.js";
 import { inspectExcelTableBlock } from "./excel-table-block.js";
-import { calculateExcelTable, excelCalculatedDisplay } from './excel-formula.js';
+import { calculateExcelTable } from './excel-formula.js';
+import { excelNumberDisplayCell } from './excel-number-presentation.js';
+import { excelNumberDisplayOptions } from './excel-number-context.js';
 import { STEP } from "./lineeditor-core.js";
 import { noteSizeInPoints } from "./note-format-core.js";
 import { cellText, parseNoteTable } from "./note-table-model.js";
@@ -205,14 +207,16 @@ function blocksExcelOverflow(cell) {
 
 const excelResizeHandle = '<span class="note-excel-resize" aria-hidden="true" title="끌어서 열 너비 조절"></span>';
 
-function excelGridHtml(table) {
-  if (table.version === 2) {
+function excelGridHtml(table, displayOptions) {
+  let formatWarning = '';
+  if (table.version === 2 || table.rows.some(row => row.cells.some(cell => cell?.value?.type === 'number' && cell.numberFormat))) {
     const calculation = calculateExcelTable(table);
     table = { ...table, rows: table.rows.map((row, y) => ({ ...row, cells: row.cells.map((cell, x) => {
-      if (!cell?.formula) return cell;
+      if (!cell || !cell.formula && !(cell.value?.type === 'number' && cell.numberFormat)) return cell;
       const result = calculation.getCell(y, x);
-      return { ...cell, displayText: excelCalculatedDisplay(result, cell, table.numberSeparators),
-        value: result.type === 'number' ? { type: 'number', raw: String(result.value) } : null };
+      const view = excelNumberDisplayCell(cell, result, table.numberSeparators, displayOptions);
+      formatWarning ||= view.warning ?? '';
+      return view.cell;
     }) })) };
   }
   const width = table.columns.length;
@@ -285,7 +289,8 @@ function excelGridHtml(table) {
     }).join("");
     return `<tr${excelStyle({ height: excelLength(row.height) })}>${cells}</tr>`;
   }).join("");
-  return `<table class="note-excel-grid" aria-label="Excel 표"${layout} hidden><colgroup>${columns}</colgroup><tbody>${rows}</tbody></table>`;
+  const warning = formatWarning ? ` data-excel-number-warning="${escAttr(formatWarning)}"` : '';
+  return `<table class="note-excel-grid" aria-label="Excel 표"${layout}${warning} hidden><colgroup>${columns}</colgroup><tbody>${rows}</tbody></table>`;
 }
 
 /** A column renders independently, but ID uniqueness is checked across the mounted document. */
@@ -310,7 +315,7 @@ export function refreshExcelTableViews(root) {
 }
 
 // Read-only blocks are displayed from parsed data and always serialized from data-src.
-function rawHtml(b, at) {
+function rawHtml(b, at, numberMarkdown) {
   const lines = b.src.split(/\r\n?|\n/);
   let inner;
   let excelId = "";
@@ -322,7 +327,7 @@ function rawHtml(b, at) {
     const excel = inspectExcelTableBlock(b);
     if (excel) {
       excelId = ` data-excel-id="${escAttr(excel.id)}"`;
-      if (excel.table) inner += excelGridHtml(excel.table);
+      if (excel.table) inner += excelGridHtml(excel.table, excelNumberDisplayOptions(numberMarkdown, excel.id));
     }
   } else if (b.kind === "table") {
     const table = parseNoteTable(b.src);
@@ -346,7 +351,7 @@ function rawHtml(b, at) {
   return `<div class="raw"${at}${excelId} data-raw="1" data-k="${b.kind}" contenteditable="false" title="앱이 편집하지 않는 블록이에요. 파일에는 원문 그대로 남아요.">${inner}</div>`;
 }
 
-export function mdToHtml(md, fileUrl = (f) => f, journalExcerpt = false) {
+export function mdToHtml(md, fileUrl = (f) => f, journalExcerpt = false, numberMarkdown = md) {
   const seg = segment(md);
   const inl = (t) => inlineToHtml(t, fileUrl);
   const out = seg.blocks.map((b, k) => {
@@ -371,7 +376,7 @@ export function mdToHtml(md, fileUrl = (f) => f, journalExcerpt = false) {
       const number = marker && marker[2] && /^\d{1,9}$/.test(marker[2]) ? ` start="${marker[2]}"` : "";
       return listHtml(tree, inl, tree[0].type).replace(/^<(ul|ol)>/, `<$1${at}${indent}${number}>`);
     }
-    return rawHtml(b, at);
+    return rawHtml(b, at, numberMarkdown);
   });
   return out.join("") || "<div><br></div>";
 }

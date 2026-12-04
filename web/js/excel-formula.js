@@ -1,4 +1,5 @@
 // A bounded, table-local expression language. Expressions never call host code.
+import { formatExcelResult, excelFormatNeedsDateSystem } from './excel-number-format.js';
 export const MAX_EXCEL_FORMULA_LENGTH = 4096;
 const MAX_TOKENS = 256;
 const MAX_DEPTH = 32;
@@ -494,25 +495,10 @@ export function calculateExcelTable(table) {
   return Object.freeze({ getCell, getCellById, evaluateCondition });
 }
 
-export function excelCalculatedDisplay(result, cell, separators) {
-  if (result.type === "error") return result.code;
-  if (result.type === "blank") return "";
-  if (result.type === "number") {
-    const format = /^(0|#,##0)(?:\.(0{1,10}))?(%)?$/.exec(cell?.numberFormat ?? "");
-    if (format) {
-      const digits = format[2]?.length ?? 0;
-      const localized = new Intl.NumberFormat("en-US", {
-        useGrouping: format[1] !== "0",
-        minimumFractionDigits: digits,
-        maximumFractionDigits: digits,
-        style: format[3] ? "percent" : "decimal",
-      });
-      return localized.formatToParts(result.value).map(({ type, value }) => {
-        if (type === "decimal") return separators?.decimal ?? value;
-        if (type === "group") return separators?.thousands ?? value;
-        return value;
-      }).join("");
-    }
-  }
+export function excelCalculatedDisplay(result, cell, separators, options) {
+  const formatted = formatExcelResult(result, cell, separators, options);
+  if (formatted.supported) return formatted.displayText;
+  if (options?.showFormatError) return cell?.formula && excelFormatNeedsDateSystem(cell?.numberFormat)
+    ? '#DATE?' : cell?.displayText ?? String(result.value);
   return String(result.value);
 }

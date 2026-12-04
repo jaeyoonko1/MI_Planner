@@ -16,6 +16,8 @@ import { inMenu, pasteClipboard, registerContext } from "./contextmenu.js";
 import { fitExcelText, mountNoteExcel } from "./note-excel.js";
 import { mountNoteExcelCharts } from './note-excel-chart.js';
 import { refreshExcelConditional } from './excel-conditional-view.js';
+import { refreshExcelNumberViews } from './excel-number-view.js';
+import { excelNumberDisplayOptions, removeExcelNumberTable, isExcelNumberContextMetadata, replaceExcelNumberContext } from './excel-number-context.js';
 import { conditionalFormulaAccess } from './excel-formula-access.js';
 import { applyObservedExcelFormulas } from './excel-clipboard-formula.js';
 
@@ -936,6 +938,9 @@ function mountTable(block, table, host) {
 
 export function bindNoteTables(editor, changed, excel) {
   let chartView;
+  let numberMetadataSignature;
+  const numberMetadata = () => [...editor.querySelectorAll(':scope > [data-raw][data-k="code"]')]
+    .map(node => node.dataset.src).filter(src => /^(?:`{3,}|~{3,})mi-excel-number-context\b/.test(src)).join('\0');
   let disposed = false;
   const chartContext = {
     getState: () => ({ markdown: excel.documentMarkdown() }),
@@ -948,9 +953,12 @@ export function bindNoteTables(editor, changed, excel) {
       for (const ribbon of [...excel.ribbonHost.children]) if (!editor.contains(ribbon._excelOwner)) ribbon.remove();
       if (![...excel.ribbonHost.children].some(ribbon => !ribbon.hidden) && excel.ribbonHost.firstElementChild) excel.ribbonHost.firstElementChild.hidden = false;
     }
+    refreshExcelNumberViews(editor, excel.documentMarkdown());
+    numberMetadataSignature = numberMetadata();
     if (!chartView) chartView = mountNoteExcelCharts(editor, chartContext);
     else chartView.refresh();
-    refreshExcelConditional(editor, excel.documentMarkdown(), conditionalFormulaAccess);
+    refreshExcelConditional(editor, excel.documentMarkdown(), table => conditionalFormulaAccess(table,
+      excelNumberDisplayOptions(excel.documentMarkdown(), table.id)));
     for (const block of editor.querySelectorAll('[data-excel-id]')) block._excelRibbonUpdate?.();
   }
   queueMicrotask(refreshViews);
@@ -963,6 +971,7 @@ export function bindNoteTables(editor, changed, excel) {
   });
 
   function refresh() {
+    if (disposed) return;
     for (const block of editor.querySelectorAll(":scope > [data-raw][data-k='table']")) {
       if (mounted.has(block)) continue;
       const table = parseNoteTable(block.dataset.src);
@@ -1007,10 +1016,35 @@ export function bindNoteTables(editor, changed, excel) {
   editor.addEventListener("input", event => {
     if (event.target.closest?.("[data-k='table'], [data-excel-visible]")) return; // cell typing is the table's own history
     undoStack.forEach(entry => { entry.stale = true; });
+    // Native contenteditable Undo can restore cloned atoms without their controller listeners.
+    const restored = [...editor.querySelectorAll(':scope > [data-excel-id][data-raw],:scope > [data-raw][data-k="table"]')]
+      .some(block => !mounted.has(block));
+    const removed = [...(excel?.ribbonHost?.children ?? [])].some(ribbon => ribbon._excelOwner && !editor.contains(ribbon._excelOwner));
+    if (restored || removed || numberMetadataSignature !== numberMetadata()) queueMicrotask(refresh);
   }, true);
   editor.addEventListener("keydown", event => {
     if (event.isComposing || event.keyCode === 229) return;
     const mod = event.ctrlKey || event.metaKey;
+    if (!mod && !event.altKey && ['Delete', 'Backspace'].includes(event.key)) {
+      const selection = editor.ownerDocument.getSelection();
+      const range = selection?.rangeCount === 1 && selection.getRangeAt(0);
+      if (range && range.startContainer === editor && range.endContainer === editor && range.endOffset === range.startOffset + 1) {
+        const block = editor.childNodes[range.startOffset];
+        if (block?.dataset && typeof excel?.commitDocument === 'function') {
+          const expected = excel.documentMarkdown();
+          let next = block.dataset.excelId ? removeExcelNumberTable(expected, block.dataset.excelId) : null;
+          if (block.dataset.numberMetadata && isExcelNumberContextMetadata(expected, { kind: 'code', src: block.dataset.src })) {
+            const { tableId } = JSON.parse(block.dataset.src.split(/\r\n?|\n/).slice(1, -1).join('\n'));
+            next = replaceExcelNumberContext(expected, tableId, null);
+          }
+          if (next !== null) {
+            event.preventDefault(); event.stopPropagation();
+            excel.commitDocument(next, { expected, label: '표 삭제' });
+            return;
+          }
+        }
+      }
+    }
     if (!mod || event.altKey) return;
     const k = event.key.toLowerCase();
     const undoKey = (k === "z" || event.code === "KeyZ") && !event.shiftKey;

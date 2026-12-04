@@ -2,6 +2,8 @@
 import { joinBlocks, segment } from "./mdblocks.js";
 import { clipboardTableText, compareTableValues, parseClipboardTable, tableSortValue } from "./note-table-model.js";
 import { isExcelDimension, isExcelFillPattern, isExcelNumber, isExcelStyle, isExcelTextLink } from "./paste-excel.js";
+import { excelNumberDisplayCell } from './excel-number-presentation.js';
+import { formatExcelResult } from './excel-number-format.js';
 import {
   bindExcelFormula, calculateExcelTable, copyExcelFormula, excelCalculatedDisplay, isExcelFormula,
   MAX_EXCEL_FORMULA_LENGTH, remapExcelFormulas,
@@ -350,7 +352,7 @@ export function editExcelCell(table, rowId, columnId, { displayText, value, form
 }
 
 /** Apply explicit cell editor input. Clipboard text uses the separate literal paste path. */
-export function editExcelCellInput(table, rowId, columnId, input) {
+export function editExcelCellInput(table, rowId, columnId, input, displayOptions) {
   if (typeof input !== "string" || !Array.isArray(table?.rows) || !Array.isArray(table?.columns)) return null;
   const row = table.rows.find(item => item.id === rowId);
   const cell = row?.cells[table.columns.indexOf(columnId)];
@@ -359,8 +361,16 @@ export function editExcelCellInput(table, rowId, columnId, input) {
     return editExcelCell(table, rowId, columnId, { displayText: "", value: null, formulaSource: input });
   }
   const escaped = input.startsWith("'=");
-  const displayText = escaped ? input.slice(1) : input;
-  const value = !escaped && !textFormat && isExcelNumber(input) ? { type: "number", raw: input } : null;
+  let displayText = escaped ? input.slice(1) : input;
+  let value = !escaped && !textFormat && isExcelNumber(input) ? { type: "number", raw: input } : null;
+  if (displayOptions && cell?.numberFormat && (displayText || value)) {
+    const result = value ? { type: 'number', value: Number(value.raw) } : { type: 'text', value: displayText };
+    const formatted = formatExcelResult(result, cell, table.numberSeparators, displayOptions);
+    if (formatted.supported) {
+      if (!value && formatted.displayText !== displayText) value = { type: 'text', raw: displayText };
+      displayText = formatted.displayText;
+    }
+  }
   return editExcelCell(table, rowId, columnId, { displayText, value });
 }
 
@@ -409,24 +419,25 @@ function validClipboardGrid(cells, allowsFormula = false) {
     && validGrid(cells.map((row, i) => ({ id: `r${i}`, cells: row })), width, allowsFormula);
 }
 
-function copiedValue(cell, result, separators) {
-  const displayText = excelCalculatedDisplay(result, cell, separators);
+function copiedValue(cell, result, separators, displayOptions) {
+  const displayText = excelCalculatedDisplay(result, cell, separators, displayOptions);
   const value = result.type === "number" ? { type: "number", raw: String(result.value) }
     : { type: "text", raw: displayText };
   return { displayText, value };
 }
 
 /** Copy the cells, excluding any neighbor covered only by the visual text overflow. */
-export function copyExcelRange(table, range) {
+export function copyExcelRange(table, range, displayOptions) {
   if (!validRange(table, range) || !includesWholeMerges(table, range)) return null;
   const { r0, r1, c0, c1 } = range;
   const cells = table.rows.slice(r0, r1 + 1).map(row => row.cells.slice(c0, c1 + 1));
   const formulas = cells.some(row => row.some(cell => cell?.formula));
   if (!validClipboardGrid(cells, formulas)) return null;
-  const calculation = formulas ? calculateExcelTable(table) : null;
+  const calculation = formulas || displayOptions ? calculateExcelTable(table) : null;
   const values = cells.map((row, r) => row.map((cell, c) => cell?.formula
-    ? copiedValue(cell, calculation.getCell(r + r0, c + c0), table.numberSeparators)
-    : cell && { displayText: cell.displayText, value: cell.value }));
+    ? copiedValue(cell, calculation.getCell(r + r0, c + c0), table.numberSeparators, displayOptions)
+    : cell && { displayText: displayOptions ? excelNumberDisplayCell(cell, calculation.getCell(r + r0, c + c0), table.numberSeparators, displayOptions).cell.displayText
+      : cell.displayText, value: cell.value }));
   const data = JSON.stringify(formulas ? { version: 2, cells, values, r0, c0 } : { version: 1, cells });
   if (data.length > MAX_SOURCE_LENGTH) return null;
   return { data, text: clipboardTableText(values.map(row => row.map(cell => cell?.displayText ?? ""))) };

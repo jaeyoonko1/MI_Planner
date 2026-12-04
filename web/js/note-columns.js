@@ -134,7 +134,7 @@ export function mountNoteColumns(mountEditor, cfg) {
   const excelUndo = [];
   const excelRedo = [];
   function focusExcel(location) {
-    if (!location) return;
+    if (!location) { root.querySelector('.note-editor')?.focus(); return; }
     const block = root.querySelector(`[data-excel-id="${CSS.escape(location.tableId)}"]`);
     const target = block?.querySelector(`[data-excel-row="${CSS.escape(location.rowId)}"][data-excel-column="${CSS.escape(location.columnId)}"]`)
       || block?.querySelector('td');

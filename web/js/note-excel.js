@@ -21,6 +21,9 @@ import { applyObservedExcelFormulas } from './excel-clipboard-formula.js';
 import { copyExcelBundle } from './excel-bundle-copy.js';
 import { openExcelCellStyles } from './excel-cell-styles-panel.js';
 import { openRichTextEditor } from './excel-richtext-edit.js';
+import { excelEditableTextCell, replaceExcelDisplay } from './excel-number-presentation.js';
+import { openExcelNumberPanel } from './excel-number-panel.js';
+import { excelNumberDisplayOptions } from './excel-number-context.js';
 
 let copiedCharacterFormat;
 
@@ -134,7 +137,7 @@ function measureColumnWidths(grid, { c0, c1 }) {
 
 export function mountNoteExcel(block, { documentMarkdown, changed, commitDocument, documentHistory, ribbonHost, extensions = {} }) {
   const commands = { formula: openExcelFormulaPanel, chart: openNoteExcelChart,
-    'conditional-format': openExcelConditional, 'cell-styles': openExcelCellStyles, ...extensions };
+    'conditional-format': openExcelConditional, 'cell-styles': openExcelCellStyles, 'number-format': openExcelNumberPanel, ...extensions };
   const id = block.dataset.excelId;
   const undo = [];
   const redo = [];
@@ -197,7 +200,8 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
 
   function show(source, { position, range = false, start = position, layout = false, coords }, focus = true) {
     const template = document.createElement("template");
-    template.innerHTML = mdToHtml(source);
+    const projectedSource = replaceExcelTable(documentMarkdown(), id, readExcelTable(source, id));
+    template.innerHTML = mdToHtml(source, undefined, false, projectedSource ?? documentMarkdown());
     const selector = selectorFor(position);
     const table = grid();
     const replacementGrid = template.content.querySelector(".note-excel-grid");
@@ -389,7 +393,7 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
 
   function saveCell(table, position, displayText, focus = true) {
     const before = block.dataset.src;
-    const updated = editExcelCellInput(table, ...position, displayText);
+    const updated = editExcelCellInput(table, ...position, displayText, excelNumberDisplayOptions(documentMarkdown(), id));
     const after = updated && replaceExcelTable(before, id, updated);
     if (!after) {
       toast("셀 값을 저장할 수 없어요. 표의 크기 한도를 확인해 주세요.", { error: true });
@@ -415,8 +419,10 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
         commit: (next, options) => !!commitDocument?.(next, { ...options,
           location: { tableId: id, rowId: cell.dataset.excelRow, columnId: cell.dataset.excelColumn } }),
       }, {
+        editableCell: excelEditableTextCell,
+        projectDraft: (draft, target) => target.value?.type === 'text' ? replaceExcelDisplay({ ...draft, value: target.value }, target.displayText, target.numberFormat) : draft,
         resolveText({ table, rowId, columnId, text }) {
-          const next = editExcelCellInput(table, rowId, columnId, text);
+          const next = editExcelCellInput(table, rowId, columnId, text, excelNumberDisplayOptions(documentMarkdown(), id));
           return next ? { table: next } : { error: '값이나 수식 원문을 확인하세요. 초안은 유지했어요.' };
         },
         reportError: message => toast(message, { error: true }),
@@ -507,8 +513,9 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
     if (!table || !active || !block.isConnected) return null;
     const cell = cellAt(table, location(active));
     const inputValue = cell?.formula ? excelFormulaSource(table, cell.formula)
-      : cell?.value?.type === 'number' ? cell.value.raw : cell?.displayText ?? '';
+      : cell?.value?.raw ?? cell?.displayText ?? '';
     return { markdown, table, tableId: id, rowId: active.dataset.excelRow, columnId: active.dataset.excelColumn,
+      displayOptions: excelNumberDisplayOptions(markdown, id),
       range: { ...selection }, cell, inputValue, editing: !!field, richEditing: !!richEditor,
       characterStyles: richEditor?.copyFormat(), composing };
   };
@@ -563,7 +570,7 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
       const copy = copyExcelBundle(state.markdown, id);
       if (!copy || !commitDocument?.(copy.markdown, { expected: state.markdown,
         location: { tableId: copy.table.id, rowId: copy.table.rows[0].id, columnId: copy.table.columns[0] } })) {
-        toast('표와 연결을 복제할 수 없어요. 중복 ID·지원하지 않는 규칙·본문 변경을 확인하세요.', { error: true });
+        toast('표와 연결을 복제할 수 없어요. 중복 ID·지원하지 않는 규칙·날짜 체계 기록·본문 변경을 확인하세요.', { error: true });
       }
       return;
     }
@@ -576,7 +583,8 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
     if (command === 'autofit') { autoFitColumns(); return; }
     if (command === 'value') { saveCell(table, location(active), value); return; }
     if (Object.hasOwn(commands, command)) {
-      commands[command]({ getState, focus: () => active?.focus(), commitTable, conditionalFormulaAccess,
+      commands[command]({ getState, focus: () => active?.focus(), commitTable,
+        conditionalFormulaAccess: table => conditionalFormulaAccess(table, excelNumberDisplayOptions(documentMarkdown(), table.id)),
         commit: (markdown, options) => {
           const current = getState();
           return !!current && !!commitDocument?.(markdown, { ...options,
@@ -620,10 +628,10 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
     };
     try {
       if (command === 'copy' || command === 'cut') {
-        const contents = copyExcelRange(state.table, state.range);
+        const contents = copyExcelRange(state.table, state.range, state.displayOptions);
         if (!contents || !navigator.clipboard?.write || typeof ClipboardItem === 'undefined') throw new Error('Ctrl+C 또는 Ctrl+X로 다시 시도하세요.');
         const data = { 'text/plain': new Blob([contents.text], { type: 'text/plain' }),
-          'text/html': new Blob([formatExcelClipboardHtml(state.table, state.range)], { type: 'text/html' }) };
+          'text/html': new Blob([formatExcelClipboardHtml(state.table, state.range, state.displayOptions)], { type: 'text/html' }) };
         const internal = 'web ' + EXCEL_RANGE_TYPE;
         if (ClipboardItem.supports?.(internal)) data[internal] = new Blob([contents.data], { type: EXCEL_RANGE_TYPE });
         await navigator.clipboard.write([new ClipboardItem(data)]);
@@ -743,7 +751,8 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
       toast("선택한 범위를 잘라낼 수 없어요. 표 상태와 크기를 확인해 주세요.", { error: true });
       return;
     }
-    const copied = onRangeCopy({ clipboardData: event.clipboardData, table, range: selection, cut });
+    const copied = onRangeCopy({ clipboardData: event.clipboardData, table, range: selection, cut,
+      displayOptions: excelNumberDisplayOptions(documentMarkdown(), id) });
     if (copied !== true) {
       toast(copied.error === 'source' ? '선택 범위를 복사할 수 없어요. 병합과 범위를 확인하세요.' : '클립보드에 쓸 수 없어요.', { error: true });
       return;

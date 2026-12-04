@@ -2,6 +2,7 @@ import { copyExcelTable, readExcelTable, serializeExcelTable, inspectExcelTableB
 import { copyExcelChart, insertExcelChart, inspectExcelChartBlock } from './excel-chart-block.js';
 import { copyExcelConditional, readExcelConditional, replaceExcelConditional } from './excel-conditional-block.js';
 import { segment, joinBlocks } from './mdblocks.js';
+import { copyExcelNumberContext } from './excel-number-context.js';
 
 export function copyExcelBundle(markdown, tableId, newId = () => crypto.randomUUID()) {
   const source = readExcelTable(markdown, tableId);
@@ -17,6 +18,8 @@ export function copyExcelBundle(markdown, tableId, newId = () => crypto.randomUU
   if (!serialized) return null;
   document.blocks.splice(index + 1, 0, { kind: 'code', src: serialized, gap: anchor.gap }); anchor.gap = eol.repeat(2);
   let next = joinBlocks(document);
+  next = copyExcelNumberContext(next, source, copy);
+  if (!next) return null;
   if (conditional.definition) {
     const rules = copyExcelConditional(conditional.definition, source, copy, newId);
     next = rules && replaceExcelConditional(next, copy.id, rules.rules);

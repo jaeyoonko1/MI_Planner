@@ -1,6 +1,7 @@
 import { copyExcelRange, EXCEL_RANGE_TYPE } from "./excel-table-block.js";
 import { isExcelDimension, isExcelNumber, isExcelStyle } from "./paste-excel.js";
-import { calculateExcelTable, excelCalculatedDisplay } from './excel-formula.js';
+import { calculateExcelTable } from './excel-formula.js';
+import { excelNumberDisplayCell } from './excel-number-presentation.js';
 
 export const EXCEL_HTML_NS = "urn:schemas-microsoft-com:office:excel";
 
@@ -94,8 +95,8 @@ function cellHtml(cell, rowSpan, colSpan) {
 }
 
 /** Format the same validated rectangle returned by copyExcelRange, without exporting executable formulas. */
-export function formatExcelClipboardHtml(table, { r0, r1, c0, c1 }) {
-  const calculation = table.version === 2 ? calculateExcelTable(table) : null;
+export function formatExcelClipboardHtml(table, { r0, r1, c0, c1 }, displayOptions) {
+  const calculation = table.version === 2 || displayOptions ? calculateExcelTable(table) : null;
   const columns = table.columns.slice(c0, c1 + 1).map((key) => {
     const width = dimension(table.columnWidths?.[key]);
     return "<col" + cssAttribute(width ? ["width:" + width] : []) + ">";
@@ -109,12 +110,12 @@ export function formatExcelClipboardHtml(table, { r0, r1, c0, c1 }) {
     for (let c = c0; c <= c1; c++) {
       if (covered[(r - r0) * width + c - c0]) continue;
       let cell = table.rows[r].cells[c];
-      if (cell?.formula && calculation) {
+      if ((cell?.formula || displayOptions && cell?.value?.type === 'number' && cell.numberFormat) && calculation) {
         const result = calculation.getCell(r, c);
-        const displayText = excelCalculatedDisplay(result, cell, table.numberSeparators);
-        cell = { ...cell, displayText,
-          value: result.type === 'number' ? { type: 'number', raw: String(result.value) }
-            : result.type === 'blank' ? null : { type: 'text', raw: displayText } };
+        cell = excelNumberDisplayCell(cell, result, table.numberSeparators, displayOptions).cell;
+        if (cell.formula && result.type !== 'number' && result.type !== 'blank') {
+          cell = { ...cell, value: { type: 'text', raw: cell.displayText } };
+        }
       }
       const rowSpan = cell?.rowSpan ?? 1;
       const colSpan = cell?.colSpan ?? 1;
@@ -136,20 +137,20 @@ export function formatExcelClipboardHtml(table, { r0, r1, c0, c1 }) {
 }
 
 /** Write all three formats in the current copy/cut event. Throws so a failed cut can retain its source. */
-export function writeExcelClipboard(clipboard, table, range, contents) {
-  const html = formatExcelClipboardHtml(table, range);
+export function writeExcelClipboard(clipboard, table, range, contents, displayOptions) {
+  const html = formatExcelClipboardHtml(table, range, displayOptions);
   clipboard.setData("text/plain", contents.text);
   clipboard.setData(EXCEL_RANGE_TYPE, contents.data);
   clipboard.setData("text/html", html);
 }
 
 /** Called during the native copy/cut event. The caller owns cut undo and any document changes. */
-export function onRangeCopy({ clipboardData, table, range }) {
+export function onRangeCopy({ clipboardData, table, range, displayOptions }) {
   if (!clipboardData) return { error: "clipboard" };
-  const contents = table && copyExcelRange(table, range);
+  const contents = table && copyExcelRange(table, range, displayOptions);
   if (!contents) return { error: "source" };
   try {
-    writeExcelClipboard(clipboardData, table, range, contents);
+    writeExcelClipboard(clipboardData, table, range, contents, displayOptions);
   } catch {
     return { error: "clipboard" };
   }
