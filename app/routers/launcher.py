@@ -1,7 +1,9 @@
 """Loopback-only shortcut catalog and registered application activation."""
 import base64
 import binascii
+import ctypes
 import json
+import logging
 import re
 from pathlib import Path, PureWindowsPath
 from threading import Lock, Timer
@@ -21,6 +23,7 @@ from app.launcher import (
     file_syntax,
     file_target,
     hold_file,
+    icon_resource,
     lnk_source,
     normalize_extension,
     open_file,
@@ -344,27 +347,95 @@ async def delete_entry(request: Request, entry_id: str) -> JSONResponse:
     return JSONResponse({"deleted": True}, headers=HEADERS)
 
 
+def _resource_image(resource):
+    source = icon_resource(resource)
+    release = hold_file(source) if source else None
+    if not release:
+        return None
+    try:
+        if icon_resource(resource) != source:
+            return None
+        return launcher_icons.resource_icon_png(source, resource["index"])
+    finally:
+        release()
+
+
+def _entry_image(request, catalog, entry, *, refresh=False):
+    cache = getattr(request.app.state, "launcher_icons", launcher_icons.ICON_DIR)
+    target = None
+    if entry.kind == "app":
+        if not catalog.apps_enabled:
+            return None
+        target = _target(request, entry.target)
+    if entry.kind == "link" and not entry.manual_icon:
+        return None
+    resource = entry.manual_icon or entry.shortcut_icon
+    extension = normalize_extension(Path(entry.target).suffix) if entry.kind == "file" else None
+    if not resource and extension and extension != ".appref-ms":
+        key = f"type256|{extension}"
+    else:
+        key = json.dumps([entry.id, entry.kind, entry.target, resource], sort_keys=True)
+
+    def detect():
+        if resource:
+            image = _resource_image(resource)
+            if image or refresh or entry.manual_icon:
+                return image
+        if entry.kind == "file":
+            if extension == ".appref-ms" and catalog.files_enabled:
+                source = _file_target(request, entry.target)
+                image = launcher_icons.cached_shell_image(source) if source else None
+                if image or refresh:
+                    return image
+            produce = getattr(request.app.state, "launcher_type_icon", launcher_icons.type_icon_png)
+            return produce(extension) if extension else None
+        produce = getattr(request.app.state, "launcher_exe_icon", launcher_icons.exe_icon_png)
+        return produce(target) if target else None
+
+    return launcher_icons.cached(cache, key, detect, refresh=refresh, source=target if not resource else None)
+
+
 def _icon(request: Request, entry_id: str) -> Response:
     catalog = _catalog(request)
     entry = catalog.entries.get(entry_id)
     if entry is None:
         return _error("등록된 바로가기를 찾을 수 없어요.", 404)
-    cache = getattr(request.app.state, "launcher_icons", launcher_icons.ICON_DIR)
-    if entry.kind == "file":  # the icon of the program Windows associates with the extension
-        extension = normalize_extension(Path(entry.target).suffix)
-        found = launcher_icons.file_icon(cache, extension, getattr(request.app.state, "launcher_type_icon",
-                                                                    launcher_icons.type_icon_png)) if extension else None
-        if found is None:
-            return _error("아이콘이 없어요.", 404)
-        return Response(found[0], media_type=found[1], headers=ICON_HEADERS)
-    if entry.kind != "app":
-        return _error("링크 아이콘은 화면에서 이니셜로 그려요.", 404)
-    target = _target(request, entry.target) if catalog.apps_enabled else None
-    found = launcher_icons.program_icon(cache, target, getattr(request.app.state, "launcher_exe_icon",
-                                                               launcher_icons.exe_icon_png)) if target else None
+    found = _entry_image(request, catalog, entry)
     if found is None:
         return _error("아이콘이 없어요.", 404)
     return Response(found[0], media_type=found[1], headers=ICON_HEADERS)
+
+
+def _refresh_images(request, entry_id):
+    catalog = _catalog(request)
+    entries = catalog.entries.values()
+    if entry_id is not None:
+        if entry_id not in catalog.entries:
+            return _error("등록된 바로가기를 찾을 수 없어요.", 404)
+        entries = [catalog.entries[entry_id]]
+    result = {"updated": 0, "kept": 0, "skipped": 0}
+    for entry in entries:
+        if entry.manual_icon or entry.kind == "link":
+            result["skipped"] += 1
+        else:
+            try:
+                found = _entry_image(request, catalog, entry, refresh=True)
+            except (ctypes.ArgumentError, ValueError) as exc:
+                logging.getLogger(__name__).warning("Launcher icon refresh kept cached %s icon (%s)",
+                                                    entry.kind, type(exc).__name__)
+                found = None
+            result["updated" if found else "kept"] += 1
+    return JSONResponse(result, headers=HEADERS)
+
+
+@router.post("/icons/refresh")
+async def refresh_images(request: Request) -> JSONResponse:
+    body = await _write_body(request, limit=256)
+    if isinstance(body, JSONResponse):
+        return body
+    if not isinstance(body, dict) or set(body) - {"id"} or ("id" in body and not isinstance(body["id"], str)):
+        return _error("요청 내용이 올바르지 않아요.", 422)
+    return await run_in_threadpool(_refresh_images, request, body.get("id"))
 
 
 @router.get("/entries/{entry_id}/icon")
@@ -407,6 +478,11 @@ def _browse(request: Request, kind: str, name: str | None) -> JSONResponse:
         _browsing.release()
     if not raw:
         return JSONResponse({"cancelled": True}, headers=HEADERS)
+    if kind == "icon":
+        resource = {"path": raw, "index": 0}
+        if not _resource_image(resource):
+            return _error("이 파일에서 아이콘을 읽을 수 없어요.", 422)
+        return JSONResponse({"manual_icon": resource}, headers=HEADERS)
     if raw.lower().endswith(".lnk"):  # a picked shortcut is followed to its original, like a dropped one
         return _from_shortcut(request, _read_file_bytes(raw))
     result = _classify(request, raw)
@@ -434,6 +510,9 @@ def _from_shortcut(request: Request, data: bytes | None) -> JSONResponse:
     result = _classify(request, shortcut.target)
     if isinstance(result, JSONResponse):
         return result
+    icon = {"path": shortcut.icon_path, "index": shortcut.icon_index}
+    if icon_resource(icon):
+        result["shortcut_icon"] = icon
     return JSONResponse({**result, "from_shortcut": True, "had_arguments": shortcut.had_arguments}, headers=HEADERS)
 
 
@@ -444,7 +523,7 @@ async def browse(request: Request) -> JSONResponse:
         return body
     kind = body.get("kind", "app") if isinstance(body, dict) else None
     name = body.get("name") if isinstance(body, dict) else None
-    if (not isinstance(body, dict) or set(body) - {"kind", "name"} or kind not in ("app", "file")
+    if (not isinstance(body, dict) or set(body) - {"kind", "name"} or kind not in ("app", "file", "icon")
             or (name is not None and not (isinstance(name, str) and 0 < len(name) <= 128 and name.isprintable()
                                           and not re.search(r'[\\/:*?"<>|]', name)))):
         return _error("요청 내용이 올바르지 않아요.", 422)

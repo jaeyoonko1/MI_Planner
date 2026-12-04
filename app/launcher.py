@@ -42,10 +42,14 @@ class Entry:
     kind: str
     aliases: tuple[str, ...]
     target: str
+    shortcut_icon: dict | None = None
+    manual_icon: dict | None = None
 
     def public(self, *, ready: bool = True) -> dict:
         result = {"id": self.id, "label": self.label, "kind": self.kind,
                   "aliases": self.aliases, "ready": ready}
+        if self.manual_icon:
+            result["manual_icon"] = True
         if self.kind == "link":
             result["url"] = self.target
         return result
@@ -165,7 +169,7 @@ def _local_file(path: PureWindowsPath) -> Path | None:
     try:
         if ctypes.windll.kernel32.GetDriveTypeW(ctypes.c_wchar_p(target.anchor)) != 3:  # DRIVE_FIXED
             return None
-        for part in (target, *target.parents):
+        for part in (*reversed(target.parents), target):
             if part.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
                 return None
         if target.resolve(strict=True) != target or not target.is_file():
@@ -179,6 +183,18 @@ def file_target(raw: str) -> Path | None:
     """The real file behind a registered path, or None. Called again right before opening."""
     parsed = file_syntax(raw)
     return _local_file(parsed[0]) if parsed else None
+
+
+def icon_resource(value: object) -> Path | None:
+    if not isinstance(value, dict) or set(value) != {"path", "index"}:
+        return None
+    index = value["index"]
+    if type(index) is not int or not -65535 <= index <= 65535:
+        return None
+    path = _plain_syntax(value["path"])
+    if not path or path.suffix.lower() not in {".ico", ".exe", ".dll"}:
+        return None
+    return _local_file(path)
 
 
 def lnk_source(raw: str) -> Path | None:
@@ -289,7 +305,7 @@ def catalog_from_config(config: dict) -> Catalog:
             entries.pop(key, None)
             duplicates.add(key)
             continue
-        entries[key] = Entry(key, label, kind, tuple(aliases), target)
+        entries[key] = Entry(key, label, kind, tuple(aliases), target, item.get("shortcut_icon"), item.get("manual_icon"))
     return Catalog(entries, section.get("apps_enabled") is True, invalid,
                    section.get("files_enabled") is True, frozenset(extensions), section.get("reuse_link_tabs") is True,
                    section.get("focus_file_windows") is True)
@@ -313,7 +329,7 @@ def windows_target(raw: str) -> Path | None:
             canonical_root = root.resolve(strict=True)
             if canonical_root != root or target.resolve(strict=True) != target:
                 return None
-            for part in (target, *target.parents):
+            for part in (*reversed(target.parents), target):
                 if part.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
                     return None
             if target.is_file():

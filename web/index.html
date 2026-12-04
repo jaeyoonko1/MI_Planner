@@ -159,6 +159,7 @@
   <dialog class="launcher-dialog" id="launcher-dialog" aria-labelledby="launcher-title">
     <header class="launcher-header">
       <h2 id="launcher-title">바로가기</h2>
+      <button class="btn sm" id="launcher-refresh-icons" type="button">아이콘 일괄 업데이트</button>
       <button class="btn sm launcher-add" id="launcher-add" type="button">바로가기 추가</button>
       <button class="launcher-close" id="launcher-close" type="button" aria-label="바로가기 닫기"><kbd>Esc</kbd></button>
     </header>
@@ -173,6 +174,11 @@
       <label>별칭 <small>쉼표로 구분 · 선택</small><input id="launcher-f-aliases" maxlength="300" autocomplete="off"></label>
       <label id="launcher-f-url-wrap">주소 <small>https로 시작</small><input id="launcher-f-url" maxlength="2048" autocomplete="off" inputmode="url" spellcheck="false"></label>
       <label id="launcher-f-exe-wrap">경로 <small id="launcher-f-exe-hint">Program Files 아래 .exe</small><span class="launcher-exe-row"><input id="launcher-f-exe" maxlength="1024" autocomplete="off" spellcheck="false"><button class="btn sm" id="launcher-f-browse" type="button">찾아보기…</button></span></label>
+      <div class="launcher-actions">
+        <button class="btn sm" id="launcher-f-icon" type="button">아이콘 직접 지정…</button>
+        <button class="btn sm" id="launcher-f-auto" type="button">자동 감지</button>
+        <small id="launcher-f-icon-mode" role="status"></small>
+      </div>
       <p class="launcher-form-note" id="launcher-form-note"></p>
       <p class="launcher-status" id="launcher-form-status" role="status"></p>
       <div class="launcher-actions">

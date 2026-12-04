@@ -36,11 +36,16 @@ def pick(kind: str = "app", extensions=(), name: str | None = None) -> str | Non
 
     The filter is the allowed kind plus "all files"; whatever is picked is validated by the server afterwards.
     """
-    if kind == "app":
+    if kind == "icon":
+        options = {"title": "아이콘 파일", "extensions": [".ico", ".exe", ".dll"]}
+    elif kind == "app":
         options = {"title": "프로그램 (*.exe)", "extensions": [".exe"],
                    "initialdir": os.environ.get("ProgramFiles") or r"C:\Program Files"}
     else:
         options = {"title": "허용한 파일 형식", "extensions": sorted(extensions) or [".*"]}
+    if kind == "file" and name and name.lower().endswith(".appref-ms"):
+        options["extensions"] = [".appref-ms"]
+        options["title"] = "Application Reference"
     if name:
         options["name"] = name
     try:

@@ -17,15 +17,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock
 from typing import Callable
-from urllib.parse import urlsplit
 
 from app.launcher import (BLOCKED_EXTENSIONS, ID, MAX_ENTRIES, MAX_EXTENSIONS, _exe_syntax, _label, _link, _origin, file_syntax,
-                          normalize_extension)
+                          icon_resource, normalize_extension)
 
 _LOCK = Lock()
 LOCK_WAIT = 3.0
 MAX_BODY = 8192
-FIELDS = {"kind", "label", "aliases", "url", "exe", "path", "enable_apps", "enable_files", "allow_extension"}
+FIELDS = {"kind", "label", "aliases", "url", "exe", "path", "enable_apps", "enable_files", "allow_extension", "shortcut_icon", "manual_icon"}
 
 
 class StoreError(Exception):
@@ -196,6 +195,15 @@ def _fields(body: object, *, partial: bool) -> dict:
         if not isinstance(body["allow_extension"], str):
             raise StoreError("요청 내용이 올바르지 않아요.")
         result["allow_extension"] = body["allow_extension"]
+    if "manual_icon" in body:
+        value = body["manual_icon"]
+        if value is not None and not icon_resource(value):
+            raise StoreError("로컬 아이콘 파일을 확인해 주세요.")
+        result["manual_icon"] = value
+    if "shortcut_icon" in body:
+        if not (result.get("exe") or result.get("path")) or not icon_resource(body["shortcut_icon"]):
+            raise StoreError("로컬 아이콘 파일을 확인해 주세요.")
+        result["shortcut_icon"] = body["shortcut_icon"]
     if "kind" in body:
         if body["kind"] not in ("link", "app", "file"):
             raise StoreError("유형은 링크, 프로그램, 파일 중 하나여야 해요.")
@@ -400,7 +408,11 @@ def add_entry(path: Path, body: object, exe_check: Callable[[str], object], expe
         else:
             entry["exe"] = _exe(fields.get("exe", ""), exe_check)
             _apps_gate(section, fields.get("enable_apps"))
+        if kind != "link" and "shortcut_icon" in fields:
+            entry["shortcut_icon"] = fields["shortcut_icon"]
         section["enabled"] = True
+        if fields.get("manual_icon"):
+            entry["manual_icon"] = fields["manual_icon"]
         section.setdefault("entries", []).append(entry)
         _write(path, text, data, section)
         return entry["id"]
@@ -438,6 +450,14 @@ def update_entry(path: Path, entry_id: str, body: object, exe_check: Callable[[s
             if fields.get("exe"):
                 entry["exe"] = _exe(fields["exe"], exe_check)
                 _apps_gate(section, fields.get("enable_apps"))
+        if entry["kind"] != "link" and (fields.get("path") or fields.get("exe")):
+            entry.pop("shortcut_icon", None)
+            if "shortcut_icon" in fields:
+                entry["shortcut_icon"] = fields["shortcut_icon"]
+        if "manual_icon" in fields:
+            entry.pop("manual_icon", None)
+            if fields["manual_icon"]:
+                entry["manual_icon"] = fields["manual_icon"]
         entries[_find(section, entry_id)] = entry
         _unused_origin_removed(section, previous, allow_http)
         _write(path, text, data, section)

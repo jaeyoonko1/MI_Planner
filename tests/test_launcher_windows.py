@@ -116,7 +116,7 @@ def test_there_is_no_endpoint_that_names_a_process_or_a_window(api):
     assert paths == {ROOT, ROOT + "/apps/{program_id}/ticket", ROOT + "/apps/{program_id}/open",
                      ROOT + "/files/{program_id}/ticket", ROOT + "/files/{program_id}/open",
                      ROOT + "/entries", ROOT + "/entries/{entry_id}", ROOT + "/entries/{entry_id}/icon",
-                     ROOT + "/browse", ROOT + "/resolve-lnk", ROOT + "/running"}
+                     ROOT + "/browse", ROOT + "/resolve-lnk", ROOT + "/running", ROOT + "/icons/refresh"}
 
 
 @pytest.mark.parametrize("header,value", [("origin", "http://evil.example.invalid"), ("sec-fetch-site", "cross-site")])

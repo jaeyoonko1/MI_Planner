@@ -629,3 +629,73 @@ def test_icon_urls_carry_the_list_version_so_a_changed_target_is_not_served_from
     assert client.get(f"{ROOT}/entries/{key}/icon?{query}", headers=GET).status_code == 200
     for bad in ("v=", "x=1", "v=1&v=2", "v=../x", "v=" + "a" * 17, "v=A"):
         assert client.get(f"{ROOT}/entries/{key}/icon?{bad}", headers=GET).status_code == 403, bad
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows shell shortcut")
+def test_dropped_shortcut_icon_survives_save_and_restart(fixture, tmp_path):
+    from app import launcher_icons
+
+    client, config, app = fixture
+    doc = tmp_path / "sample.txt"
+    doc.write_text("synthetic", encoding="ascii")
+    app.state.launcher_file_target = file_target
+    shortcut = tmp_path / "sample.lnk"
+    library = Path(os.environ["SystemRoot"]) / "System32" / "shell32.dll"
+    subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                    "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:MI_LINK);"
+                    "$s.TargetPath=$env:MI_DOC;$s.IconLocation=$env:MI_ICON+',42';$s.Save()"],
+                   env={**os.environ, "MI_LINK": str(shortcut), "MI_DOC": str(doc), "MI_ICON": str(library)},
+                   check=True)
+    regular = add_file(client, str(doc), allow_extension=".txt", enable_files=True).json()["id"]
+    endpoint = f"{ROOT}/entries/{regular}/icon"
+    default = client.get(endpoint, headers=GET)
+    assert default.status_code == 200
+    resolved = resolve(client, shortcut.read_bytes()).json()
+    assert resolved["shortcut_icon"] == {"path": str(library), "index": 42}
+    # Re-drop in the existing item's edit form; preserve its ID and pin.
+    assert send(client, "PATCH", f"{ROOT}/entries/{regular}",
+                {"path": resolved["path"], "shortcut_icon": resolved["shortcut_icon"]}).status_code == 200
+    fresh = create_app(tmp_path / "restarted.db", tmp_path / "vault")
+    fresh.state.launcher_config = config
+    fresh.state.launcher_icons = tmp_path / "fresh-icons"
+    with TestClient(fresh, base_url=ORIGIN, client=("127.0.0.1", 51234)) as restarted:
+        actual = restarted.get(endpoint, headers=GET)
+        assert actual.status_code == 200 and actual.content != default.content
+        assert actual.content == launcher_icons.resource_icon_png(library, 42)
+        assert actual.content != launcher_icons.resource_icon_png(library, 0)
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows ClickOnce reference")
+def test_appref_uses_original_path_and_survives_restart(fixture, tmp_path, monkeypatch):
+    from app import launcher_icons
+
+    client, config, app = fixture
+    reference = tmp_path / "Example.appref-ms"
+    reference.write_text("fixture", encoding="utf-16")
+    app.state.launcher_file_target = file_target
+    app.state.launcher_browse = lambda kind, extensions, name: str(reference)
+    chosen = client.post(f"{ROOT}/browse", headers=WRITE,
+                         json={"kind": "file", "name": reference.name}).json()
+    assert chosen == {"kind": "file", "path": str(reference), "extension": ".appref-ms"}
+    key = add_file(client, chosen["path"], allow_extension=".appref-ms", enable_files=True).json()["id"]
+    endpoint = f"{ROOT}/entries/{key}/icon"
+    # Simulate Explorer having a distinct per-item icon; the application's disk cache outlives the process.
+    image = launcher_icons._png(2, 2, b"\x10\x70\x90\xff" * 4)
+    seen = []
+    monkeypatch.setattr(launcher_icons, "cached_shell_image", lambda path: seen.append(path) or image)
+    assert client.get(endpoint, headers=GET).content == image and seen == [reference]
+    assert app.state.opened == []
+    fresh = create_app(tmp_path / "data.db", tmp_path / "vault")
+    fresh.state.launcher_config = config
+    fresh.state.launcher_icons = app.state.launcher_icons
+    fresh.state.launcher_open_file = app.state.opened.append
+    with TestClient(fresh, base_url=ORIGIN, client=("127.0.0.1", 51234)) as restarted:
+        assert restarted.get(endpoint, headers=GET).content == image and seen == [reference]
+        ticket, opened = ticket_and_open(restarted, key)
+        assert ticket.status_code == opened.status_code == 200 and app.state.opened == [reference]
+
+
+@pytest.mark.parametrize("path,index", [(r"\\server\share\icon.ico", 0), ("https://example.invalid/i.ico", 0),
+                                        (r"C:\temp\bad.txt", 0), (r"C:\temp\icon.ico", 90000)])
+def test_unusable_custom_icon_cannot_be_registered(fixture, path, index):
+    client, config, _ = fixture
+    result = add_file(client, shortcut_icon={"path": path, "index": index})
+    assert result.status_code == 422 and not config.exists()

@@ -1,11 +1,11 @@
 """Read the target of a Windows .lnk shortcut from its bytes (V-043).
 
-The file is parsed, never opened by the shell: nothing is resolved, searched for or executed. Only the stored
-local target path is returned, plus whether the shortcut carried arguments (they are dropped). The bytes are
-never written anywhere.
+The file is parsed, never opened by the shell: nothing is resolved, searched for or executed. The parser returns the stored
+target, optional icon location and index, and whether arguments were dropped. The bytes are never stored.
 """
 from __future__ import annotations
 
+import locale
 import struct
 from dataclasses import dataclass
 
@@ -21,6 +21,8 @@ class LnkError(Exception):
 class Shortcut:
     target: str
     had_arguments: bool
+    icon_path: str = ""
+    icon_index: int = 0
 
 
 def _u32(data: bytes, at: int) -> int:
@@ -83,6 +85,7 @@ def parse(data: bytes) -> Shortcut:
             tail = _cstring(info, base + suffix, False)
         at = base + size
         arguments = ""
+        icon_path = ""
         for bit in (0x04, 0x08, 0x10, 0x20, 0x40):  # name, relative path, working dir, arguments, icon
             if not flags & bit:
                 continue
@@ -95,10 +98,12 @@ def parse(data: bytes) -> Shortcut:
                 raise LnkError("바로가기 파일 형식이 올바르지 않아요.")
             if bit == 0x20:
                 arguments = data[at + 2:end].decode("utf-16-le" if wide else "cp1252", "replace")
+            if bit == 0x40:
+                icon_path = data[at + 2:end].decode("utf-16-le" if wide else locale.getpreferredencoding(False), "replace")
             at = end
     except (struct.error, UnicodeError) as exc:
         raise LnkError("바로가기 파일 형식이 올바르지 않아요.") from exc
     target = text + tail
     if not target:
         raise LnkError("바로가기에서 원본 경로를 읽지 못했어요.")
-    return Shortcut(target, bool(arguments.strip()))
+    return Shortcut(target, bool(arguments.strip()), icon_path, struct.unpack_from("<i", data, 56)[0])

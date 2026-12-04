@@ -1,5 +1,7 @@
 """V-042: shortcut icons (program icon read locally and cached, links drawn as an initial, nothing from the network) and the native file dialog."""
+import ctypes
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -161,3 +163,52 @@ def test_browse_when_no_dialog_is_available(env):
 
     app.state.launcher_browse = broken
     assert c.post("/api/launcher/browse", headers=POST, content="{}").status_code == 501
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows local icon resource")
+@pytest.mark.parametrize("error", [None, ctypes.ArgumentError, ValueError])
+def test_bulk_refresh_mixed_catalog_preserves_manual_and_failed_icons(env, error):
+    app, client, calls, tmp = env
+    config = app.state.launcher_config
+    data = json.loads(config.read_text("utf-8"))
+    section = data["launcher"]
+    section.update(files_enabled=True, file_extensions=[".txt", ".appref-ms"])
+    library = str(Path(os.environ["SystemRoot"]) / "System32" / "shell32.dll")
+    manual = {"path": library, "index": 42}
+    section["entries"].extend([
+        {"id": "custom", "kind": "link", "label": "Manual", "url": section["entries"][0]["url"], "manual_icon": manual},
+        {"id": "doc", "kind": "file", "label": "File", "path": str(tmp / "note.txt")},
+        {"id": "ref", "kind": "file", "label": "AppRef", "path": str(tmp / "demo.appref-ms")},
+        {"id": "shortcut", "kind": "file", "label": "Shortcut", "path": str(tmp / "note.txt"), "shortcut_icon": manual},
+    ])
+    config.write_text(json.dumps(data), encoding="utf-8")
+    (tmp / "note.txt").touch()
+    (tmp / "demo.appref-ms").write_text("fixture", encoding="utf-16")
+    def icon(key):
+        return client.get(f"/api/launcher/entries/{key}/icon", headers=GET).content
+    app.state.launcher_type_icon = lambda ext: PNG
+    before = {k: icon(k) for k in ("custom", "doc", "ref", "shortcut", "tool")}
+    assert before["doc"] == before["ref"] == before["tool"] == PNG
+    assert before["custom"] == before["shortcut"] != PNG
+    new_icon = launcher_icons._png(2, 2, b"\x11\x30\x90\xff" * 4)
+    app.state.launcher_exe_icon = lambda target: new_icon
+    def failed_type_icon(extension):
+        if error:
+            raise error("synthetic extraction failure")
+        return None
+
+    app.state.launcher_type_icon = failed_type_icon
+    saved_config = config.read_bytes()
+    result = client.post("/api/launcher/icons/refresh", headers=POST, json={})
+    assert result.json() == {"updated": 2, "kept": 2, "skipped": 2}
+    assert config.read_bytes() == saved_config
+    assert icon("tool") == new_icon
+    app.state.launcher_target = lambda raw: None
+    failed = client.post("/api/launcher/icons/refresh", headers=POST, json={"id": "tool"})
+    assert failed.json()["kept"] == 1 and icon("tool") == new_icon
+    assert all(icon(k) == before[k] for k in ("custom", "doc", "ref", "shortcut"))
+    assert client.post("/api/launcher/icons/refresh", json={}).status_code == 403
+    version = client.get("/api/launcher", headers=GET).json()["version"]
+    saved = client.patch("/api/launcher/entries/custom", headers={**POST, "x-mi-launcher-version": version},
+                         json={"manual_icon": None})
+    assert saved.status_code == 200
+    assert client.get("/api/launcher/entries/custom/icon", headers=GET).status_code == 404

@@ -13,7 +13,7 @@ export async function loadIcon(id, version) {
       let url = "";
       try {
         const response = await fetch(`/api/launcher/entries/${encodeURIComponent(id)}/icon?v=${encodeURIComponent(version || "none")}`, {
-          headers: { "X-MI-Launcher": "1" }, mode: "same-origin", cache: "force-cache", redirect: "error",
+          headers: { "X-MI-Launcher": "1" }, mode: "same-origin", cache: "no-cache", redirect: "error",
           signal: AbortSignal.timeout(8000),
         });
         const type = response.headers.get("content-type") || "";

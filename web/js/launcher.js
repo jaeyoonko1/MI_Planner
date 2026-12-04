@@ -104,7 +104,7 @@ function shortcutIcon(item, version) {
   const initial = el("span", "launcher-initial", initialOf(item.label));
   // Links are always an initial with a colour fixed by the name: the server never fetches anything from the network.
   initial.style.setProperty("--h", String(hueOf(item.id + item.label)));
-  if (item.kind === "link") {
+  if (item.kind === "link" && !item.manual_icon) {
     box.append(initial);
     return box;
   }
@@ -513,9 +513,9 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
       if (controller.signal.aborted || catalogRequest !== controller) return;
       const text = JSON.stringify(data);
       const unchanged = silent && catalogState === "ready" && text === catalogText;
+      if (unchanged) return; // Rendered click handlers still reference these catalog items.
       catalogText = text;
       setCatalog(data);
-      if (unchanged) return;
     } catch {
       if (controller.signal.aborted || catalogRequest !== controller) return;
       if (silent && catalogState === "ready") return; // keep showing the last good list
@@ -640,6 +640,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     formState = { mode, id: item?.id, kind: item?.kind || "link", approvals: {}, browseName: "" };
     form.dataset.mode = mode;
     byId("form-title").textContent = mode === "add" ? "바로가기 추가" : "바로가기 수정";
+    byId("f-icon-mode").textContent = item?.manual_icon ? "직접 지정" : "자동 감지";
     fields.label.value = item?.label || "";
     fields.aliases.value = item?.aliases?.join(", ") || "";
     fields.url.value = item?.kind === "link" ? item.url.href : "";
@@ -661,7 +662,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     fields.label.focus({ preventScroll: true });
   }
 
-  const formSnapshot = () => JSON.stringify([fields.label.value, fields.aliases.value, fields.url.value, fields.exe.value]);
+  const formSnapshot = () => JSON.stringify([fields.label.value, fields.aliases.value, fields.url.value, fields.exe.value, formState?.manualIcon, formState?.picked?.shortcut_icon]);
   const formDirty = () => Boolean(formState && !form.hidden && formState.initial !== undefined && formSnapshot() !== formState.initial);
 
   // Closing the window by shortcut or an outside click never throws away typed input silently: with unsaved input the
@@ -718,9 +719,18 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     formEnable.disabled = true;
     try {
       const body = formBody(values);
+      if (state.picked?.shortcut_icon && state.picked.kind === state.kind &&
+          state.picked.path === (body.path || body.exe)) body.shortcut_icon = state.picked.shortcut_icon;
+      if (state.manualIcon !== undefined) body.manual_icon = state.manualIcon;
       const saved = state.mode === "add" ? await write("POST", "", body, listVersion)
         : await write("PATCH", "/" + encodeURIComponent(state.id), body, listVersion);
       hideForm(false);
+      let autoResult;
+      if (state.manualIcon === null) {
+        try { autoResult = await request("/icons/refresh", { body: { id: saved.id } }); }
+        catch { autoResult = { kept: 1 }; }
+        forgetIcons();
+      }
       await reloadAndSelect(saved.id);
       let text = state.mode === "add" ? "바로가기를 추가했어요." : "바로가기를 수정했어요.";
       let full = false;
@@ -732,6 +742,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
           text += " 도크가 가득 찼어요, 하나를 빼세요.";
         }
       }
+      if (autoResult?.kept) text += " 자동 감지에 실패해 기존 자동 아이콘을 유지했어요.";
       announce(text, full);
       input.focus({ preventScroll: true });
     } catch (error) {
@@ -771,6 +782,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
       return;
     }
     if (formState.mode === "add") setFormKind(result.kind);
+    formState.picked = result;
     fields.exe.value = result.path;
     if (formState.mode === "add" && !fields.label.value.trim()) fields.label.value = hint || stemOf(result.path);
     formState.approvals = {};
@@ -833,6 +845,10 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     if (state.mode === "add") setFormKind(/\.exe$/i.test(file.name) ? "app" : "file");
     if (state.mode === "add" && !fields.label.value.trim()) fields.label.value = stemOf(file.name);
     state.browseName = file.name;
+    if (/\.appref-ms$/i.test(file.name) && state.kind === "file") {
+      await browseExe();
+      return;
+    }
     formStatus.classList.remove("is-error");
     formStatus.textContent = "브라우저가 끌어온 파일의 위치를 알려주지 않아요. ‘찾아보기…’에서 같은 파일을 고르거나, "
       + "탐색기에서 파일을 선택하고 Ctrl+Shift+C로 복사한 경로를 붙여넣어 주세요.";
@@ -889,6 +905,47 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     }
   }
 
+  const iconUpdates = new BroadcastChannel("mi.launcher.icons");
+  iconUpdates.addEventListener("message", () => {
+    forgetIcons();
+    renderCatalog();
+  });
+  byId("refresh-icons").addEventListener("click", async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    announce("아이콘을 확인하는 중…");
+    try {
+      const counts = await request("/icons/refresh", { body: {} });
+      iconUpdates.postMessage("refresh");
+      forgetIcons();
+      await loadCatalog();
+      announce(`아이콘 갱신 ${counts.updated}개 · 감지 실패 ${counts.kept}개 · 건너뜀 ${counts.skipped}개`);
+    } catch (error) {
+      announce(error.message, true);
+    } finally {
+      button.disabled = false;
+    }
+  });
+  byId("f-auto").addEventListener("click", () => {
+    formState.manualIcon = null;
+    byId("f-icon-mode").textContent = "저장 시 자동 감지";
+  });
+  byId("f-icon").addEventListener("click", async () => {
+    if (browsingNow) return;
+    const state = formState;
+    browsingNow = true;
+    try {
+      const result = await request("/browse", { body: { kind: "icon" } });
+      if (state === formState && result.manual_icon) {
+        state.manualIcon = result.manual_icon;
+        byId("f-icon-mode").textContent = "직접 지정 · " + stemOf(result.manual_icon.path);
+      }
+    } catch (error) {
+      if (state === formState) formError(error.message);
+    } finally {
+      browsingNow = false;
+    }
+  });
   add.addEventListener("click", () => showForm("add"));
   edit.addEventListener("click", () => {
     const item = results[selected];

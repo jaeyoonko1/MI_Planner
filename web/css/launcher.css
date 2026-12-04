@@ -102,7 +102,8 @@
   padding: 17px var(--launcher-gutter) 11px;
 }
 .launcher-header h2 { font-size: 20px; font-weight: 690; letter-spacing: -.04em; }
-.launcher-header .launcher-add { margin-left: auto; margin-right: 10px; }
+#launcher-refresh-icons { margin-left: auto; }
+.launcher-header .launcher-add { margin-right: 10px; }
 .launcher-close {
   background: transparent;
   border: 0;
@@ -258,6 +259,7 @@
 .launcher-dialog[data-mode="form"] .launcher-filters,
 .launcher-dialog[data-mode="form"] .launcher-result-zone,
 .launcher-dialog[data-mode="form"] .launcher-detail,
+.launcher-dialog[data-mode="form"] #launcher-refresh-icons,
 .launcher-dialog[data-mode="form"] .launcher-add { display: none; }
 .launcher-form { display: grid; gap: 11px; padding: 6px var(--launcher-gutter) 16px; }
 .launcher-form[hidden] { display: none; }
