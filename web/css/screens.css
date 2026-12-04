@@ -290,9 +290,24 @@ body.dragging-task .jc[data-day]:not(.drop), body.dragging-task .wday:not(.drop)
 .le-tid { margin-left: 6px; }
 .jcell-view .le-tid { margin: 0 0 3px 16px; }
 
-/* monthly grid scrolls sideways inside its own rounded frame */
+/* Monthly weeks share available width; text wraps within each column. */
 .jscroll { border: 1px solid var(--line); border-radius: 16px; overflow-x: auto; overflow-y: hidden; padding: 0; background: var(--line); }
-.jgrid { border: 0; border-radius: 0; overflow: visible; width: 100%; min-width: min-content; }
+.jgrid { border: 0; border-radius: 0; overflow: visible; width: 100%; min-width: 0; }
+.jscroll { min-width: 0; }
+.jgrid .jh { min-width: 0; padding: 10px 6px; overflow-wrap: anywhere; }
+.jgrid .jc { min-width: 0; overflow-wrap: anywhere; }
+.jgrid .le { --le-step: 10px; --le-gut: 12px; --le-mk: 17px; }
+.jgrid .le-view { padding: 4px 2px; font-size: 12px; }
+.jgrid .le-text { overflow-wrap: anywhere; word-break: break-word; }
+.jgrid .month-preview-collapsed .le-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.jgrid .le-line { flex-wrap: wrap; max-width: 100%; padding-left: min(calc(var(--d, 0) * var(--le-step)), 28%); }
+.jgrid .le-text { flex-basis: 25%; }
+.jgrid .le-tid { max-width: 100%; min-width: 0; flex-wrap: wrap; overflow-wrap: anywhere; }
+.jgrid .le-line[hidden], .jgrid .jauto-item[hidden], .jmore[hidden] { display: none; }
+.jmore { display: block; max-width: 100%; min-height: 28px; border: 0; border-radius: 6px; padding: 4px 6px; background: transparent; color: var(--accent); font: 600 12px var(--font); cursor: pointer; text-align: left; overflow-wrap: anywhere; }
+.jmore:hover { background: var(--panel-2); }
+.jmore:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.jgrid .jauto { min-width: 0; margin-left: 2px; margin-right: 2px; }
 
 /* the closed inspector sits off-canvas: never let it widen the page */
 .main { overflow: hidden; }

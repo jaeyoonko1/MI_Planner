@@ -54,9 +54,11 @@ const VERIFY = {
 };
 const FLOW = {
   project: "MI_Planner",
-  updated: "2026-12-03",
+  updated: "2026-12-04",
   phases: [
     { id: "V", name: "VOC (사용자 의견)", goal: "쌓인 의견을 우선순위 1→5 순으로 먼저 처리한다 (docs/VOC.md)", tasks: [
+      { id: "V-037", title: "[개선·우선2] C-04 월간 폭과 줄 미리보기", tool: "Codex", size: "M", done: false,
+        desc: "가로 넘침을 없애고 요일 행·주 열을 유지. 36개 폭/달/설정 조합과 편집·실패 초안·이동/Undo 합성 검증. 원문 전체 유지·정확한 +N줄 접근. 교차 리뷰 전·push 보류. 물리IME/클립보드/Office/F11 미실행." },
       { id: "V-032", title: "[개선·우선3] 페이지 노트 URL 자동 링크", tool: "Codex", size: "S", done: true,
         desc: "완료 · 페이지 노트 URL 뒤 Space 자동 링크·구두점·Undo/Redo·저장 왕복 출고 확인. 합성 조합 이벤트와 물리 IME를 구별하며 물리 한글 IME 미실행." },
       { id: "V-031", title: "[기능추가·우선3] 상단 경로에서 상위 페이지 이동", tool: "Codex", size: "S", done: true,

@@ -4,6 +4,7 @@ import { api } from "./api.js";
 import { hub } from "./hub.js";
 import { enableDayDrops, mountDay } from "./dayeditor.js";
 import { editorKeys } from "./lineeditor.js";
+import { monthPreview } from "./month-preview.js";
 import { taskRow } from "./taskrow.js";
 import { addDays, debounce, el, emptyState, errorState, fmtMD, iso, mondayOf, skeleton, store, svg, todayISO, WD } from "./ui.js";
 
@@ -70,6 +71,7 @@ export async function renderJournal(container, month, onNavigate, onViewed) {
   const layout = el("div", "jlayout");
   const trayBox = el("aside", "tray");
   const trayList = el("div", "tlist");
+  let previews = [];
 
   function paintHero() {
     const grow = el("div", "grow");
@@ -113,15 +115,34 @@ export async function renderJournal(container, month, onNavigate, onViewed) {
     if (!items.length) return null;
     const box = el("div", "jauto");
     box.title = "납기 할일 (자동 표시, 일지 파일에는 저장되지 않아요)";
-    for (const t of items) box.append(el("div", key < today ? "jauto-item late" : "jauto-item", `⏰ ${t.title}`));
+    items.forEach((t, i) => {
+      const row = el("div", key < today ? "jauto-item late" : "jauto-item", `⏰ ${t.title}`);
+      row.title = t.title;
+      row.hidden = i >= 2;
+      box.append(row);
+    });
+    if (items.length > 2) {
+      const more = el("button", "jmore", `+${items.length - 2}개 납기 펼치기`);
+      more.type = "button";
+      more.setAttribute("aria-expanded", "false");
+      more.addEventListener("click", () => {
+        const open = more.getAttribute("aria-expanded") !== "true";
+        [...box.querySelectorAll(".jauto-item")].forEach((row, i) => { row.hidden = !open && i >= 2; });
+        more.setAttribute("aria-expanded", String(open));
+        more.textContent = open ? "납기 접기" : `+${items.length - 2}개 납기 펼치기`;
+      });
+      box.append(more);
+    }
     return box;
   }
 
   function paintGrid() {
+    previews.forEach((preview) => preview.destroy());
+    previews = [];
     hub.clearDays();
     const weeks = weeksOf(month);
     const rows = showWeekend ? 7 : 5;
-    grid.style.gridTemplateColumns = `40px repeat(${weeks.length}, minmax(168px, 1fr))`;
+    grid.style.gridTemplateColumns = `32px repeat(${weeks.length}, minmax(0, 1fr))`;
     const cells = [el("div", "jh")];
     weeks.forEach((w, i) => {
       const h = el("div", "jh" + (w[0] <= today && today <= w[6] ? " cur" : ""));
@@ -141,7 +162,10 @@ export async function renderJournal(container, month, onNavigate, onViewed) {
           cell.dataset.day = key;
           const host = el("div", "jcell-view");
           cell.append(host);
-          mountDay(host, key, data.days[key] || "");
+          const controller = mountDay(host, key, data.days[key] || "");
+          const preview = monthPreview(host, controller, key);
+          previews.push(preview);
+          cell.append(preview.button);
           const a = autoBox(key);
           if (a) cell.append(a);
         }
