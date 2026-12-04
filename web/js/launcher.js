@@ -3,6 +3,7 @@ import { toast } from "./toast.js";
 import { EDITING, OVERLAY, hoverAllowed as pointerMayOpen } from "./launcher-hover.js";
 import { formBody, formProblem } from "./launcher-edit-model.js";
 import { forgetIcons, iconUrls, loadIcon } from "./launcher-icon-cache.js";
+import { bindMagnify } from "./launcher-dock-fx.js";
 import { el } from "./ui.js";
 
 const PIN_KEY = "mi.launcher.pins";
@@ -54,10 +55,12 @@ async function write(method, path, body, version) {
 }
 
 // Icons: see launcher-icon-cache.js.
+// Hues that keep white lettering readable on the tile gradient (no yellows or light greens).
+const HUES = [2, 12, 24, 158, 172, 186, 202, 216, 230, 246, 262, 280, 298, 318, 336];
 const hueOf = text => {
   let hash = 2166136261;
   for (const ch of text) hash = Math.imul(hash ^ ch.codePointAt(0), 16777619) >>> 0;
-  return hash % 360;
+  return HUES[hash % HUES.length];
 };
 const extensionOf = path => (path.trim().replace(/^"(.*)"$/, "$1").match(/\.[A-Za-z0-9][A-Za-z0-9_+-]*$/)?.[0] || "").toLowerCase();
 const initialOf = label => Array.from(label.trim())[0]?.toUpperCase() || "?";
@@ -191,6 +194,8 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
   let composing = false, shortcutComposing = false, hoverTimer, dockTimer, scanTimer, scanning;
   let previous, pointerFocus, pointerInside = false, edgeInside = false, session = 0;
   let recent = [], recentLoading = false, recentLoaded = false, drawingDock = false, catalogText = "";
+  let running = new Set(), runningTimer, resetMagnify;
+  let closeArmed = false, closeTimer, browsingNow = false;
   let formState, removeTimer, removeArmed = false, listVersion = "";
 
   function announce(text, error = false, owner) {
@@ -243,6 +248,10 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
   }
 
   function setDock(open) {
+    clearInterval(runningTimer);
+    runningTimer = open ? setInterval(pollRunning, 2500) : undefined;
+    if (open) setTimeout(pollRunning, 0);
+    else resetMagnify?.();
     dock.dataset.open = String(open);
     handle.setAttribute("aria-expanded", String(open));
     dockItems.inert = !open;
@@ -293,20 +302,60 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     refreshRecent(revision);
   }
 
+  function bounce(button) {
+    if (motion.matches) return;
+    button.classList.remove("is-bouncing");
+    button.getBoundingClientRect(); // restart the animation
+    button.classList.add("is-bouncing");
+    button.addEventListener("animationend", () => button.classList.remove("is-bouncing"), { once: true });
+    setTimeout(pollRunning, 1500);
+  }
+
+  // Which registered programs already have a window: the same lookup the launch uses, asked while the dock is open.
+  async function pollRunning() {
+    if (dock.dataset.open !== "true") return;
+    try {
+      const response = await fetch("/api/launcher/running", {
+        headers: { "X-MI-Launcher": "1" }, mode: "same-origin", cache: "no-store", redirect: "error",
+        signal: AbortSignal.timeout(3000),
+      });
+      const data = response.ok ? await response.json() : null;
+      if (!Array.isArray(data?.ids)) return;
+      running = new Set(data.ids.filter(id => typeof id === "string"));
+      for (const slot of dockItems.querySelectorAll(".launcher-slot")) {
+        if (running.has(slot.dataset.launcherId)) slot.dataset.running = "true";
+        else delete slot.dataset.running;
+      }
+    } catch {
+      // A dot is decoration: keep the last known state.
+    }
+  }
+
   function drawDock() {
     const oldFocus = dockItems.contains(document.activeElement) ? document.activeElement.dataset.launcherId : null;
     const visiblePins = catalogState === "ready" ? pins : [];
+    const tile = (button, label) => {  // a fixed-size slot holds the tile and its name bubble; only the tile moves
+      const slot = el("span", "launcher-slot");
+      slot.dataset.launcherId = button.dataset.launcherId;
+      if (running.has(button.dataset.launcherId)) slot.dataset.running = "true";
+      const tip = el("span", "launcher-tip", label);
+      tip.setAttribute("aria-hidden", "true");
+      slot.append(button, tip);
+      return slot;
+    };
     const buttons = visiblePins.map(id => items.find(item => item.id === id)).filter(Boolean).map(item => {
-      const button = action(item.label, "launcher-dock-item", event => activate(item, event));
+      const button = action("", "launcher-dock-item launcher-tile", event => { bounce(button); activate(item, event); });
       button.dataset.launcherId = item.id;
-      button.prepend(shortcutIcon(item, listVersion));
-      button.title = item.ready ? item.label : item.label + " · 실행할 수 없음";
+      button.append(shortcutIcon(item, listVersion), el("span", "launcher-sr", item.label));
       button.setAttribute("aria-disabled", String(!item.ready));
-      return button;
+      if (!item.ready) button.setAttribute("aria-description", "실행할 수 없음");
+      return tile(button, item.ready ? item.label : item.label + " · 실행할 수 없음");
     });
-    const all = action(buttons.length ? "모두 보기" : "바로가기 열기", "launcher-dock-all", () => open());
+    const all = action("", "launcher-dock-all launcher-dock-item launcher-tile launcher-tile-all", () => open());
     all.dataset.launcherId = "all";
-    all.prepend(icon("search"));
+    const allLabel = buttons.length ? "모두 보기" : "바로가기 열기";
+    all.append(el("span", "launcher-icon launcher-glyph", ""), el("span", "launcher-sr", allLabel));
+    all.firstElementChild.append(icon("search"));
     const status = el("span", "launcher-dock-status");
     status.setAttribute("role", "status");
     if (catalogState === "loading") status.textContent = "확인 중…";
@@ -326,12 +375,13 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
       recentLoading ? "확인 중…" : recentButtons.length ? "" : "최근 본 항목이 없어요.");
     recentStatus.setAttribute("role", "status");
     drawingDock = true;
-    dockItems.replaceChildren(
-      dockRow("최근 본 항목", [recentStatus, ...recentButtons]),
-      dockRow("고정 바로가기", [status, ...buttons, all]),
-    );
-    if (oldFocus) ([...recentButtons, ...buttons, all].find(button => button.dataset.launcherId === oldFocus) || all)
-      .focus({ preventScroll: true });
+    const shelfRow = dockRow("고정 바로가기", [status, ...buttons, tile(all, allLabel)]);
+    shelfRow.classList.add("launcher-shelf");
+    resetMagnify?.();
+    dockItems.replaceChildren(dockRow("최근 본 항목", [recentStatus, ...recentButtons]), shelfRow);
+    resetMagnify = bindMagnify(shelfRow.querySelector(".launcher-dock-controls"), { enabled: () => !motion.matches });
+    const focusables = [...recentButtons, ...shelfRow.querySelectorAll("button")];
+    if (oldFocus) (focusables.find(button => button.dataset.launcherId === oldFocus) || all).focus({ preventScroll: true });
     drawingDock = false;
   }
 
@@ -604,9 +654,32 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     delete formEnable.dataset.gate;
     formSave.disabled = false;
     setFormKind(formState.kind);
+    formState.initial = formSnapshot();
+    closeArmed = false;
     form.hidden = false;
     dialog.dataset.mode = "form";
     fields.label.focus({ preventScroll: true });
+  }
+
+  const formSnapshot = () => JSON.stringify([fields.label.value, fields.aliases.value, fields.url.value, fields.exe.value]);
+  const formDirty = () => Boolean(formState && !form.hidden && formState.initial !== undefined && formSnapshot() !== formState.initial);
+
+  // Closing the window by shortcut or an outside click never throws away typed input silently: with unsaved input the
+  // first attempt only says so, and a second one within a few seconds closes. Not while a file picker or IME is open.
+  function requestClose() {
+    if (!dialog.open || composing || shortcutComposing || browsingNow) return false;
+    if (formDirty() && !closeArmed) {
+      closeArmed = true;
+      clearTimeout(closeTimer);
+      closeTimer = setTimeout(() => { closeArmed = false; }, 5000);
+      formStatus.classList.remove("is-error");
+      formStatus.textContent = "저장하지 않은 입력이 있어요. 닫으려면 한 번 더 누르세요.";
+      return false;
+    }
+    closeArmed = false;
+    clearTimeout(closeTimer);
+    dialog.close();
+    return true;
   }
 
   function hideForm(focus) {
@@ -713,6 +786,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     if (!formState || browse.disabled) return;
     const state = formState;
     browse.disabled = true;
+    browsingNow = true;
     formStatus.classList.remove("is-error");
     formStatus.textContent = "파일 선택 창을 열었어요. 창이 안 보이면 작업 표시줄을 확인해 주세요.";
     try {
@@ -726,6 +800,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
       if (formState === state) formError(error instanceof TypeError ? "파일 선택 요청에 연결하지 못했어요." : error.message);
     } finally {
       browse.disabled = false;
+      browsingNow = false;
     }
   }
 
@@ -994,7 +1069,20 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
   document.addEventListener("compositionstart", () => { shortcutComposing = true; }, true);
   document.addEventListener("compositionend", () => { shortcutComposing = false; }, true);
   window.addEventListener("blur", () => { shortcutComposing = false; });
+  form.addEventListener("input", () => { closeArmed = false; });
+  dialog.addEventListener("pointerdown", event => {
+    if (event.target !== dialog || event.button !== 0) return;
+    const box = dialog.getBoundingClientRect();
+    const inside = event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
+    if (!inside) requestClose();   // the backdrop belongs to the dialog element; clicks beside the window land here
+  });
   document.addEventListener("keydown", event => {
+    if (dialog.open && event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && !event.repeat
+        && (event.code === "Space" || event.key === " ") && !event.isComposing && event.keyCode !== 229) {
+      event.preventDefault();  // Ctrl+Space toggles: it closes the window it opened, even from the search box
+      requestClose();
+      return;
+    }
     if (!event.ctrlKey || event.altKey || event.shiftKey || event.metaKey || event.repeat
         || (event.code !== "Space" && event.key !== " ") || event.defaultPrevented
         || shortcutComposing || event.isComposing || event.keyCode === 229

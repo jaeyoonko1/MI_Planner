@@ -212,6 +212,36 @@ def _existing_window(request: Request, entry: Entry, target: Path, kind: str) ->
     return focus(program, target.name)
 
 
+def _running(request: Request) -> list[str]:
+    """Ids of registered programs and files that already have a window (one enumeration for the whole list)."""
+    config = _catalog(request)
+    snapshot = getattr(request.app.state, "launcher_snapshot", launcher_windows.snapshot)()
+    associated = getattr(request.app.state, "launcher_associated_exe", launcher_windows.associated_exe)
+    ids = []
+    for entry in config.entries.values():
+        if entry.kind == "app" and config.apps_enabled:
+            target = _target(request, entry.target)
+            if target and launcher_windows.matching(snapshot, target):
+                ids.append(entry.id)
+        elif entry.kind == "file" and config.files_enabled and config.focus_file_windows:
+            target = _file_target(request, entry.target)
+            program = associated(target.suffix.lower()) if target else None
+            if program and launcher_windows.matching(snapshot, program, target.name):
+                ids.append(entry.id)
+    return ids
+
+
+@router.get("/running")
+async def running(request: Request) -> JSONResponse:
+    if not _allowed(request) or request.scope.get("query_string"):
+        return _error("이 컴퓨터의 플래너에서만 볼 수 있어요.", 403)
+    try:
+        ids = await run_in_threadpool(_running, request)
+    except Exception:  # noqa: BLE001 - a dot on an icon is decoration
+        ids = []
+    return JSONResponse({"ids": ids}, headers=HEADERS)
+
+
 async def _open(request: Request, program_id: str, kind: str) -> JSONResponse:
     if not await _program_request(request):
         return _error("프로그램 실행 요청이 허용되지 않아요.", 403)

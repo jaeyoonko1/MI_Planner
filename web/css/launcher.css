@@ -302,3 +302,158 @@
 .launcher-exe-row button { flex: none; }
 
 .launcher-dock.is-dropping, .launcher-dialog.is-dropping { outline: 2px dashed var(--accent, #3b82f6); outline-offset: -4px; }
+
+/* V-045: glass surfaces (window, dock shelf) and the dock's icon tiles */
+.launcher-dialog, .launcher-dock {
+  --glass-fill: rgba(255, 255, 255, .76);
+  --glass-line: rgba(255, 255, 255, .72);
+  --glass-shadow: 0 26px 64px rgba(16, 24, 40, .24), 0 2px 8px rgba(16, 24, 40, .08), inset 0 1px 0 rgba(255, 255, 255, .9);
+  --tile-bg: linear-gradient(160deg, rgba(255, 255, 255, .95), rgba(236, 241, 250, .82));
+  --tile-line: rgba(16, 24, 40, .1);
+  --tile-shadow: 0 6px 14px rgba(16, 24, 40, .2), inset 0 1px 0 rgba(255, 255, 255, .9);
+  --tip-bg: rgba(24, 30, 44, .94);
+}
+:root:not([data-mode="light"]) .launcher-dialog, :root:not([data-mode="light"]) .launcher-dock {
+  --glass-fill: rgba(18, 26, 42, .84);
+  --glass-line: rgba(255, 255, 255, .16);
+  --glass-shadow: 0 30px 76px rgba(0, 0, 0, .6), 0 2px 8px rgba(0, 0, 0, .3), inset 0 1px 0 rgba(255, 255, 255, .18);
+  --tile-bg: linear-gradient(160deg, rgba(255, 255, 255, .2), rgba(255, 255, 255, .08));
+  --tile-line: rgba(255, 255, 255, .18);
+  --tile-shadow: 0 6px 16px rgba(0, 0, 0, .45), inset 0 1px 0 rgba(255, 255, 255, .22);
+  --tip-bg: rgba(8, 12, 22, .94);
+}
+.launcher-dialog {
+  color: var(--text);
+  --muted: color-mix(in srgb, var(--text) 74%, transparent);
+  background: var(--glass-fill);
+  -webkit-backdrop-filter: blur(32px) saturate(1.7);
+  backdrop-filter: blur(32px) saturate(1.7);
+  border: 1px solid var(--glass-line);
+  border-radius: 24px;
+  box-shadow: var(--glass-shadow);
+}
+.launcher-dialog::backdrop { background: color-mix(in srgb, var(--scrim) 65%, transparent); backdrop-filter: blur(3px); }
+.launcher-search { background: color-mix(in srgb, var(--bg-2) 55%, transparent); border-radius: 12px 12px 6px 6px; }
+.launcher-detail { background: color-mix(in srgb, var(--panel-2) 50%, transparent); }
+.launcher-filter, .launcher-icon.launcher-glyph { background: color-mix(in srgb, var(--panel-2) 55%, transparent); }
+.launcher-filter[aria-pressed="true"] { background: var(--sel-bg); }
+.launcher-result .i { background: color-mix(in srgb, var(--panel-2) 55%, transparent); }
+.launcher-form input { background: color-mix(in srgb, var(--bg-2) 60%, transparent); }
+.launcher-actions .btn:not(.launcher-primary) { background: color-mix(in srgb, var(--pop-bg) 60%, transparent); }
+
+/* Reduced transparency, or no backdrop-filter: the same surfaces, opaque. */
+@media (prefers-reduced-transparency: reduce) {
+  .launcher-dialog, .launcher-dock-row, .launcher-handle, .launcher-tip { background: var(--pop-bg); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .launcher-dialog::backdrop { backdrop-filter: none; }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .launcher-dialog, .launcher-dock-row, .launcher-handle { background: var(--pop-bg); }
+}
+
+/* Dock */
+.launcher-dock { --tile: clamp(38px, 11vw, 54px); }
+.launcher-handle { background: var(--glass-fill); -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6); border-color: var(--glass-line); }
+.launcher-pins {
+  overflow: visible;
+  max-height: none;
+  padding: 0;
+  gap: 10px;
+  justify-items: center;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  bottom: 22px;
+}
+.launcher-dock-row {
+  padding: 8px 12px;
+  background: var(--glass-fill);
+  -webkit-backdrop-filter: blur(28px) saturate(1.7);
+  backdrop-filter: blur(28px) saturate(1.7);
+  border: 1px solid var(--glass-line);
+  border-radius: 18px;
+  box-shadow: var(--glass-shadow);
+  max-width: calc(100vw - 24px);
+}
+.launcher-dock-label { color: color-mix(in srgb, var(--text) 74%, transparent); }
+.launcher-shelf { padding: 12px 16px 14px; border-radius: 26px; }
+.launcher-shelf .launcher-dock-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.launcher-shelf .launcher-dock-controls { display: flex; align-items: flex-end; gap: 12px; overflow: visible; min-height: var(--tile); }
+.launcher-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.launcher-slot { position: relative; flex: none; width: var(--tile); height: var(--tile); }
+.launcher-dock-item.launcher-tile {
+  position: relative;
+  display: grid;
+  grid-template: 100% / 100%;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  max-width: none;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--tile-line);
+  border-radius: 23%;
+  background: var(--tile-bg);
+  box-shadow: var(--tile-shadow);
+  transform-origin: 50% 100%;
+  transition: transform .2s var(--ease), box-shadow .2s var(--ease);
+  will-change: transform;
+}
+.launcher-shelf.is-magnifying .launcher-tile, .launcher-shelf .is-magnifying .launcher-tile { transition: none; }
+.launcher-tile .launcher-icon { width: 72%; height: 72%; border-radius: 0; overflow: visible; }
+.launcher-tile .launcher-icon img { width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .25)); }
+.launcher-tile .launcher-icon:has(.launcher-initial) { width: 100%; height: 100%; }
+.launcher-tile .launcher-initial { width: 100%; height: 100%; border-radius: 0; font-size: calc(var(--tile) * .5); }
+.launcher-tile .launcher-glyph { width: 52%; height: 52%; background: none; color: var(--text-2); }
+.launcher-tile .launcher-glyph .i { width: 100%; height: 100%; }
+.launcher-tile:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
+.launcher-tile[aria-disabled="true"] { filter: grayscale(.85); opacity: .62; }
+.launcher-tile.is-bouncing { animation: launcher-bounce .64s cubic-bezier(.28, .7, .4, 1) 1; }
+@keyframes launcher-bounce {
+  0%, 100% { translate: 0 0; }
+  26% { translate: 0 -22px; }
+  52% { translate: 0 0; }
+  70% { translate: 0 -9px; }
+  86% { translate: 0 0; }
+}
+.launcher-tip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--tile) * var(--s, 1) + 14px);
+  max-width: min(260px, 70vw);
+  padding: 5px 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #fff;
+  background: var(--tip-bg);
+  border-radius: 9px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .3);
+  font: 600 12px/1.35 var(--font);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 4px);
+  transition: opacity .12s var(--ease), transform .12s var(--ease);
+  z-index: 2;
+}
+.launcher-slot:hover .launcher-tip, .launcher-slot:focus-within .launcher-tip { opacity: 1; transform: translate(-50%, 0); }
+.launcher-slot::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -9px;
+  width: 5px;
+  height: 5px;
+  margin-left: -2.5px;
+  border-radius: 50%;
+  background: var(--text-2);
+  opacity: 0;
+  transform: scale(.3);
+  transition: opacity .2s var(--ease), transform .2s var(--ease);
+}
+.launcher-slot[data-running="true"]::after { opacity: .9; transform: none; }
+.launcher-initial { background: linear-gradient(150deg, hsl(var(--h) 72% 54%), hsl(calc(var(--h) + 26) 70% 38%)); color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, .3); }
+@media (prefers-reduced-motion: reduce) {
+  .launcher-dock-item.launcher-tile, .launcher-tip, .launcher-slot::after { transition: none; }
+  .launcher-tile.is-bouncing { animation: none; }
+}

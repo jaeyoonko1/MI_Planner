@@ -116,7 +116,7 @@ def test_there_is_no_endpoint_that_names_a_process_or_a_window(api):
     assert paths == {ROOT, ROOT + "/apps/{program_id}/ticket", ROOT + "/apps/{program_id}/open",
                      ROOT + "/files/{program_id}/ticket", ROOT + "/files/{program_id}/open",
                      ROOT + "/entries", ROOT + "/entries/{entry_id}", ROOT + "/entries/{entry_id}/icon",
-                     ROOT + "/browse", ROOT + "/resolve-lnk"}
+                     ROOT + "/browse", ROOT + "/resolve-lnk", ROOT + "/running"}
 
 
 @pytest.mark.parametrize("header,value", [("origin", "http://evil.example.invalid"), ("sec-fetch-site", "cross-site")])
@@ -280,3 +280,31 @@ def test_the_catalog_tells_the_page_whether_tabs_are_reused(api):
     section["launcher"]["reuse_link_tabs"] = True
     app.state.launcher_config.write_text(json.dumps(section), encoding="utf-8")
     assert client.get(ROOT, headers=GET).json()["reuse_link_tabs"] is True
+
+
+def test_running_lists_only_registered_entries_that_have_a_window(api):
+    app, client, calls = api
+    app.state.launcher_snapshot = lambda: [(os.path.normcase(EXE), "도구", 1), (os.path.normcase(EDITOR), "x.txt - editor", 2)]
+    got = client.get(f"{ROOT}/running", headers=GET)
+    assert got.status_code == 200 and got.json() == {"ids": ["tool"]} and EXE not in got.text
+    app.state.launcher_snapshot = lambda: [(os.path.normcase(EDITOR), "plan.dcurl - editor", 2)]
+    assert client.get(f"{ROOT}/running", headers=GET).json() == {"ids": []}  # files only count when the person opted in
+    enable_file_focus(app)
+    assert client.get(f"{ROOT}/running", headers=GET).json() == {"ids": ["doc"]}
+    app.state.launcher_snapshot = lambda: []
+    assert client.get(f"{ROOT}/running", headers=GET).json() == {"ids": []}
+
+
+def test_running_keeps_the_read_guards(api):
+    app, client, _ = api
+    assert client.get(f"{ROOT}/running", headers={**GET, "sec-fetch-site": "cross-site"}).status_code == 403
+    assert client.get(f"{ROOT}/running?pid=1", headers=GET).status_code == 403
+    assert client.get(f"{ROOT}/running", headers={"sec-fetch-site": "same-origin"}).status_code == 403
+    with TestClient(app, base_url=ORIGIN, client=("192.168.1.5", 4000), raise_server_exceptions=False) as remote:
+        assert remote.get(f"{ROOT}/running", headers=GET).status_code == 403
+
+
+def test_running_survives_a_failing_window_lookup(api):
+    app, client, _ = api
+    app.state.launcher_snapshot = lambda: (_ for _ in ()).throw(OSError("boom"))
+    assert client.get(f"{ROOT}/running", headers=GET).json() == {"ids": []}

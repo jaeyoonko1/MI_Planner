@@ -54,6 +54,48 @@ def type_icon_png(extension: str) -> bytes | None:
         return None
 
 
+def _jumbo(name: str, by_type: bool) -> int | None:
+    """A 256 px icon handle (SHIL_JUMBO) for a file or, with by_type, for an extension name alone; None on any failure."""
+    import ctypes
+    from ctypes import wintypes
+
+    try:
+        shell32 = ctypes.windll.shell32
+
+        class SHFILEINFO(ctypes.Structure):
+            _fields_ = [("hIcon", ctypes.c_void_p), ("iIcon", ctypes.c_int), ("dwAttributes", wintypes.DWORD),
+                        ("szDisplayName", ctypes.c_wchar * 260), ("szTypeName", ctypes.c_wchar * 80)]
+
+        class GUID(ctypes.Structure):
+            _fields_ = [("a", ctypes.c_uint32), ("b", ctypes.c_uint16), ("c", ctypes.c_uint16), ("d", ctypes.c_ubyte * 8)]
+
+        shell32.SHGetFileInfoW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(SHFILEINFO),
+                                           wintypes.UINT, wintypes.UINT]
+        shell32.SHGetFileInfoW.restype = ctypes.c_void_p
+        found = SHFILEINFO()
+        flags = 0x4000 | (0x10 if by_type else 0)  # SHGFI_SYSICONINDEX (| USEFILEATTRIBUTES: by name only)
+        if not shell32.SHGetFileInfoW(name, 0x80, ctypes.byref(found), ctypes.sizeof(found), flags):
+            return None
+        iid = GUID(0x46EB5926, 0x582E, 0x4017, (ctypes.c_ubyte * 8)(0x9F, 0xDF, 0xE8, 0x99, 0x8D, 0xAA, 0x09, 0x50))
+        image_list = ctypes.c_void_p()
+        shell32.SHGetImageList.argtypes = [ctypes.c_int, ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p)]
+        if shell32.SHGetImageList(4, ctypes.byref(iid), ctypes.byref(image_list)) != 0 or not image_list.value:
+            return None
+        table = ctypes.cast(ctypes.cast(image_list, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+        get_icon = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_int, ctypes.c_uint,
+                                      ctypes.POINTER(ctypes.c_void_p))(table[10])  # IImageList::GetIcon
+        release = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(table[2])
+        handle = ctypes.c_void_p()
+        try:
+            if get_icon(image_list, found.iIcon, 1, ctypes.byref(handle)) != 0:  # ILD_TRANSPARENT
+                return None
+        finally:
+            release(image_list)
+        return handle.value or None
+    except Exception:  # noqa: BLE001 - decoration only
+        return None
+
+
 def _extract(path: str, by_type: bool = False) -> bytes | None:
     import ctypes
     from ctypes import wintypes
@@ -89,7 +131,10 @@ def _extract(path: str, by_type: bool = False) -> bytes | None:
                                 ctypes.c_void_p, wintypes.UINT]
 
     large = ctypes.c_void_p()
-    if by_type:
+    jumbo = _jumbo(path, by_type)  # 256 px from the system image list; the 32 px icon below is the fallback
+    if jumbo:
+        large = ctypes.c_void_p(jumbo)
+    elif by_type:
         class SHFILEINFO(ctypes.Structure):
             _fields_ = [("hIcon", ctypes.c_void_p), ("iIcon", ctypes.c_int), ("dwAttributes", wintypes.DWORD),
                         ("szDisplayName", ctypes.c_wchar * 260), ("szTypeName", ctypes.c_wchar * 80)]
@@ -176,8 +221,8 @@ def cached(cache_dir: Path, key: str, produce) -> tuple[bytes, str] | None:
 
 
 def program_icon(cache_dir: Path, exe: Path, produce=exe_icon_png) -> tuple[bytes, str] | None:
-    return cached(cache_dir, f"app|{exe}|{_stamp(exe)}", lambda: produce(exe))
+    return cached(cache_dir, f"app256|{exe}|{_stamp(exe)}", lambda: produce(exe))
 
 
 def file_icon(cache_dir: Path, extension: str, produce=type_icon_png) -> tuple[bytes, str] | None:
-    return cached(cache_dir, f"type|{extension}", lambda: produce(extension))
+    return cached(cache_dir, f"type256|{extension}", lambda: produce(extension))

@@ -64,25 +64,15 @@ def _cloaked(hwnd) -> bool:
     return bool(flag.value)
 
 
-def _name(text: str):
-    r"""The file name as a whole word in a title: "plan.dcurl - Editor" and "*plan.dcurl" match, but "plan.dcurl.bak",
-    "my-plan.dcurl" and "C:\other\plan.dcurl" (another file) do not."""
-    import re
-    return re.compile(r"(?<![\w.\\/-])" + re.escape(text) + r"(?![\w.-])", re.IGNORECASE)
+def snapshot() -> list[tuple[str, str, int]]:
+    """(normalized exe path, title, handle) of every visible, titled, ownerless top-level window, topmost first.
 
-
-def windows_of(exe: Path, title_part: str | None = None) -> list[int]:
-    """Top-level, visible, titled windows of processes running exactly this executable, topmost first.
-
-    EnumWindows walks the Z-order from the top, so the first match is the window used most recently.
-    With title_part, only windows whose title contains it (case-insensitive) count.
+    EnumWindows walks the Z-order from the top, so earlier entries were used more recently.
     """
     if sys.platform != "win32":
         return []
     ctypes, wintypes, user32, _ = _api()
-    wanted = os.path.normcase(str(exe))
-    pattern = _name(title_part) if title_part else None
-    found: list[int] = []
+    found: list[tuple[str, str, int]] = []
     images: dict[int, str | None] = {}
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -97,20 +87,36 @@ def windows_of(exe: Path, title_part: str | None = None) -> list[int]:
             if pid.value not in images:
                 images[pid.value] = _image(pid.value)
             image = images[pid.value]
-            if not image or os.path.normcase(image) != wanted:
+            if not image:
                 return True
-            if pattern:
-                title = ctypes.create_unicode_buffer(user32.GetWindowTextLengthW(hwnd) + 1)
-                user32.GetWindowTextW(hwnd, title, len(title))
-                if not pattern.search(title.value):
-                    return True
-            found.append(int(hwnd))
+            title = ctypes.create_unicode_buffer(user32.GetWindowTextLengthW(hwnd) + 1)
+            user32.GetWindowTextW(hwnd, title, len(title))
+            found.append((os.path.normcase(image), title.value, int(hwnd)))
         except OSError:
             pass
         return True
 
     user32.EnumWindows(visit, 0)
     return found
+
+
+def _name(text: str):
+    r"""The file name as a whole word in a title: "plan.dcurl - Editor" and "*plan.dcurl" match, but "plan.dcurl.bak",
+    "my-plan.dcurl" and "C:\other\plan.dcurl" (another file) do not."""
+    import re
+    return re.compile(r"(?<![\w.\\/-])" + re.escape(text) + r"(?![\w.-])", re.IGNORECASE)
+
+
+def matching(windows, exe: Path, title_part: str | None = None) -> list[int]:
+    wanted = os.path.normcase(str(exe))
+    pattern = _name(title_part) if title_part else None
+    return [hwnd for image, title, hwnd in windows if image == wanted and (not pattern or pattern.search(title))]
+
+
+def windows_of(exe: Path, title_part: str | None = None) -> list[int]:
+    """Windows of processes running exactly this executable, topmost first; with title_part only those whose title
+    contains it (case-insensitive)."""
+    return matching(snapshot(), exe, title_part)
 
 
 def activate(hwnd: int) -> str | None:

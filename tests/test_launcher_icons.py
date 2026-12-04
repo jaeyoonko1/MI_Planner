@@ -96,6 +96,33 @@ def test_real_exe_icon_is_extracted_locally():
     assert data and data.startswith(b"\x89PNG") and launcher_icons.exe_icon_png(Path(r"C:\Windows\nonexistent.exe")) is None
 
 
+def _png_size(data: bytes):
+    import struct
+    return struct.unpack(">II", data[16:24]), data[24], data[25]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows icon extraction")
+def test_icons_are_extracted_at_jumbo_size_with_alpha_for_a_sharp_2x_dock():
+    exe = launcher_icons.exe_icon_png(Path(sys.executable))
+    assert exe and (_png_size(exe)[0] == (256, 256))   # the 256px jumbo image, not the 32px small one
+    (size, depth, colour) = _png_size(exe)
+    assert depth == 8 and colour == 6                  # 8-bit RGBA: the transparent corners are kept
+    kind = launcher_icons.type_icon_png(".txt")
+    assert kind and _png_size(kind)[0] == (256, 256)
+    import zlib
+    raw = b""
+    pos, data = 8, exe
+    while pos < len(data):
+        n = int.from_bytes(data[pos:pos + 4], "big")
+        if data[pos + 4:pos + 8] == b"IDAT":
+            raw += data[pos + 8:pos + 8 + n]
+        pos += 12 + n
+    pixels = zlib.decompress(raw)
+    assert len(pixels) == 256 * (256 * 4 + 1)
+    alphas = {pixels[1 + x * 4 + 3] for x in range(256)}  # first row: not every pixel is opaque, so it has real alpha
+    assert alphas != {255}
+
+
 # ---- native file dialog -----------------------------------------------------------------------
 def test_browse_returns_a_checked_path(env):
     app, c, _, _ = env

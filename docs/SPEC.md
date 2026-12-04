@@ -538,6 +538,7 @@ data/recipes/.trash/                           정리된 blob (바로 지우지 
 - 아이콘·찾아보기(V-042): `GET /api/launcher/entries/{id}/icon`는 등록된 프로그램의 exe 아이콘(PNG, 로컬 추출·`data/launcher-icons/` 캐시)만 반환하고 링크는 404이며 화면이 이니셜로 그린다. 서버는 아이콘을 위해 바깥으로 요청하지 않는다. `POST /api/launcher/browse`는 서버 PC의 파일 선택 창을 열어 고른 .exe 경로를 기존 검증을 통과한 경우에만 돌려준다(취소 `{cancelled:true}`, 금지 경로 422, 중복 409, 창 사용 불가 501). 쓰기 보호는 V-036과 같다.
 - 파일 종류(V-043): `kind: "file"`은 `file_extensions` 허용 목록의 확장자이고 `files_enabled`가 켜졌을 때만 `POST /api/launcher/files/{id}/ticket`·`/open`으로 열린다(`os.startfile`, 열기 직전 재검증). 등록 시 `allow_extension`(그 확장자 문자열)·`enable_files`로 승인하며 미승인은 409 `extension_unlisted`·`files_disabled`, 차단 확장자는 422 `extension_blocked`다. `POST /api/launcher/resolve-lnk`는 .lnk 바이트(64KB)에서 원본을 읽어 `{kind, path, had_arguments}`를 돌려준다. `POST /api/launcher/browse`는 `{kind, name?}`를 받는다. 응답·카탈로그에 경로를 싣지 않는다(찾아보기·해석 결과만 예외).
 - 열린 창 앞으로(V-044): `/apps/{id}/open`·`/files/{id}/open`는 실행 전에 등록 항목 기준으로 열린 창을 찾아 있으면 `{accepted:true, activated:"focused"|"flashed"}`를 돌려주고 새로 실행하지 않는다. 새 엔드포인트는 없고 프로세스·창을 지정하는 입력도 받지 않는다.
+- 실행 중 표시(V-045): `GET /api/launcher/running`은 열린 창이 있는 등록 항목의 ID 목록(`{"ids":[...]}`)만 돌려준다(프로그램, 그리고 `focus_file_windows`를 켠 파일). 읽기 가드가 적용되고 쿼리 문자열은 거부하며 경로·핸들은 응답에 없다. 아이콘은 256px jumbo를 우선한다. D-57.
 - 등록 방법은 [V-018 사용 안내](V018-LAUNCHER.md)를 따른다.
 
 ## 5. 데이터 모델 (SQLite)
