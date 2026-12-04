@@ -1,4 +1,5 @@
 // Today (P2B-05): today's journal beside what needs attention. Same hub, same task rows.
+import { firstFilledTab } from "./tabpick.js";
 import { api } from "./api.js";
 import { formatWait, formatThreshold } from "./eval-wait-model.js";
 import { hub } from "./hub.js";
@@ -260,7 +261,12 @@ export async function renderToday(container, onViewed) {
       if (first) { container.replaceChildren(errorState(e.message, () => renderToday(container, onViewed))); throw e; }
       return;
     }
-    if (first) { container.replaceChildren(view); build(); }
+    if (first) {
+      container.replaceChildren(view);
+      build();
+      const s = sets();  // open on the first tab that has something, not on an empty "due" (V-060)
+      tab = firstFilledTab(TABS.map(([k]) => k), tab, { due: s.due.length, mark: s.mark.length, plan: s.plan.length });
+    }
     paintRight();
     paintStall();
   }

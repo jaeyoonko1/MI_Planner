@@ -4,6 +4,7 @@ import { api } from "./api.js";
 import { hub } from "./hub.js";
 import { enableDayDrops, mountDay } from "./dayeditor.js";
 import { taskRow } from "./taskrow.js";
+import { firstFilledTab } from "./tabpick.js";
 import { addDays, debounce, el, emptyState, errorState, fmtMD, mondayOf, parseISO, skeleton, store, svg, todayISO, WD } from "./ui.js";
 
 const TABS = [["plan", "계획"], ["due", "납기"], ["inbox", "날짜 없음"]];
@@ -152,6 +153,8 @@ export async function renderWeek(container, start, onNavigate, onViewed) {
 
   hub.on(onHub);
   paintDays();
+  // Open on the remembered tab, but not on an empty one while another has items (the saved choice is kept).
+  tab = firstFilledTab(TABS.map(([k]) => k), tab, { plan: lists.plan.length, due: lists.due.length, inbox: lists.inbox.length });
   paintTabs();
   onViewed?.(monday);
 }
