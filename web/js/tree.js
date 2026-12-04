@@ -45,6 +45,7 @@ const repaint = () => document.dispatchEvent(new CustomEvent("tree-changed"));
 export function renderTree(container, nodes, opts) {
   // Neighbours for move up/down and drops are the rows that are drawn: with the system trees hidden they are not neighbours.
   opts.family = familyOf(visibleRoots(nodes, SYSTEM_ROOTS, opts.hideSystem));
+  opts.rootCount = nodes.length; // "keep at least one tree" counts every tree, hidden or not
   if (opts.revealActive && opts.activePath) {
     let ancestor = opts.activePath;
     let changed = false;
@@ -173,7 +174,7 @@ function pageMenu(n, level, spec, row, opts) {
   const root = Boolean(spec); // a top-level tree
   const system = Boolean(spec?.system);
   const kind = n.type === "journal" ? "일지 페이지" : "";
-  const noDelete = system ? SYSTEM_REASON : n.type === "journal" ? "일지 페이지는 지울 수 없어요" : n.task_id ? "이슈 페이지는 구조 화면에서 지워요" : n.type === "board" ? "현황판은 평가 화면에서 지워요" : root && fam.list.length <= 1 ? "최상위 트리는 최소 1개 남아야 해요" : root && opts.blocked?.[n.path] ? opts.blocked[n.path].message : false;
+  const noDelete = system ? SYSTEM_REASON : n.type === "journal" ? "일지 페이지는 지울 수 없어요" : n.task_id ? "이슈 페이지는 구조 화면에서 지워요" : n.type === "board" ? "현황판은 평가 화면에서 지워요" : root && opts.rootCount <= 1 ? "최상위 트리는 최소 1개 남아야 해요" : root && opts.blocked?.[n.path] ? opts.blocked[n.path].message : false;
   const moveItems = root
     ? [
       { label: "위로", icon: "arrow-up", disabled: !prev && "맨 위예요", run: () => opts.onMove(n.path, "", { before: true, target: prev.path }) },
