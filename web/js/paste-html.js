@@ -11,7 +11,8 @@
 //     returns the first non-null result. A parser gets `(doc, ctx)` and returns `{ type, ... }` or null.
 // Blocks today: `{ type: "table", ... }` (see `tableBlockFromGrid`).
 
-import { BASE_PX, COLORS, HLS, SIZES, markdownUrl } from "./mdconv.js";
+import { BASE_PX, COLORS, HLS, LINK_HREF, SIZES, markdownUrl } from "./mdconv.js";
+import { EXCEL_HTML_NS, unwrapClipboardHtml } from "./excel-clipboard.js";
 import { cellSource, parseClipboardTable } from "./note-table-model.js";
 import { excelCellMetadata, excelColumnLayout, excelNumberSeparators, excelRowHeights, excelTextStyles, sameExcelTextStyles } from "./paste-excel.js";
 
@@ -579,6 +580,8 @@ export function tableFromNode(tableNode, rules, limits = PASTE_LIMITS, excel = f
     const columnWidths = visibleColumns.map((sourceCol) => excelColumns[sourceCol]?.width ?? null);
     const rowHeights = excelRowHeights(keptRows.slice(0, block.rows.length).map((r) => rowNodes[r]), (node) => styleOf(node, rules));
     const cells = [];
+    const formulas = [];
+    const links = [];
     for (let r = 0; r < block.rows.length; r++) {
       const sourceRow = keptRows[r];
       for (let c = 0; c < cols; c++) {
@@ -594,6 +597,16 @@ export function tableFromNode(tableNode, rules, limits = PASTE_LIMITS, excel = f
         if (displayText.trim() && from.displaySpan && rowSpan === 1 && colSpan === 1) {
           while (visibleColumns[c + overflowRight + 1] < from.c + from.displaySpan) overflowRight++;
         }
+        // These observations belong to the clipboard adapter, outside the strict persisted v1 cell shape.
+        const source = from.node.attrs["x:fmla"];
+        if (source) formulas.push({ row: r, col: c, source });
+        const targets = new Set();
+        for (const line of from.lines) {
+          for (const { href } of line) {
+            if (href && LINK_HREF.test(href)) targets.add(href);
+          }
+        }
+        if (targets.size) links.push({ row: r, col: c, targets: [...targets] });
         cells.push({
           row: r, col: c,
           ...(from.richText ? { richText: from.richText } : {}),
@@ -604,7 +617,10 @@ export function tableFromNode(tableNode, rules, limits = PASTE_LIMITS, excel = f
         });
       }
     }
-    block.excel = { columnWidths, rowHeights, numberSeparators: excelNumberSeparators(styleOf(tableNode, rules)), cells };
+    block.excel = {
+      columnWidths, rowHeights, numberSeparators: excelNumberSeparators(styleOf(tableNode, rules)), cells,
+      ...(formulas.length ? { formulas } : {}), ...(links.length ? { links } : {}),
+    };
   }
   return block;
 }
@@ -674,7 +690,9 @@ export function hasContentOutsideTables(root) {
 
 export function isExcelHtml({ root, rules }) {
   const html = root.children.find((node) => node.tag === "html");
-  if (html?.attrs["xmlns:x"]?.toLowerCase() === "urn:schemas-microsoft-com:office:excel") return true;
+  if (html?.attrs["xmlns:x"]?.toLowerCase() === EXCEL_HTML_NS) return true;
+  // Fragment-only clipboards can carry the namespace on the table instead of the document.
+  if ([...walk(root)].some(node => node.tag === "table" && node.attrs["xmlns:x"]?.toLowerCase() === EXCEL_HTML_NS)) return true;
   const head = (html || root).children.find((node) => node.tag === "head");
   if (head?.children.some((node) => node.tag === "meta" && (
     (/^progid$/i.test(node.attrs.name || "") && /^excel\.sheet(?:\.\d+)?$/i.test(node.attrs.content || "")) ||
@@ -696,7 +714,7 @@ registerBlockParser("table", (doc, { keepSingleExcelCell = false } = {}) => {
 
 /** Parse clipboard HTML once, then ask every registered block parser. */
 export function htmlToBlocks(html, options) {
-  const doc = parseHtml(html);
+  const doc = parseHtml(unwrapClipboardHtml(html));
   doc.rules = parseStyleSheet(doc.styles);
   for (const { parse } of blockParsers) {
     const block = parse(doc, options);
@@ -745,5 +763,13 @@ export function pasteNotes(block, { preserveMerges = false } = {}) {
     notes.push(t.rows + "행 × " + t.cols + "열 중 앞 " + t.keptRows + "행 × " + t.keptCols + "열만 붙였어요 (한도 "
       + PASTE_LIMITS.cells.toLocaleString("ko-KR") + "칸)");
   }
+  notes.push(...excelClipboardNotes(block, { richTable: preserveMerges }));
+  return notes;
+}
+
+export function excelClipboardNotes(block, { richTable = true } = {}) {
+  const notes = [];
+  if (block.excel?.formulas?.length) notes.push("Excel 수식은 계산된 값만 붙였어요.");
+  if (richTable && block.excel?.links?.length) notes.push("Excel 링크는 표시 글자만 붙였어요.");
   return notes;
 }

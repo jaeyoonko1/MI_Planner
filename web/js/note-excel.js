@@ -1,5 +1,5 @@
 import {
-  clearExcelRange, copyExcelRange, editExcelCell, EXCEL_RANGE_TYPE, fillExcelRange,
+  clearExcelRange, editExcelCell, EXCEL_RANGE_TYPE, fillExcelRange,
   pasteCopiedExcelRange, pasteExcelRange, pasteExcelTextRange, readExcelTable, replaceExcelTable, resizeExcelAxis, sortExcelRows,
 } from "./excel-table-block.js";
 import { registerContext } from "./contextmenu.js";
@@ -8,6 +8,8 @@ import { normalizeRange } from "./note-table-range.js";
 import { hidePasteChip, showPasteChip } from "./paste-chip.js";
 import { planPaste } from "./paste-doc.js";
 import { toast } from "./toast.js";
+import { onRangeCopy } from "./excel-clipboard.js";
+import { excelClipboardNotes } from "./paste-html.js";
 
 const directions = {
   ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
@@ -489,8 +491,7 @@ export function mountNoteExcel(block, { documentMarkdown, changed }) {
     if (!event.clipboardData) return;
     const cut = event.type === "cut";
     const table = readExcelTable(documentMarkdown(), id);
-    const contents = table && copyExcelRange(table, selection);
-    if (!contents) {
+    if (!table) {
       toast(cut ? "선택한 범위를 잘라낼 수 없어요. 표 상태와 크기를 확인해 주세요."
         : "선택한 범위를 복사할 수 없어요. 표 상태와 크기를 확인해 주세요.", { error: true });
       return;
@@ -502,11 +503,9 @@ export function mountNoteExcel(block, { documentMarkdown, changed }) {
       toast("선택한 범위를 잘라낼 수 없어요. 표 상태와 크기를 확인해 주세요.", { error: true });
       return;
     }
-    try {
-      event.clipboardData.setData("text/plain", contents.text);
-      event.clipboardData.setData(EXCEL_RANGE_TYPE, contents.data);
-    } catch {
-      toast("클립보드에 쓸 수 없어요.", { error: true });
+    const copied = onRangeCopy({ clipboardData: event.clipboardData, table, range: selection, cut });
+    if (copied !== true) {
+      toast(copied.error === "source" ? "선택 범위를 복사할 수 없어요. 병합과 범위를 확인하세요." : "클립보드에 쓸 수 없어요.", { error: true });
       return;
     }
     if (before !== after) {
@@ -552,7 +551,7 @@ export function mountNoteExcel(block, { documentMarkdown, changed }) {
     if (before === after) return;
     const values = paste ? paste({ valuesOnly: true }) : null;
     const valuesSource = values?.table && replaceExcelTable(before, id, values.table);
-    const notes = [];
+    const notes = excel ? excelClipboardNotes(plan.block) : [];
     if (values?.error === "merge") notes.push("기존 병합에 값이 겹쳐 이 범위는 값만 붙일 수 없어요.");
     else if (paste && !valuesSource) notes.push("표 크기 한도로 이 범위는 값만 붙일 수 없어요.");
     const entry = { before, after, position, range: true };

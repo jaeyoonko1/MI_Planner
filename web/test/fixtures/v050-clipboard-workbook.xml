@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?mso-application progid="Excel.Sheet"?>
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+  xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+  <Styles>
+    <Style ss:ID="Default" ss:Name="Normal">
+      <Alignment ss:Vertical="Bottom"/>
+      <Font ss:FontName="맑은 고딕" ss:Size="11"/>
+    </Style>
+    <Style ss:ID="Styled">
+      <Alignment ss:Vertical="Center" ss:WrapText="1"/>
+      <Borders>
+        <Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#245078"/>
+      </Borders>
+      <Font ss:FontName="맑은 고딕" ss:Size="13" ss:Color="#17365D" ss:Bold="1"/>
+      <Interior ss:Color="#D9EAF7" ss:Pattern="Solid"/>
+    </Style>
+    <Style ss:ID="Date"><NumberFormat ss:Format="yyyy-mm-dd"/></Style>
+    <Style ss:ID="Percent"><NumberFormat ss:Format="0.0%"/></Style>
+    <Style ss:ID="Decimal"><NumberFormat ss:Format="#,##0.00;[Red]-#,##0.00"/></Style>
+    <Style ss:ID="Text"><NumberFormat ss:Format="@"/></Style>
+  </Styles>
+  <Worksheet ss:Name="Clipboard">
+    <Table ss:ExpandedColumnCount="61" ss:ExpandedRowCount="180">
+      <Column ss:Index="1" ss:Width="95"/>
+      <Column ss:Index="2" ss:Width="132"/>
+      <Column ss:Index="3" ss:Width="55" ss:Hidden="1"/>
+      <Column ss:Index="4" ss:Width="107"/>
+      <Column ss:Index="5" ss:Width="115"/>
+      <Column ss:Index="6" ss:Width="55"/>
+      <Row>
+        <Cell ss:StyleID="Styled"><Data ss:Type="String">날짜</Data></Cell>
+        <Cell ss:StyleID="Styled"><Data ss:Type="String">백분율</Data></Cell>
+        <Cell><Data ss:Type="String">숨긴 열</Data></Cell>
+        <Cell ss:StyleID="Styled"><Data ss:Type="String">소수·표시 형식</Data></Cell>
+        <Cell ss:StyleID="Styled"><Data ss:Type="String">수식</Data></Cell>
+        <Cell ss:StyleID="Styled"/>
+      </Row>
+      <Row>
+        <Cell ss:StyleID="Date"><Data ss:Type="DateTime">2026-12-04T00:00:00.000</Data></Cell>
+        <Cell ss:StyleID="Percent"><Data ss:Type="Number">0.125</Data></Cell>
+        <Cell><Data ss:Type="String">숨은 값</Data></Cell>
+        <Cell ss:StyleID="Decimal"><Data ss:Type="Number">-1234.5</Data></Cell>
+        <Cell ss:StyleID="Decimal" ss:Formula="=ABS(RC[-1])+RC[-3]"><Data ss:Type="Number">1234.625</Data></Cell>
+        <Cell ss:StyleID="Styled"/>
+      </Row>
+      <Row ss:Hidden="1">
+        <Cell><Data ss:Type="String">숨긴 행</Data></Cell>
+      </Row>
+      <Row ss:Height="37">
+        <Cell ss:StyleID="Styled" ss:MergeAcross="1"><Data ss:Type="String">병합&#10;한글 둘째 줄</Data></Cell>
+        <Cell ss:Index="4" ss:StyleID="Text"><Data ss:Type="String">001</Data></Cell>
+        <Cell ss:HRef="https://example.invalid/v050"><Data ss:Type="String">합성 링크</Data></Cell>
+        <Cell ss:StyleID="Styled"/>
+      </Row>
+      <Row>
+        <Cell ss:StyleID="Text"><Data ss:Type="String">=1+1</Data></Cell>
+        <Cell><Data ss:Type="String">선택 마지막 행</Data></Cell>
+        <Cell ss:Index="6" ss:StyleID="Styled"/>
+      </Row>
+      <Row ss:Index="180">
+        <Cell ss:Index="61"><Data ss:Type="String">큰 범위 끝</Data></Cell>
+      </Row>
+    </Table>
+  </Worksheet>
+</Workbook>
