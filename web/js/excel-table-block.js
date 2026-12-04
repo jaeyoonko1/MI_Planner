@@ -2,6 +2,10 @@
 import { joinBlocks, segment } from "./mdblocks.js";
 import { clipboardTableText, compareTableValues, parseClipboardTable, tableSortValue } from "./note-table-model.js";
 import { isExcelDimension, isExcelFillPattern, isExcelNumber, isExcelStyle } from "./paste-excel.js";
+import {
+  bindExcelFormula, calculateExcelTable, copyExcelFormula, excelCalculatedDisplay, isExcelFormula,
+  MAX_EXCEL_FORMULA_LENGTH, remapExcelFormulas,
+} from "./excel-formula.js";
 
 const OPEN = /^(`{3,}|~{3,})mi-excel-table[ \t]*$/;
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -37,10 +41,13 @@ const CELL_KEYS = [
   "displayText", "value", "numberFormat", "rowSpan", "colSpan",
   "styles", "richText", "fillPattern", "width", "height", "overflowRight",
 ];
+const FORMULA_CELL_KEYS = [...CELL_KEYS, "formula"];
 
-function validCell(cell) {
-  return isRecord(cell) && hasOnly(cell, CELL_KEYS)
+function validCell(cell, allowsFormula) {
+  return isRecord(cell) && hasOnly(cell, allowsFormula ? FORMULA_CELL_KEYS : CELL_KEYS)
     && typeof cell.displayText === "string" && validValue(cell.value)
+    && (!Object.hasOwn(cell, "formula") || (cell.displayText === "" && cell.value === null
+      && !Object.hasOwn(cell, "richText") && isExcelFormula(cell.formula)))
     && (cell.numberFormat === undefined || cell.numberFormat === null || typeof cell.numberFormat === "string")
     && (cell.styles === undefined || validStyles(cell.styles))
     && (cell.richText === undefined || validRichText(cell.richText))
@@ -50,7 +57,7 @@ function validCell(cell) {
     && optionalDimension(cell.width) && optionalDimension(cell.height);
 }
 
-function validGrid(rows, cols) {
+function validGrid(rows, cols, allowsFormula) {
   const ids = new Set();
   const occupied = new Uint8Array(rows.length * cols);
   for (const [r, row] of rows.entries()) {
@@ -59,7 +66,7 @@ function validGrid(rows, cols) {
     ids.add(row.id);
     for (const [c, cell] of row.cells.entries()) {
       if (cell === null) continue;
-      if (!validCell(cell)) return false;
+      if (!validCell(cell, allowsFormula)) return false;
       const rowSpan = cell.rowSpan === undefined ? 1 : cell.rowSpan;
       const colSpan = cell.colSpan === undefined ? 1 : cell.colSpan;
       if (!Number.isInteger(rowSpan) || rowSpan < 1 || rowSpan > rows.length - r
@@ -81,9 +88,12 @@ function validSize(rows, cols) {
     && cols > 0 && cols <= MAX_COLS && rows * cols <= MAX_CELLS;
 }
 
+const hasFormula = rows => rows.some(row => row.cells.some(cell => cell?.formula));
+const withRows = (table, rows) => ({ ...table, rows, version: hasFormula(rows) ? 2 : 1 });
+
 function isSupported(table) {
   if (!isRecord(table) || !hasOnly(table, ["version", "id", "columns", "rows", "columnWidths", "numberSeparators"])
-    || table.version !== 1 || !isExcelTableId(table.id)) return false;
+    || ![1, 2].includes(table.version) || !isExcelTableId(table.id)) return false;
   const { rows, columns, columnWidths, numberSeparators } = table;
   if (!Array.isArray(columns) || !Array.isArray(rows) || !validSize(rows.length, columns.length)
     || ![...columns].every(isExcelTableId)) return false;
@@ -94,7 +104,8 @@ function isSupported(table) {
   const validSeparators = numberSeparators === undefined || (isRecord(numberSeparators)
     && hasOnly(numberSeparators, ["decimal", "thousands"])
     && separator(numberSeparators.decimal) && separator(numberSeparators.thousands));
-  return validWidths && validSeparators && validGrid(rows, columns.length);
+  return validWidths && validSeparators && validGrid(rows, columns.length, table.version === 2)
+    && (table.version === 1 || hasFormula(rows));
 }
 
 /** Convert the projected Excel clipboard range into the candidate model. The caller assigns fresh IDs. */
@@ -177,6 +188,20 @@ export function copyExcelTable(table, destinationMarkdown, { id, rowIds, columnI
   copy.id = id;
   copy.columns = [...columnIds];
   for (const [index, row] of copy.rows.entries()) row.id = rowIds[index];
+  if (table.version === 2) {
+    const copiedRows = new Map(table.rows.map((row, index) => [row.id, rowIds[index]]));
+    const copiedColumns = new Map(table.columns.map((column, index) => [column, columnIds[index]]));
+    for (const row of copy.rows) {
+      for (const cell of row.cells) {
+        if (!cell?.formula) continue;
+        cell.formula.references = cell.formula.references.map(ref => {
+          const rowId = copiedRows.get(ref?.rowId);
+          const columnId = copiedColumns.get(ref?.columnId);
+          return rowId && columnId ? { rowId, columnId } : null;
+        });
+      }
+    }
+  }
   if (table.columnWidths !== undefined) {
     copy.columnWidths = Object.fromEntries(table.columns.flatMap((key, index) =>
       Object.hasOwn(table.columnWidths, key) ? [[columnIds[index], table.columnWidths[key]]] : []));
@@ -199,15 +224,22 @@ export function reorderExcelRows(table, rowIds) {
       if (rowIds[start + offset] !== table.rows[index + offset].id) return null;
     }
   }
-  return { ...table, rows };
+  const result = remapExcelFormulas(table, { ...table, rows }, { reordered: true });
+  return result && (table.version === 1 || serializeExcelTable(result) !== null) ? result : null;
 }
 
 /** Sort body rows by the selected column, keeping the first row and stable row IDs. */
 export function sortExcelRows(table, column, direction) {
   if (!isSupported(table) || !table.columns.includes(column) || (direction !== 1 && direction !== -1)) return null;
   const index = table.columns.indexOf(column);
-  const rows = table.rows.slice(1).map(row => {
+  const calculation = table.version === 2 ? calculateExcelTable(table) : null;
+  const rows = table.rows.slice(1).map((row, offset) => {
     const cell = row.cells[index];
+    if (cell?.formula) {
+      const result = calculation.getCell(offset + 1, index);
+      const text = result.type === "error" ? "" : excelCalculatedDisplay(result);
+      return { row, key: tableSortValue(text, result.type === "text") };
+    }
     const text = cell?.value?.type === "number" ? cell.value.raw : cell?.displayText ?? "";
     return { row, key: tableSortValue(text, cell?.value?.type === "text") };
   }).sort((a, b) => compareTableValues(a.key, b.key, direction)).map(({ row }) => row);
@@ -276,18 +308,24 @@ export function resizeExcelAxis(table, { axis, index, count, ids }) {
       result.columnWidths = widths;
     }
   }
-  return serializeExcelTable(result) === null ? { error: "limit" } : { table: result };
+  const resized = remapExcelFormulas(table, withRows(result, rows), {
+    removed: inserting ? undefined : { axis, index, count },
+  });
+  return serializeExcelTable(resized) === null ? { error: "limit" } : { table: resized };
 }
 
 function withCellValue(cell, displayText, value) {
   const replacement = { ...cell, displayText, value };
+  delete replacement.formula;
   if (cell?.displayText !== displayText || (displayText === "" && value === null)) delete replacement.richText;
   return replacement;
 }
 
 /** Edit a cell by stable IDs. A covered coordinate must be edited through its merge anchor. */
-export function editExcelCell(table, rowId, columnId, { displayText, value }) {
+export function editExcelCell(table, rowId, columnId, { displayText, value, formulaSource }) {
   if (!isSupported(table) || typeof displayText !== "string" || !validValue(value)) return null;
+  if (formulaSource !== undefined && (typeof formulaSource !== "string" || !formulaSource.startsWith("=")
+    || formulaSource.length > MAX_EXCEL_FORMULA_LENGTH || displayText !== "" || value !== null)) return null;
   const y = table.rows.findIndex(row => row.id === rowId);
   const x = table.columns.indexOf(columnId);
   if (y < 0 || x < 0) return null;
@@ -304,8 +342,24 @@ export function editExcelCell(table, rowId, columnId, { displayText, value }) {
   const rows = [...table.rows];
   rows[y] = { ...row, cells: [...row.cells] };
   rows[y].cells[x] = withCellValue(cell, displayText, value);
-  const edited = { ...table, rows };
+  if (formulaSource !== undefined) rows[y].cells[x].formula = bindExcelFormula(table, formulaSource);
+  const edited = withRows(table, rows);
   return serializeExcelTable(edited) === null ? null : edited;
+}
+
+/** Apply explicit cell editor input. Clipboard text uses the separate literal paste path. */
+export function editExcelCellInput(table, rowId, columnId, input) {
+  if (typeof input !== "string" || !Array.isArray(table?.rows) || !Array.isArray(table?.columns)) return null;
+  const row = table.rows.find(item => item.id === rowId);
+  const cell = row?.cells[table.columns.indexOf(columnId)];
+  const textFormat = cell?.numberFormat?.replaceAll("\\", "") === "@";
+  if (input.startsWith("=") && !textFormat) {
+    return editExcelCell(table, rowId, columnId, { displayText: "", value: null, formulaSource: input });
+  }
+  const escaped = input.startsWith("'=");
+  const displayText = escaped ? input.slice(1) : input;
+  const value = !escaped && !textFormat && isExcelNumber(input) ? { type: "number", raw: input } : null;
+  return editExcelCell(table, rowId, columnId, { displayText, value });
 }
 
 function validRange(table, { r0, r1, c0, c1 }) {
@@ -336,7 +390,7 @@ export function clearExcelRange(table, range) {
     let cells;
     for (let x = c0; x <= c1; x++) {
       const cell = row.cells[x];
-      if (!cell || !(cell.displayText || cell.value || cell.richText)) continue;
+      if (!cell || !(cell.displayText || cell.value || cell.richText || cell.formula)) continue;
       cells ??= [...row.cells];
       cells[x] = withCellValue(cell, "", null);
     }
@@ -344,13 +398,20 @@ export function clearExcelRange(table, range) {
     changed = true;
     return { ...row, cells };
   });
-  return changed ? { ...table, rows } : table;
+  return changed ? withRows(table, rows) : table;
 }
 
-function validClipboardGrid(cells) {
+function validClipboardGrid(cells, allowsFormula = false) {
   const width = cells?.[0]?.length;
   return Array.isArray(cells) && validSize(cells.length, width)
-    && validGrid(cells.map((row, i) => ({ id: `r${i}`, cells: row })), width);
+    && validGrid(cells.map((row, i) => ({ id: `r${i}`, cells: row })), width, allowsFormula);
+}
+
+function copiedValue(cell, result, separators) {
+  const displayText = excelCalculatedDisplay(result, cell, separators);
+  const value = result.type === "number" ? { type: "number", raw: String(result.value) }
+    : { type: "text", raw: displayText };
+  return { displayText, value };
 }
 
 /** Copy the cells, excluding any neighbor covered only by the visual text overflow. */
@@ -358,23 +419,42 @@ export function copyExcelRange(table, range) {
   if (!validRange(table, range) || !includesWholeMerges(table, range)) return null;
   const { r0, r1, c0, c1 } = range;
   const cells = table.rows.slice(r0, r1 + 1).map(row => row.cells.slice(c0, c1 + 1));
-  if (!validClipboardGrid(cells)) return null;
-  const data = JSON.stringify({ version: 1, cells });
+  const formulas = cells.some(row => row.some(cell => cell?.formula));
+  if (!validClipboardGrid(cells, formulas)) return null;
+  const calculation = formulas ? calculateExcelTable(table) : null;
+  const values = cells.map((row, r) => row.map((cell, c) => cell?.formula
+    ? copiedValue(cell, calculation.getCell(r + r0, c + c0), table.numberSeparators)
+    : cell && { displayText: cell.displayText, value: cell.value }));
+  const data = JSON.stringify(formulas ? { version: 2, cells, values, r0, c0 } : { version: 1, cells });
   if (data.length > MAX_SOURCE_LENGTH) return null;
-  return { data, text: clipboardTableText(cells.map(row => row.map(cell => cell?.displayText ?? ""))) };
+  return { data, text: clipboardTableText(values.map(row => row.map(cell => cell?.displayText ?? ""))) };
 }
 
 export function pasteCopiedExcelRange(table, rowId, columnId, data, { valuesOnly = false } = {}) {
-  if (data.length > MAX_SOURCE_LENGTH) return { error: "source" };
+  if (typeof data !== "string" || data.length > MAX_SOURCE_LENGTH) return { error: "source" };
   let payload;
   try {
     payload = JSON.parse(data);
   } catch {
     return { error: "source" };
   }
-  if (payload?.version !== 1 || !validClipboardGrid(payload.cells)) return { error: "source" };
-  const { cells } = payload;
-  return replaceExcelRange(table, rowId, columnId, cells.length, cells[0].length, valuesOnly, () => cells);
+  const formulas = payload?.version === 2;
+  if ((!formulas && payload?.version !== 1) || !validClipboardGrid(payload.cells, formulas)) return { error: "source" };
+  const { cells, r0, c0, values } = payload;
+  if (!formulas) {
+    return replaceExcelRange(table, rowId, columnId, cells.length, cells[0].length, valuesOnly, () => cells);
+  }
+  if (!isSupported(table) || !Number.isInteger(r0) || r0 < 0 || r0 + cells.length > MAX_ROWS
+    || !Number.isInteger(c0) || c0 < 0 || c0 + cells[0].length > MAX_COLS
+    || !validClipboardGrid(values) || values.length !== cells.length || values[0].length !== cells[0].length) {
+    return { error: "source" };
+  }
+  const y = table.rows.findIndex(row => row.id === rowId);
+  const x = table.columns.indexOf(columnId);
+  return replaceExcelRange(table, rowId, columnId, cells.length, cells[0].length, valuesOnly, () =>
+    valuesOnly ? values : cells.map((row, r) => row.map((cell, c) => cell?.formula ? {
+      ...cell, formula: copyExcelFormula(table, cell.formula, r + r0, c + c0, r + y, c + x),
+    } : cell)));
 }
 
 /** Repeat the first row or column while keeping the selection's existing merge layout. */
@@ -392,11 +472,14 @@ export function fillExcelRange(table, range, direction) {
       const to = cells[c];
       if ((from?.rowSpan ?? 1) !== (to?.rowSpan ?? 1)
         || (from?.colSpan ?? 1) !== (to?.colSpan ?? 1)) return { error: "merge" };
-      cells[c] = from;
+      cells[c] = from?.formula && (down ? r !== r0 : c !== c0) ? {
+        ...from,
+        formula: copyExcelFormula(table, from.formula, down ? r0 : r, down ? c : c0, r, c),
+      } : from;
     }
     rows[r] = { ...rows[r], cells };
   }
-  return { table: { ...table, rows } };
+  return { table: withRows(table, rows) };
 }
 
 /** Replace a rectangle of cells without resizing the destination or changing its IDs. */
@@ -466,7 +549,7 @@ function replaceExcelRange(table, rowId, columnId, height, width, valuesOnly, re
     }
     rows[y + offset] = { ...destination, cells };
   }
-  return { table: { ...table, rows } };
+  return { table: withRows(table, rows) };
 }
 
 export function readExcelTable(markdown, id) {

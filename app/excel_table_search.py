@@ -1,4 +1,4 @@
-"""Read version-1 Excel table grids and work with their cell values."""
+"""Read Excel table grids and fill values in formula-free tables."""
 from __future__ import annotations
 
 import json
@@ -36,18 +36,37 @@ def _valid_value(value: object) -> bool:
     )
 
 
-def _valid_cell(cell: object) -> bool:
+def _valid_formula(formula: object) -> bool:
+    if not isinstance(formula, dict) or formula.keys() != {"source", "references"}:
+        return False
+    source, references = formula["source"], formula["references"]
+    return (
+        isinstance(source, str) and source.startswith("=")
+        and len(source.encode("utf-16-le", "surrogatepass")) <= 8192
+        and isinstance(references, list) and len(references) <= 256
+        and all(ref is None or (
+            isinstance(ref, dict) and ref.keys() == {"rowId", "columnId"}
+            and _is_id(ref["rowId"]) and _is_id(ref["columnId"])
+        ) for ref in references)
+    )
+
+
+def _valid_cell(cell: object, version: int) -> bool:
     # Search consumes the value and grid contract. Rendering validates optional CSS/format metadata.
-    return (isinstance(cell, dict) and cell.keys() <= _CELL_KEYS
+    return (isinstance(cell, dict) and cell.keys() <= (_CELL_KEYS | {"formula"} if version == 2 else _CELL_KEYS)
             and isinstance(cell.get("displayText"), str)
             and ("overflowRight" not in cell or (type(cell["overflowRight"]) in (int, float)
                  and 1 <= cell["overflowRight"] < 60 and cell["overflowRight"] == int(cell["overflowRight"])))
-            and "value" in cell and _valid_value(cell["value"]))
+            and "value" in cell and _valid_value(cell["value"])
+            and ("formula" not in cell or (
+                cell["displayText"] == "" and cell["value"] is None and "richText" not in cell
+                and _valid_formula(cell["formula"])
+            )))
 
 
 def _valid_grid(table: dict) -> bool:
     if (table.keys() - {"id", "version", "columns", "rows", "columnWidths", "numberSeparators"}
-            or type(table.get("version")) not in (int, float) or table["version"] != 1):
+            or type(table.get("version")) not in (int, float) or table["version"] not in (1, 2)):
         return False
     columns, rows = table.get("columns"), table.get("rows")
     if not isinstance(columns, list) or not isinstance(rows, list):
@@ -60,6 +79,7 @@ def _valid_grid(table: dict) -> bool:
 
     row_ids: set[str] = set()
     occupied = bytearray(width * height)
+    formula_found = False
     for y, row in enumerate(rows):
         if not isinstance(row, dict) or row.keys() - {"id", "cells", "height"}:
             return False
@@ -70,8 +90,9 @@ def _valid_grid(table: dict) -> bool:
         for x, cell in enumerate(cells):
             if cell is None:
                 continue
-            if not _valid_cell(cell):
+            if not _valid_cell(cell, table["version"]):
                 return False
+            formula_found |= "formula" in cell
             down, across = cell.get("rowSpan", 1), cell.get("colSpan", 1)
             if not (
                 type(down) in (int, float) and 1 <= down <= height - y and down == int(down)
@@ -84,12 +105,12 @@ def _valid_grid(table: dict) -> bool:
                 if any(occupied[start:end]):
                     return False
                 occupied[start:end] = b"\x01" * int(across)
-    return True
+    return table["version"] == 1 or formula_found
 
 
 def _display_text(table: dict) -> str:
     texts = (
-        " ".join(_SURROGATE.sub("\ufffd", cell["displayText"]).split())
+        " ".join(_SURROGATE.sub("\ufffd", cell["formula"]["source"] if "formula" in cell else cell["displayText"]).split())
         for row in table["rows"] for cell in row["cells"] if cell is not None
     )
     return " ".join(filter(None, texts))
@@ -172,6 +193,8 @@ def plan_value_fill(text: str, table_id: str, payload: str, *, overwrite: bool) 
     table = _unique_grids(blocks).get(table_id)
     if table is None:
         raise ValueError(f"채울 수 있는 Excel 표가 없습니다: {table_id}")
+    if table["version"] == 2:
+        raise ValueError("수식이 있는 Excel 표는 앱에서 수정해 주세요. CLI는 수식을 다시 계산할 수 없습니다.")
     start, end, _ = next(block for block in blocks if block[2] is table)
     try:
         _strict_json("".join(parts[start + 2:end - 2]))

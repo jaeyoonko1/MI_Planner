@@ -365,14 +365,17 @@ def excel_tables(opts: argparse.Namespace) -> dict[str, Any]:
             if cell is None:
                 cells.append(None)
                 continue
-            cells.append({
+            value_cell = {
                 "displayText": cell["displayText"],
                 "value": cell["value"],
                 "rowSpan": int(cell.get("rowSpan", 1)),
                 "colSpan": int(cell.get("colSpan", 1)),
-            })
+            }
+            if "formula" in cell:
+                value_cell["formula"] = cell["formula"]
+            cells.append(value_cell)
         rows.append({"id": row["id"], "cells": cells})
-    return {"table": {"version": 1, "id": table["id"], "columns": table["columns"], "rows": rows}}
+    return {"table": {"version": table["version"], "id": table["id"], "columns": table["columns"], "rows": rows}}
 
 
 # ---------- board mode (CLI only) ----------

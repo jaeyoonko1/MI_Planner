@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import cli
+from app import cli, excel_table_search
 from app.main import create_app
 from app.vault_content import content_write_lock, replace_content
 
@@ -47,6 +47,32 @@ def script(mod, env, capsys, *argv: str):
     code = mod.main(["--db", env["db"], "--vault", env["vault"], *argv])
     out = capsys.readouterr().out
     return code, out
+
+
+def test_excel_formula_grid_search_export_and_cli_write_guard(env, capsys):
+    formula = {"source": "=A1*2", "references": [{"rowId": "row", "columnId": "source"}]}
+    table = {
+        "version": 2, "id": "formula-test", "columns": ["source", "result"],
+        "rows": [{"id": "row", "cells": [
+            {"displayText": "3", "value": {"type": "number", "raw": "3"}},
+            {"displayText": "", "value": None, "formula": formula},
+        ]}],
+    }
+    text = f"Intro\n\n```mi-excel-table\r\n{json.dumps(table)}\r\n```\r\n\nTail"
+    page = env["tmp"] / "formula.md"
+    page.write_bytes(text.encode())
+    assert excel_table_search.read_grids(text) == {"formula-test": table}
+    projected = excel_table_search.project(text)
+    assert "Intro" in projected and "3 =A1*2" in projected and "Tail" in projected
+    code, out = script(fill, env, capsys, "excel-export", str(page), "--table-id", "formula-test")
+    exported = json.loads(out)["table"]
+    assert code == 0 and exported["version"] == 2
+    assert exported["rows"][0]["cells"][1]["formula"] == formula
+    assert exported["rows"][0]["cells"][1]["value"] is None
+    with pytest.raises(ValueError, match="수식을 다시 계산"):
+        excel_table_search.plan_value_fill(text, "formula-test", "[]", overwrite=True)
+    assert page.read_bytes() == text.encode()
+    assert not excel_table_search.read_grids(text.replace('"version": 2', '"version": 1'))
 
 
 def test_cli_set_cell_converts_types_and_labels(env, capsys):
