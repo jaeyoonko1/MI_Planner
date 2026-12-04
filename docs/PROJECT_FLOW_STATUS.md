@@ -2,9 +2,9 @@
 
 > 🔒 **이 문서는 비공개 GitHub 저장소 안에서만 볼 수 있습니다.** GitHub Pages에 공개하지 않습니다.
 
-**최종 갱신:** 2026. 12. 04. 20:41 (KST)　·　**원본 FLOW:** 2026-12-04　·　**커밋:** [5c4818e](https://github.com/jaeyoonko1/MI_Planner/commit/5c4818e395064da71b638d8bccc4b7c44ddffad2)
+**최종 갱신:** 2026. 12. 04. 21:36 (KST)　·　**원본 FLOW:** 2026-12-04　·　**커밋:** [51d8860](https://github.com/jaeyoonko1/MI_Planner/commit/51d88605c2898be57c8c37cb2c4550f9d1003a12)
 
-**최신 작업:** [V-044] Test ids no longer carry 100KB of bytes (Windows env var limit)
+**최신 작업:** [V-045] Keep the dock tooltip dark under reduced transparency
 
 ## 전체 진행률
 
