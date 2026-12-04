@@ -2,9 +2,9 @@
 
 > 🔒 **이 문서는 비공개 GitHub 저장소 안에서만 볼 수 있습니다.** GitHub Pages에 공개하지 않습니다.
 
-**최종 갱신:** 2026. 12. 04. 22:06 (KST)　·　**원본 FLOW:** 2026-12-04　·　**커밋:** [cda92c0](https://github.com/jaeyoonko1/MI_Planner/commit/cda92c0b4ea77dc1eb7b35cbbe1d5b6ade69ffc1)
+**최종 갱신:** 2026. 12. 04. 22:11 (KST)　·　**원본 FLOW:** 2026-12-04　·　**커밋:** [f14e9dc](https://github.com/jaeyoonko1/MI_Planner/commit/f14e9dcc8de7e2936df4b5630bd516c542b380c4)
 
-**최신 작업:** [V-063] Raise the smallest text to 12px through one token (compact density keeps 11px)
+**최신 작업:** [V-066] Top-bar shortcut button becomes a secondary control
 
 ## 전체 진행률
 
