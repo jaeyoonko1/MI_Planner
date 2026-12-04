@@ -1,0 +1,147 @@
+.note-chart-block > pre { display: none; }
+.note-editor [data-raw].note-chart-block {
+  overflow: visible;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.note-chart {
+  min-width: 0;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--text);
+  background: var(--panel);
+}
+.note-chart:focus-visible,
+.note-chart:focus-within { outline: 2px solid var(--blue); outline-offset: 2px; }
+.note-chart-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.note-chart-heading strong {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.note-chart-button {
+  padding: 5px 10px;
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.note-chart-button:hover { border-color: var(--blue); }
+.note-chart-button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.note-chart-delete:hover { border-color: var(--red); color: var(--red); }
+.note-chart-plot {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  min-width: 0;
+}
+.note-chart-canvas {
+  grid-column: 2;
+  display: block;
+  width: 100%;
+  height: 224px;
+  color: var(--muted);
+}
+.note-chart-x, .note-chart-y {
+  color: var(--muted);
+  text-align: center;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.note-chart-x { grid-column: 2; margin: 0 28px 0 68px; }
+.note-chart-y {
+  grid-column: 1;
+  grid-row: 1;
+  writing-mode: vertical-rl;
+  text-orientation: sideways;
+  transform: rotate(180deg);
+  max-height: 216px;
+  overflow: hidden;
+}
+.note-chart .note-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 8px 0 0;
+  padding: 0;
+  max-height: 80px;
+  overflow: auto;
+  list-style: none;
+  font-size: 12px;
+  color: var(--muted);
+}
+.note-chart-legend li { display: flex; gap: 5px; align-items: center; min-width: 0; }
+.note-chart-legend li > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-chart-swatch {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: var(--series);
+}
+.note-chart-message, .note-chart-status {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 8px 0 0;
+}
+.note-chart-status:empty, .note-chart-message:empty { display: none; }
+.note-chart-dialog {
+  width: min(560px, calc(100vw - 36px));
+  max-height: calc(100dvh - 48px);
+  padding: 0;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 20px 56px #0005;
+}
+.note-chart-dialog::backdrop { background: #0007; }
+.note-chart-form { display: grid; gap: 14px; padding: 18px; }
+.note-chart-form h2 { font-size: 16px; margin: 0; }
+.note-chart-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.note-chart-field { display: grid; gap: 5px; align-content: start; color: var(--muted); font-size: 12px; }
+.note-chart-field input, .note-chart-field select {
+  min-width: 0;
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+.note-chart-field :is(input, select):focus-visible { outline: 2px solid var(--blue); }
+.note-chart-series {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  max-height: 118px;
+  overflow: auto;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 12px;
+}
+.note-chart-series legend { color: var(--muted); padding: 0 4px; }
+.note-chart-series label { display: flex; gap: 6px; align-items: center; min-height: 25px; }
+.note-chart-series label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-chart-series input { accent-color: var(--blue); }
+.note-chart-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.note-chart-primary { background: #2459bd; border-color: #4375cf; color: #fff; }
+@media (max-width: 490px) {
+  .note-chart-fields { grid-template-columns: 1fr; }
+}

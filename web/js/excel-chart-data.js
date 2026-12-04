@@ -3,7 +3,11 @@ import { isExcelTableId, readExcelTable } from "./excel-table-block.js";
 
 const isSelection = ids => Array.isArray(ids) && ids.length > 0
   && new Set(ids).size === ids.length && Array.from(ids).every(isExcelTableId);
-const numberOf = cell => cell?.value?.type === "number" ? Number(cell.value.raw) : null;
+function numberOf(cell) {
+  if (cell?.value?.type !== "number") return null;
+  const number = Number(cell.value.raw);
+  return Number.isFinite(number) ? number : null;
+}
 
 export function isExcelChartSource(source) {
   if (Object.getPrototypeOf(source ?? false) !== Object.prototype
@@ -21,10 +25,13 @@ export function isExcelChartSource(source) {
  */
 export function readExcelChartData(markdown, source) {
   if (!isExcelChartSource(source)) return { status: "invalid-source" };
-  const { tableId, rowIds, xColumnId, yColumnIds, xAxis, headerRowId = null } = source;
+  return resolveExcelChartData(readExcelTable(markdown, source.tableId), source);
+}
 
-  const table = readExcelTable(markdown, tableId);
-  if (!table) return { status: "unavailable-table" };
+/** Resolve an already validated definition against a table shared by multiple views. */
+export function resolveExcelChartData(table, source) {
+  const { tableId, rowIds, xColumnId, yColumnIds, xAxis, headerRowId = null } = source;
+  if (table?.id !== tableId) return { status: "unavailable-table" };
 
   const selectedRows = new Set(rowIds);
   const rows = table.rows.filter(row => selectedRows.has(row.id));
