@@ -21,6 +21,7 @@ import { errorState, todayISO } from "./ui.js";
 import { flash, initShell, setCrumb } from "./shell.js";
 import { mountSearchPalette } from "./search-palette.js";
 import { captureLauncherFocus, mountLauncher } from "./launcher.js";
+import { mayTakeFocus, saveLastView, startTarget, treeHas } from "./last-view.js";
 import { createRecentViews } from "./launcher-recent.js";
 import { mountAiRequest } from "./ai-request.js";
 import { installContextMenu } from "./contextmenu.js";
@@ -319,6 +320,7 @@ function pageCrumbs(path) {
 async function renderRoute() {
   const view = viewEl;
   const hash = location.hash;
+  saveLastView(localStorage, hash);
   let recorded = false;
   const visit = entry => {
     if (recorded || !view.isConnected || location.hash !== hash) return;
@@ -536,8 +538,24 @@ window.addEventListener("hashchange", (event) => {
   if (new URL(event.newURL).hash === location.hash) route();
 });
 
+// First screen: the one last used (today when there is none), with the caret at the end of its editor.
+function focusEditorOnStart() {
+  const editor = viewEl.querySelector('[contenteditable="true"]');
+  if (!editor || !mayTakeFocus(document)) return;
+  editor.focus({ preventScroll: true });
+  const range = document.createRange();
+  range.selectNodeContents(editor);
+  range.collapse(false);
+  const selection = getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
 refreshTree().then(() => {
-  if (transitionAttempt === 0) return route();
+  if (transitionAttempt !== 0) return;
+  const target = startTarget(localStorage, location.hash, (path) => treeHas(treeData, path));
+  if (target) replaceHash(target);
+  return route().then(focusEditorOnStart);
 }).catch((e) => {
   if (transitionAttempt === 0) viewEl.replaceChildren(el("p", "error", e.message));
   else flash(false, e.message);
