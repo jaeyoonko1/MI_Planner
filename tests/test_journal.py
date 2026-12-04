@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -56,6 +57,33 @@ def test_get_month_auto_creates_pages(client) -> None:
     tree = client.get("/api/pages/tree").json()["tree"]
     month = tree[0]["children"][0]["children"][0]
     assert (month["type"], month["title"]) == ("journal", "2026년 11월")
+
+
+def test_existing_month_read_rejects_deleted_and_replaced_paths_without_writes(client) -> None:
+    route = "/api/journal/2026-11/existing"
+    path = "일지/2026/2026-11"
+    root = client.vault_dir
+    assert client.get(route, params={"page_uid": "missing"}).status_code == 404
+    assert not (root / "일지").exists()
+    client.put("/api/journal/2026-11/24", json={"content": "원본 [[Target]]"})
+    meta_file = root / path / "_page.json"
+    original = meta_file.read_bytes()
+    created = json.loads(original)["created"]
+    old = client.get(route, params={"created": created})
+    assert old.status_code == 200
+    assert old.json()["days"] == {"2026-11-24": "원본 [[Target]]"}
+    assert client.get(route).status_code == 404
+    assert meta_file.read_bytes() == original
+    uid = client.get("/api/pages", params={"path": path}).json()["meta"]["page_uid"]
+    assert client.get(route, params={"page_uid": uid}).status_code == 200
+    assert client.delete("/api/pages", params={"path": path}).status_code == 200
+    assert client.get(route, params={"page_uid": uid}).status_code == 404
+    assert not (root / path).exists()
+    assert client.get("/api/journal/2026-11").status_code == 200
+    replacement = meta_file.read_bytes()
+    assert client.get(route, params={"page_uid": uid, "created": json.loads(replacement)["created"]}).status_code == 404
+    assert client.get(route, params={"created": created}).status_code == 404
+    assert meta_file.read_bytes() == replacement
 
 
 def test_put_day_writes_file_in_spec_format(client) -> None:

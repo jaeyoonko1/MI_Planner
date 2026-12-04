@@ -219,6 +219,8 @@ export function mountLineEditor(host, opts) {
   };
   ctl.isEditing = () => editing;
   ctl.expand = () => { if (opts.expand) openSheet(stateOf()?.s ?? value.length); };
+  ctl.openSource = (line, mark) => { if (opts.expand) openSheet(0, { line, mark }); };
+  let revealedLine = opts.revealedLine ?? -1;
 
   // -- view mode
   function paintView(st, reuse = false) {
@@ -233,7 +235,8 @@ export function mountLineEditor(host, opts) {
     const previous = reuse ? new Map(Array.from(view.children, (row) => [+row.dataset.idx, row])) : null;
     for (let i = 0; i < lines.length; i++) {
       const raw = lines[i];
-      const isFolded = kids[i] > 0 && folded.has(fkey(raw));
+      const revealsChild = i < revealedLine && revealedLine <= i + kids[i];
+      const isFolded = kids[i] > 0 && !revealsChild && folded.has(fkey(raw));
       const key = `${kids[i]}:${isFolded}:${raw}`;
       const existing = previous?.get(i);
       if (existing?.renderKey === key) {
@@ -343,7 +346,9 @@ export function mountLineEditor(host, opts) {
       else if (act.dataset.act === "task") opts.onOpenTask?.(Number(row.dataset.tid));
       else {
         const k = `${opts.foldKey || ""}|${foldText(value.split("\n")[idx])}`;
-        folded.has(k) ? folded.delete(k) : folded.add(k);
+        if (act.getAttribute("aria-expanded") === "true") folded.add(k);
+        else folded.delete(k);
+        revealedLine = -1;
         saveFolds();
         paintView(editing ? stateOf() : null);
       }
@@ -853,7 +858,7 @@ export function mountLineEditor(host, opts) {
   cleanups.push(() => suggest.destroy(), bindWikiLinkView(view));
 
   // -- expand side sheet (double click)
-  function openSheet(caret) {
+  function openSheet(caret, source) {
     const dlg = el("dialog", "le-sheet");
     const head = el("div", "le-sheet-head");
     head.append(el("strong", "", opts.expand.title || "확대 편집"));
@@ -881,6 +886,7 @@ export function mountLineEditor(host, opts) {
       expand: null,
       sheet: true,
       foldKey: opts.foldKey,
+      revealedLine: source?.line,
       taskInfo: opts.taskInfo,
       onOpenTask: opts.onOpenTask,
       onState: setSheetStatus,
@@ -904,7 +910,11 @@ export function mountLineEditor(host, opts) {
     dlg.addEventListener("click", (e) => { if (e.target === dlg) done(); });
     dlg.addEventListener("close", () => { dlg.remove(); paintView(); });
     dlg.showModal();
-    big.edit(Math.min(caret, startValue.length));
+    if (source) {
+      close.focus();
+      const row = inner.querySelector(`[data-idx="${source.line}"]`);
+      if (row) source.mark(row);
+    } else big.edit(Math.min(caret, startValue.length));
   }
 
   paintView();

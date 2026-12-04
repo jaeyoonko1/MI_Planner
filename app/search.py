@@ -3,17 +3,22 @@ from __future__ import annotations
 import re
 import sqlite3
 import unicodedata
+from collections import Counter
 from datetime import date, datetime, timedelta
 from html.parser import HTMLParser
 from typing import Callable, Iterator
 
-from app import excel_table_search, journal
+from app import excel_table_search, issue_pages, journal
 from app.inline_format import strip_inline
 from app.repositories import tasks
-from app.vault import Vault, VaultError
+from app.vault import Vault, VaultError, content_revision
 
 _TOKEN = re.compile(r"<!--|\\.|(?P<ticks>\x60+)(?!\x60).*?(?<!\x60)(?P=ticks)(?!\x60)|\[\[([^\[\]\r\n]+)\]\]")
 _FENCE = re.compile(r"^ {0,3}(\x60{3,}|~{3,})(.*)$")
+_NOTE_RAW_LINE = re.compile(r"^(?: {0,3}>|#{4,}(?:[ \t]|$))")
+_NOTE_BLOCK_START = re.compile(r"^(?:#{1,3}[ \t]+|[ \t]*(?:[-*+]|\d+[.)])(?:[ \t]|$))")
+_TABLE_DELIMITER = re.compile(r":?-+:?")
+_TABLE_PIPE = re.compile(r"(?<!\\)(?:\\\\)*\|")
 
 
 
@@ -143,10 +148,58 @@ def search(vault: Vault, conn: sqlite3.Connection, query: str, limit: int) -> di
     return {"pages": _results(page_hits, limit), "tasks": _results(task_hits, limit)}
 
 
-def _wiki_targets(text: str) -> Iterator[str]:
+def _table_cells(line: str) -> tuple[list[str], int]:
+    cells = []
+    start = 0
+    for match in _TABLE_PIPE.finditer(line):
+        cells.append(line[start:match.end() - 1])
+        start = match.end()
+    pipes = len(cells)
+    cells.append(line[start:])
+    if line.lstrip().startswith("|"):
+        cells = cells[1:]
+    if pipes and not cells[-1].strip():
+        cells = cells[:-1]
+    return [cell.strip() for cell in cells], pipes
+
+
+def _starts_note_block(line: str) -> bool:
+    return bool(_FENCE.match(line) or _NOTE_RAW_LINE.match(line) or _NOTE_BLOCK_START.match(line)
+                or line.lstrip().startswith("<!--"))
+
+
+def _note_table_end(lines: list[str], index: int) -> int:
+    # Match mdblocks.js and note-table-model.js: header detection and table continuation
+    # differ for a pipe-led raw block and for a GFM table with a matching delimiter.
+    line = lines[index]
+    gfm = False
+    if "|" in line and index + 1 < len(lines) and not _starts_note_block(line):
+        delimiter = lines[index + 1]
+        if delimiter and not line.startswith(("    ", "\t")) and not delimiter.startswith(("    ", "\t")):
+            header, pipes = _table_cells(line)
+            cells, _ = _table_cells(delimiter)
+            gfm = bool(pipes and len(header) == len(cells) and all(_TABLE_DELIMITER.fullmatch(c) for c in cells))
+    if not gfm and not line.lstrip().startswith("|"):
+        return index - 1
+    end = index + int(gfm)
+    while end + 1 < len(lines):
+        following = lines[end + 1]
+        if _starts_note_block(following) or not (
+            _table_cells(following)[1] if gfm else following.lstrip().startswith("|")
+        ):
+            break
+        end += 1
+    return end
+
+
+def _wiki_occurrences(text: str, *, note: bool = False) -> Iterator[tuple[int, str, re.Match[str]]]:
     fence: str | None = None
     comment = False
-    for line in text.splitlines():
+    raw_end = -1
+    lines = re.split(r"\r\n?|\n", text) if note else text.splitlines()
+    for index, line in enumerate(lines):
+        if index <= raw_end:
+            continue
         start = _FENCE.match(line) if not comment else None
         if fence is not None:
             if start and start[1][0] == fence[0] and len(start[1]) >= len(fence) and not start[2].strip():
@@ -155,6 +208,15 @@ def _wiki_targets(text: str) -> Iterator[str]:
         if start:
             fence = start[1]
             continue
+        if note and not comment:
+            if _NOTE_RAW_LINE.match(line):
+                continue
+            if line.lstrip().startswith("<!--"):
+                raw_end = next((i for i in range(index, len(lines)) if "-->" in lines[i]), len(lines))
+                continue
+            raw_end = _note_table_end(lines, index)
+            if index <= raw_end:
+                continue
         offset = 0
         while offset < len(line):
             if comment:
@@ -170,12 +232,15 @@ def _wiki_targets(text: str) -> Iterator[str]:
             if match[0] == "<!--":
                 comment = True
             elif match[2] and match[2].strip():
-                yield _key(match[2])
+                yield index, line, match
 
 
-def backlinks(vault: Vault, path: str) -> list[dict]:
-    target = vault.read(path)
-    pages = list(_pages(vault.tree()))
+def _wiki_targets(text: str) -> Iterator[str]:
+    for _, _, match in _wiki_occurrences(text):
+        yield _key(match[2])
+
+
+def _wiki_resolver(pages: list[dict]) -> Callable[[str], str | None]:
     by_path = {_key(page["path"]): page["path"] for page in pages}
     by_title: dict[str, list[str]] = {}
     for page in pages:
@@ -187,6 +252,13 @@ def backlinks(vault: Vault, path: str) -> list[dict]:
         matches = by_title.get(token, [])
         return matches[0] if len(matches) == 1 else None
 
+    return resolve
+
+
+def backlinks(vault: Vault, path: str) -> list[dict]:
+    target = vault.read(path)
+    pages = list(_pages(vault.tree()))
+    resolve = _wiki_resolver(pages)
     linked = []
     for page in pages:
         if page["path"] == target["path"] or page["type"] == "html":
@@ -194,6 +266,81 @@ def backlinks(vault: Vault, path: str) -> list[dict]:
         if any(resolve(token) == target["path"] for token in _wiki_targets(_body(vault, page["path"]))):
             linked.append({"title": page["title"], "path": page["path"]})
     return sorted(linked, key=lambda page: (_key(page["title"]), _key(page["path"])))
+
+
+def _reference_lines(
+    text: str, target: str, resolve: Callable[[str], str | None], *, note: bool = False
+) -> Iterator[dict]:
+    seen: set[int] = set()
+    counts: Counter[str] | None = None
+    for index, line, match in _wiki_occurrences(text, note=note):
+        if index in seen or resolve(_key(match[2])) != target:
+            continue
+        seen.add(index)
+        if counts is None:
+            counts = Counter(text.splitlines())
+        start, end = max(0, match.start() - 48), min(len(line), match.start() + 152)
+        snippet = ("…" if start else "") + line[start:end].strip() + ("…" if end < len(line) else "")
+        yield {
+            "line": index,
+            "line_key": content_revision(line),
+            "quote": line if counts[line] == 1 and len(line) <= 240 else None,
+            "snippet": snippet,
+        }
+
+
+def references(
+    vault: Vault, conn: sqlite3.Connection, path: str, page_uid: str | None, source: str | None
+) -> dict:
+    with vault.page_lock:
+        target = vault.read(path)
+        uid = target["meta"].get("page_uid")
+        if page_uid is not None and page_uid != uid:
+            raise VaultError("페이지가 이동했거나 바뀌었어요.", 404)
+        path = target["path"]
+        issues = issue_pages.linked_issues(conn, uid, include_uid=True) if uid and source in (None, path) else []
+        if source == path:
+            return {"issues": issues, "pages": [], "journal": []}
+        pages = list(_pages(vault.tree()))
+        resolve = _wiki_resolver(pages)
+        linked_pages: list[dict] = []
+        linked_days: list[dict] = []
+        for page in pages:
+            current = page["path"]
+            if current == path or page["type"] not in {"note", "journal"} or (source is not None and source != current):
+                continue
+            try:
+                record = vault.read(current)
+            except (VaultError, FileNotFoundError, UnicodeError):
+                continue
+            origin = {
+                "title": page["title"],
+                "path": current,
+                "page_uid": record["meta"].get("page_uid"),
+                "created": record["meta"].get("created"),
+            }
+            text = record["content"]
+            if source is not None:
+                origin["content_revision"] = content_revision(text)
+            if page["type"] != "journal":
+                linked_pages.extend({**origin, **hit} for hit in _reference_lines(text, path, resolve, note=True))
+                continue
+            _, days = journal.parse(text)
+            for day, body in days.items():
+                try:
+                    date.fromisoformat(day)
+                except ValueError:
+                    continue
+                if current == journal.month_path(day[:7]):
+                    day_origin = {**origin, "date": day}
+                    if source is not None:
+                        day_origin["day_revision"] = content_revision(body)
+                    linked_days.extend({**day_origin, **hit} for hit in _reference_lines(body, path, resolve))
+        return {
+            "issues": issues,
+            "pages": sorted(linked_pages, key=lambda hit: (_key(hit["title"]), hit["path"], hit["line"])),
+            "journal": sorted(linked_days, key=lambda hit: (hit["date"], -hit["line"]), reverse=True),
+        }
 
 
 def recent_link_pages(vault: Vault, today: date, days: int = 14) -> dict[str, str]:

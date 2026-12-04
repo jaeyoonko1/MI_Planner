@@ -1,5 +1,3 @@
-import { api } from "./api.js";
-
 const MATCH = /\[\[([^\[\]\r\n]+)\]\]/g;
 const INCOMPLETE = /(^|[^\\\[])\[\[([^\[\]\r\n]*)$/;
 const HIGHLIGHT = "mi-wiki-link";
@@ -273,32 +271,4 @@ export function bindWikiEditor(editor, host) {
     document.removeEventListener("scroll", onScroll, true);
     window.removeEventListener("resize", hide);
   };
-}
-
-export function mountBacklinks(host, path) {
-  const info = document.createElement("section");
-  info.className = "page-backlinks";
-  info.hidden = true;
-  host.append(info);
-  api.backlinks(path).then(entries => {
-    if (!info.isConnected || !entries.length) return;
-    const title = document.createElement("h3");
-    title.textContent = "이 페이지를 참조하는 페이지";
-    const list = document.createElement("ul");
-    for (const entry of entries) {
-      const li = document.createElement("li");
-      const a = document.createElement("a");
-      a.href = pageHash(entry.path);
-      a.textContent = entry.title;
-      a.title = entry.path;
-      li.append(a);
-      list.append(li);
-    }
-    info.append(title, list);
-    info.hidden = false;
-  }).catch(() => {
-    if (!info.isConnected) return;
-    info.textContent = "참조 페이지를 불러오지 못했어요.";
-    info.hidden = false;
-  });
 }

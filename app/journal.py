@@ -12,7 +12,7 @@ import re
 from datetime import date
 
 from app.inline_format import strip_inline
-from app.vault import Vault, VaultError
+from app.vault import Vault, VaultError, content_revision
 
 JOURNAL_ROOT = "일지"
 _DAY_HEADING = re.compile(r"^## (\d{4}-\d{2}-\d{2})\s*$")
@@ -91,6 +91,20 @@ def get_month(vault: Vault, month: str) -> dict:
     path = ensure_month(vault, month)
     _, days = parse(vault.read(path)["content"])
     return {"month": month, "path": path, "days": days}
+
+
+def read_existing_month(vault: Vault, month: str, page_uid: str | None, created: str | None) -> dict:
+    path = month_path(month)
+    with vault.content_lock():
+        page = vault.read(path)
+        meta = page["meta"]
+        identity_matches = (page_uid == meta.get("page_uid") if page_uid else
+                            bool(created) and created == meta.get("created"))
+        if meta.get("type") != "journal" or not identity_matches:
+            raise VaultError("원문 일지가 이동했거나 바뀌었어요.", 404)
+    _, days = parse(page["content"])
+    return {"month": month, "path": page["path"], "days": days, "meta": meta,
+            "content_revision": content_revision(page["content"])}
 
 
 _CHECKBOX = re.compile(r"^(\s*[-*]\s+\[)([ xX*!])(\]\s?)(.*)$")

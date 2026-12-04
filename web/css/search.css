@@ -46,10 +46,34 @@
 .wiki-suggest span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wiki-suggest small { max-width: 48%; }
 ::highlight(mi-wiki-link) { color: var(--blue); background-color: var(--sel-bg); }
-.page-backlinks {
-  margin-top: var(--gap); padding: 12px 16px; border: 1px solid var(--line); border-radius: 10px;
-  background: var(--panel); color: var(--muted);
+.page-references { margin: 0 0 8px; }
+.page-references > summary {
+  width: fit-content; cursor: pointer; padding: 4px 10px;
+  border: 1px solid var(--line); border-radius: 8px;
+  color: var(--text-2); font-size: var(--fs-min); font-weight: 650;
 }
-.page-backlinks h3 { font-size: 13px; color: var(--text-2); }
-.page-backlinks ul { margin: 5px 0 0; padding-left: 18px; }
-.page-backlinks a { color: var(--blue); }
+.page-references > summary:hover, .page-references[open] > summary {
+  color: var(--blue); background: var(--sel-bg);
+}
+.references-body {
+  margin-top: 6px; max-width: 780px; max-height: 40vh; overflow: auto;
+  padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--panel);
+}
+.references-status { margin: 5px 0; color: var(--text-2); }
+.references-status:empty { margin: 0; }
+.references-status:not(:empty) + .references-results:not(:empty) { margin-top: 6px; }
+.references-group + .references-group { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 8px; }
+.references-group h3 { margin: 0 6px 4px; font-size: var(--fs-min); color: var(--muted); }
+.references-group ul { list-style: none; margin: 0; padding: 0; }
+.references-source {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+  gap: 3px 14px; width: 100%; padding: 6px; border: 0; border-radius: 6px;
+  color: var(--text); background: transparent; font: inherit; text-align: start; cursor: pointer;
+}
+.references-source:hover { background: var(--sel-bg); }
+.references-source:focus-visible, .page-references > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.references-source strong, .references-source small, .references-quote { overflow-wrap: anywhere; }
+.references-source small { grid-column: 2; grid-row: 1; color: var(--muted); font-size: var(--fs-min); max-width: 28ch; text-align: end; }
+.references-quote { grid-column: 1 / -1; color: var(--text-2); }
+.reference-hit { background-color: var(--sel-bg); outline: 1px solid var(--accent); outline-offset: -1px; }

@@ -1,7 +1,7 @@
 import { api } from "./api.js";
 import { chipGroup } from "./chips.js";
 import { renderTree, SYSTEM_ROOTS } from "./tree.js";
-import { renderJournal } from "./journal.js";
+import { loadJournal, renderJournal } from "./journal.js";
 import { renderHtmlPage } from "./htmlpage.js";
 import { closeNote, flushNote, renderNote } from "./note.js";
 import { renderTodos } from "./todos.js";
@@ -16,7 +16,7 @@ import { hub } from "./hub.js";
 import { hasUnsaved, setLeaveGuard } from "./leaveguard.js";
 import { confirmSheet } from "./sheet.js";
 import { newTaskPage } from "./pagedialog.js";
-import { closeInspector, openInspector } from "./inspector.js";
+import { closeInspector, flushInspectorMemo, openInspector } from "./inspector.js";
 import { errorState, todayISO } from "./ui.js";
 import { flash, initShell, setCrumb } from "./shell.js";
 import { mountSearchPalette } from "./search-palette.js";
@@ -26,7 +26,8 @@ import { createRecentViews } from "./launcher-recent.js";
 import { mountAiRequest } from "./ai-request.js";
 import { installContextMenu } from "./contextmenu.js";
 import { toast } from "./toast.js";
-import { mountBacklinks, pageHash as toHash, setWikiPages } from "./wikilinks.js";
+import { pageHash as toHash, setWikiPages } from "./wikilinks.js";
+import { mountReferences, revealPageQuote, sameSource, verifyReference } from "./page-references.js";
 
 const treeEl = document.getElementById("tree");
 
@@ -245,7 +246,7 @@ function replaceHash(hash) {
   if (hash !== location.hash) history.replaceState(history.state, "", hash || location.pathname + location.search);
 }
 
-async function transition(targetHash, render) {
+async function transition(targetHash, render, prepare) {
   const attempt = ++transitionAttempt;
   const observedHash = location.hash;
   const isCurrent = () => attempt === transitionAttempt && observedHash === location.hash;
@@ -271,7 +272,7 @@ async function transition(targetHash, render) {
     dismissTransitionToast = toast("일지를 저장하지 못했어요. 편집 내용은 이 화면에 남아 있어요.", {
       error: true,
       action: { label: "저장하고 이동", run: () => {
-        if (attempt === transitionAttempt && location.hash === settledHash) return transition(targetHash, render);
+        if (attempt === transitionAttempt && location.hash === settledHash) return transition(targetHash, render, prepare);
       } },
     });
     return;
@@ -283,10 +284,14 @@ async function transition(targetHash, render) {
     dismissTransitionToast = toast("노트를 저장하지 못했어요. 편집 내용은 이 화면에 남아 있어요.", {
       error: true,
       action: { label: "저장하고 이동", run: () => {
-        if (attempt === transitionAttempt && location.hash === settledHash) return transition(targetHash, render);
+        if (attempt === transitionAttempt && location.hash === settledHash) return transition(targetHash, render, prepare);
       } },
     });
     return;
+  }
+  if (prepare) {
+    if (!await prepare(isCurrent) || !isCurrent()) return;
+    if (targetHash !== location.hash) history.pushState(history.state, "", targetHash);
   }
   closeNote();
   replaceHash(targetHash);
@@ -305,6 +310,60 @@ function route() {
   return transition(location.hash, renderRoute);
 }
 
+async function openReference(page, kind, entry, active) {
+  const prepare = async (current) => {
+    if (!active() || !current()) return null;
+    let edited = false;
+    const onEdit = () => { edited = true; };
+    document.addEventListener("input", onEdit, true);
+    document.addEventListener("compositionstart", onEdit, true);
+    try {
+      const saved = await flushInspectorMemo();
+      if (!active() || !current()) return null;
+      if (!saved) {
+        toast("이슈 메모를 저장하지 못했어요. 편집 내용은 이 화면에 남아 있어요.", { error: true });
+        return null;
+      }
+      const fresh = await verifyReference(page, kind, entry);
+      if (!active() || !current()) return null;
+      if (fresh?.date) {
+        fresh.journal = await loadJournal(fresh.date.slice(0, 7), fresh);
+        if (!(fresh.date in fresh.journal[0].days)) {
+          throw new Error("원문 날짜가 이동했거나 바뀌었어요.");
+        }
+      }
+      if (!active() || !current()) return null;
+      if (edited) {
+        toast("원문을 확인하는 동안 편집 내용이 바뀌었어요. 다시 선택하면 이동할 수 있어요.", { error: true });
+        return null;
+      }
+      if (!fresh) toast("참조가 바뀌었어요. 목록을 접었다가 다시 열어 확인하세요.", { error: true });
+      return fresh;
+    } catch (error) {
+      if (active() && current()) toast(`원문을 확인하지 못했어요 · ${error.message}`, { error: true });
+      return null;
+    } finally {
+      document.removeEventListener("input", onEdit, true);
+      document.removeEventListener("compositionstart", onEdit, true);
+    }
+  };
+  if (kind === "issues") {
+    const hash = location.hash;
+    const fresh = await prepare(() => location.hash === hash);
+    if (fresh && active() && location.hash === hash) return openInspector(fresh.id, { expectedUid: fresh.issue_uid });
+    return;
+  }
+  let verified;
+  const query = entry.date ? new URLSearchParams(entry.page_uid
+    ? { day: entry.date, page_uid: entry.page_uid }
+    : { day: entry.date, created: entry.created || "" }) : null;
+  const hash = toHash(entry.path) + (query ? "?" + query : "");
+  return transition(hash, () => renderRoute(verified), async current => {
+    verified = await prepare(current);
+    return Boolean(verified);
+  });
+}
+
 function pageCrumbs(path) {
   const parts = [{ label: "홈", href: "#/" }];
   let branch = treeData;
@@ -321,7 +380,7 @@ function pageCrumbs(path) {
   return parts;
 }
 
-async function renderRoute() {
+async function renderRoute(source) {
   const view = viewEl;
   const hash = location.hash;
   saveLastView(localStorage, hash);
@@ -338,12 +397,12 @@ async function renderRoute() {
   if (screen === "month") {
     return openMonth(todayISO().slice(0, 7), () => view.isConnected && location.hash === "#/month");
   }
-  const isMonth = path && MONTH_PAGE.test(path);
+  const month = path?.match(MONTH_PAGE)?.[1];
   const struct = screen.match(/^structure(?:\/(classes|rules))?$/);
   const plans = screen.match(/^plans(?:\/(\d+))?$/);
   const doi = screen.match(/^doi(?:\/(\d+))?$/);
   const rcp = screen.match(/^rcp(?:\/(\d+))?$/);
-  const name = rcp ? "rcp" : doi ? "doi" : plans ? "plans" : ["todos", "today", "evaluations"].includes(screen) ? screen : week ? "week" : struct ? "structure" : isMonth ? "month" : "";
+  const name = rcp ? "rcp" : doi ? "doi" : plans ? "plans" : ["todos", "today", "evaluations"].includes(screen) ? screen : week ? "week" : struct ? "structure" : month ? "month" : "";
   showScreen(name);
   setCrumb(screen === "today" ? ["오늘"] : screen === "todos" ? ["할일"] : screen === "evaluations" ? ["평가 현황판"] : plans ? ["MI 정보", "Plan · Step"] : rcp ? ["MI 정보", "RCP 관리"] : doi ? ["MI 정보", "DOI 라이브러리"] : struct ? ["구조", ...(struct[1] ? [struct[1] === "rules" ? "페이지 위치 규칙" : "분류 관리"] : [])] : week ? ["주간 일지"] : path ? pageCrumbs(path) : ["홈"]);
   const fail = (e) => view.replaceChildren(errorState(e.message, route));
@@ -378,10 +437,32 @@ async function renderRoute() {
   }
   if (!path) return showHome();
   try {
-    const page = await api.page(path);
+    const query = new URLSearchParams(hash.split("?")[1]);
+    const day = query.get("day");
+    let page;
+    if (month && day !== null) {
+      const page_uid = query.get("page_uid");
+      const created = query.get("created");
+      if (path !== monthPath(month) || !/^\d{4}-\d{2}-\d{2}$/.test(day)
+        || day.slice(0, 7) !== month || (!page_uid && !created)) {
+        throw new Error("참조 목록에서 일지 원문을 다시 열어 주세요.");
+      }
+      source ??= { date: day, page_uid, created };
+      const data = source.journal ?? await loadJournal(month, source);
+      page = data[0];
+      if (!(day in page.days)) throw new Error("원문 날짜가 이동했거나 바뀌었어요.");
+      source = { ...source, journal: data };
+    } else {
+      page = await api.page(path);
+    }
     if (!view.isConnected) return;
-    showPage(page, visit);
-    mountBacklinks(viewEl, page.path);
+    if (source && !sameSource(source, page.meta)) {
+      view.replaceChildren(el("p", "error", "원문 페이지가 바뀌었어요."));
+      return;
+    }
+    if (source && page.content_revision !== source.content_revision) source = { ...source, quote: null };
+    showPage(page, visit, source);
+    mountReferences(view, page, (kind, entry, active) => openReference(page, kind, entry, active));
   } catch (err) {
     view.replaceChildren(el("p", "error", err.message));
   }
@@ -405,20 +486,15 @@ function showHome() {
   viewEl.replaceChildren(box);
 }
 
-function showPage(page, visit) {
+function showPage(page, visit, source) {
   const typeLabel = TYPES.find((t) => t.value === page.meta.type)?.label ?? page.meta.type;
   const body = el("div", "content", page.content || "(내용 없음)");
   const meta = el("div", "meta", `${typeLabel} · ${page.path}`);
-  for (const issue of page.linked_issues || []) {
-    const b = el("button", "linkbtn", `이슈 #${issue.id} · ${issue.title}`);
-    b.type = "button";
-    b.addEventListener("click", () => openInspector(issue.id));
-    meta.append(" · ", b);
-  }
   viewEl.replaceChildren(el("h2", "page-title", page.meta.title), meta, body);
   if (page.meta.type === "note") {
     body.className = "note-host";
     renderNote(body, page);
+    revealPageQuote(body, page, source);
     visit({ kind: "note", path: page.path, created: page.meta.created || "" });
     return;
   }
@@ -435,12 +511,15 @@ function showPage(page, visit) {
   }
   const month = page.path.split("/").pop();
   if (page.meta.type === "journal" && /^\d{4}-\d{2}$/.test(month)) {
+    const jump = source?.date ? source : null;
     body.className = "journal";
     viewEl.replaceChildren(body); // the month screen has its own hero
     renderJournal(body, month, (next) => openMonth(next, () => body.isConnected),
-      () => visit({ kind: "month", month }))
+      () => visit({ kind: "month", month }), jump, jump?.journal)
       .catch((e) => body.replaceChildren(errorState(e.message, route)));
+    return;
   }
+  revealPageQuote(body, page, source);
 }
 
 function showAddForm(parent) {

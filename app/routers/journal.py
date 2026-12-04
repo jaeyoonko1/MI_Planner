@@ -52,15 +52,23 @@ def carry_lines(request: Request, body: CarryBody) -> dict:
     return res
 
 
-@router.get("/{month}")
-def get_month(request: Request, month: str) -> dict:
-    data = journal.get_month(_vault(request), month)
+def _with_tasks(request: Request, data: dict) -> dict:
     conn = db.connect(request.app.state.db_path)
     try:
         data["tasks"] = journal_links.task_map(conn, list(data["days"].values()))
     finally:
         conn.close()
     return data
+
+
+@router.get("/{month}")
+def get_month(request: Request, month: str) -> dict:
+    return _with_tasks(request, journal.get_month(_vault(request), month))
+
+
+@router.get("/{month}/existing")
+def get_existing_month(request: Request, month: str, page_uid: str | None = None, created: str | None = None) -> dict:
+    return _with_tasks(request, journal.read_existing_month(_vault(request), month, page_uid, created))
 
 
 @router.get("/{month}/auto")

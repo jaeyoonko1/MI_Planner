@@ -88,6 +88,10 @@ export function closeInspector() {
 
 export function inspectorOpenId() { return openId; }
 
+export async function flushInspectorMemo() {
+  return memo ? memo.ctl.flush() : true;
+}
+
 function begin(nextId, context) {
   const p = ensurePanel();
   if (openId === null && !structure) returnFocus = document.activeElement;
@@ -150,11 +154,13 @@ export function openStructureCard(context, { kind, title, description, actions =
   if (focus) (buttons.firstElementChild ?? panel).focus({ preventScroll: true });
 }
 
-export async function openInspector(id, { focus = true, context = null } = {}) {
+export async function openInspector(id, { focus = true, context = null, expectedUid } = {}) {
   id = Number(id);
   const target = () => context ? panel.querySelector('[data-fk="title"]') : panel;
   if (openId === id && structure === context && panel.querySelector(`[data-issue="${id}"]`)) {
-    if (focus) target()?.focus({ preventScroll: true });
+    if (expectedUid && hub.task(id)?.issue_uid !== expectedUid) {
+      toast("이슈가 바뀌었어요. 참조 목록을 다시 열어 확인하세요.", { error: true });
+    } else if (focus) target()?.focus({ preventScroll: true });
     return;
   }
   const { ticket, flushed } = begin(id, context);
@@ -165,6 +171,7 @@ export async function openInspector(id, { focus = true, context = null } = {}) {
       api.getTodo(id), loadFields(), context ? null : api.todos({}).catch(() => ({ items: [] })),
     ]);
     if (revision !== ticket) return;
+    if (expectedUid && fresh.issue_uid !== expectedUid) throw new Error("이슈가 바뀌었어요.");
     hub.putTask(fresh);
     ({ fields, levels } = lists);
     related = all?.items ?? context.tasks();

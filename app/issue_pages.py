@@ -149,9 +149,10 @@ def list_links(conn: sqlite3.Connection, vault: Vault, task_id: int) -> list[dic
     return result
 
 
-def linked_issues(conn: sqlite3.Connection, uid: str) -> list[dict[str, Any]]:
-    return [dict(row) for row in conn.execute('SELECT t.id,t.title FROM tasks t JOIN issue_page_links l '
-                                             'ON t.id=l.issue_id WHERE l.page_uid=? ORDER BY l.position,t.id', (uid,))]
+def linked_issues(conn: sqlite3.Connection, uid: str, *, include_uid: bool = False) -> list[dict[str, Any]]:
+    rows = conn.execute('SELECT t.id,t.title,t.issue_uid FROM tasks t JOIN issue_page_links l '
+                        'ON t.id=l.issue_id WHERE l.page_uid=? ORDER BY l.position,t.id', (uid,))
+    return [dict(row) if include_uid else {"id": row["id"], "title": row["title"]} for row in rows]
 
 
 def repoint(conn: sqlite3.Connection, old: str, new: str) -> None:

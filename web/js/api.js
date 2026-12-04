@@ -25,7 +25,12 @@ export const api = {
   search: (q) => request("GET", "/api/search?" + new URLSearchParams({ q })),
   treeBlockers: () => request("GET", "/api/pages/tree-blockers").then((d) => d.blocked),
   renameImpact: (path, title) => request("GET", "/api/pages/rename-impact" + q(path) + "&title=" + encodeURIComponent(title)),
-  backlinks: (path) => request("GET", "/api/search/backlinks" + q(path)).then((d) => d.pages),
+  references: (path, uid, source, signal) => {
+    const params = new URLSearchParams({ path });
+    if (uid) params.set("page_uid", uid);
+    if (source !== undefined) params.set("source", source);
+    return request("GET", "/api/search/references?" + params, undefined, signal);
+  },
   tree: () => request("GET", "/api/pages/tree").then((d) => d.tree),
   page: (path) => request("GET", `/api/pages${q(path)}`),
   externalRefs: (path) => request("GET", `/api/pages/external-refs${q(path)}`),
@@ -34,6 +39,10 @@ export const api = {
   carryCandidates: (date) => request("GET", `/api/journal/carry?date=${encodeURIComponent(date)}`),
   carry: (date, items) => request("POST", "/api/journal/carry", { date, items }),
   journal: (month, signal) => request("GET", `/api/journal/${encodeURIComponent(month)}`, undefined, signal),
+  existingJournal: (month, source) => {
+    const params = new URLSearchParams(source.page_uid ? { page_uid: source.page_uid } : { created: source.created });
+    return request("GET", `/api/journal/${encodeURIComponent(month)}/existing?${params}`);
+  },
   saveDay: (month, dd, content) => request("PUT", `/api/journal/${encodeURIComponent(month)}/${dd}`, { content }),
   journalAuto: (month) => request("GET", `/api/journal/${encodeURIComponent(month)}/auto`),
   settings: () => request("GET", "/api/settings").then((d) => d.settings),

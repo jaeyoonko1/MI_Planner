@@ -5,6 +5,7 @@ import { hub } from "./hub.js";
 import { enableDayDrops, mountDay } from "./dayeditor.js";
 import { editorKeys } from "./lineeditor.js";
 import { monthPreview } from "./month-preview.js";
+import { markSource, matchesRevision } from "./page-references.js";
 import { taskRow } from "./taskrow.js";
 import { addDays, debounce, el, emptyState, errorState, fmtMD, iso, mondayOf, skeleton, store, svg, todayISO, WD } from "./ui.js";
 
@@ -35,21 +36,32 @@ function switchBtn(label, on, onClick) {
   return b;
 }
 
+export async function loadJournal(month, source = null) {
+  const extras = [
+    api.journalAuto(month),
+    api.todos({ unplanned: true, open_only: true }),
+    api.todos({ status: "todo,doing,hold" }),
+  ];
+  // Load the guarded month last so the caller can display that snapshot directly.
+  if (source) {
+    const [auto, unplanned, all] = await Promise.all(extras);
+    return [await api.existingJournal(month, source), auto, unplanned, all];
+  }
+  return Promise.all([api.journal(month), ...extras]);
+}
+
 // onNavigate(month) opens another month page (the app creates it first).
-export async function renderJournal(container, month, onNavigate, onViewed) {
+export async function renderJournal(container, month, onNavigate, onViewed, source = null, initial = null) {
   const today = todayISO();
   const [y, m] = month.split("-").map(Number);
   let showWeekend = store.get("mi.month.weekends", false);
+  const sourceWeekday = source ? new Date(source.date + "T12:00:00").getDay() : -1;
+  if (sourceWeekday === 0 || sourceWeekday === 6) showWeekend = true;
   let showTray = store.get("mi.month.tray", true);
   container.replaceChildren(skeleton(8));
 
   let data, autoData, unplanned;
-  async function fetchAll() {
-    const [d, a, u, all] = await Promise.all([
-      api.journal(month), api.journalAuto(month),
-      api.todos({ unplanned: true, open_only: true }),
-      api.todos({ status: "todo,doing,hold" }),
-    ]);
+  function setData([d, a, u, all]) {
     if (!container.isConnected) return;
     data = d; autoData = a; unplanned = u.items;
     hub.putTasks(d.tasks);
@@ -57,9 +69,9 @@ export async function renderJournal(container, month, onNavigate, onViewed) {
     hub.setRequesters(all.requesters);
   }
   try {
-    await fetchAll();
+    setData(initial ?? await loadJournal(month, source));
   } catch (e) {
-    container.replaceChildren(errorState(e.message, () => renderJournal(container, month, onNavigate, onViewed)));
+    container.replaceChildren(errorState(e.message, () => renderJournal(container, month, onNavigate, onViewed, source)));
     return;
   }
   if (!container.isConnected) return;
@@ -72,6 +84,7 @@ export async function renderJournal(container, month, onNavigate, onViewed) {
   const trayBox = el("aside", "tray");
   const trayList = el("div", "tlist");
   let previews = [];
+  let openSource;
 
   function paintHero() {
     const grow = el("div", "grow");
@@ -168,6 +181,18 @@ export async function renderJournal(container, month, onNavigate, onViewed) {
           cell.append(preview.button);
           const a = autoBox(key);
           if (a) cell.append(a);
+          if (key === source?.date && !openSource) {
+            openSource = async () => {
+              const value = controller.getValue();
+              const verified = source.quote != null && await matchesRevision(value, source.day_revision);
+              if (!cell.isConnected || controller.isEditing() || controller.isBusy()) return;
+              const hits = !verified || controller.getValue() !== value ? [] : value.split("\n")
+                .flatMap((line, index) => line === source.quote ? [index] : []);
+              cell.scrollIntoView({ block: "nearest", inline: "nearest" });
+              cell.querySelector(".dn")?.classList.add("reference-hit");
+              if (source.day_revision) controller.openSource(hits.length === 1 ? hits[0] : null, markSource);
+            };
+          }
         }
         cells.push(cell);
       }
@@ -206,7 +231,8 @@ export async function renderJournal(container, month, onNavigate, onViewed) {
   }
 
   const refresh = debounce(async () => {
-    try { await fetchAll(); } catch { return; }
+    try { setData(await loadJournal(month, source)); } catch { return; }
+    if (!container.isConnected) return;
     paintHero();
     paintTray();
     paintAutoBoxes();
@@ -220,5 +246,6 @@ export async function renderJournal(container, month, onNavigate, onViewed) {
   paintLayout();
   container.replaceChildren(hero, layout);
   enableDayDrops(container);
+  openSource?.();
   onViewed?.();
 }

@@ -72,6 +72,111 @@ def test_backlinks_resolve_title_or_full_path_and_skip_literal_examples(tmp_path
         assert client.get("/api/search/backlinks", params={"path": "없는 곳"}).status_code == 404
 
 
+def test_references_resolve_saved_sources_and_live_issue_relationships(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    with TestClient(create_app(tmp_path / "db.sqlite", vault)) as client:
+        group = _page(client, "문서")
+        target = _page(client, "공유", parent=group)
+        uid = client.get("/api/pages", params={"path": target}).json()["meta"]["page_uid"]
+        relation = {"path": target, "page_uid": uid}
+        issue = client.post("/api/todos", json={"title": "이슈", "page_links": [relation]}).json()
+        source = _page(client, "출처", f"첫 줄\n다음 [[{target}]] 문장")
+        _page(client, "예시", f"<!-- [[{target}]] -->\n\\[[{target}]]")
+        title_only = _page(client, "제목", "[[공유]]")
+        assert client.put("/api/journal/2026-12/05", json={"content": "첫 줄\n[[공유]] 일지"}).status_code == 200
+        month = vault / "일지" / "2026" / "2026-12" / "index.md"
+        before = month.read_bytes()
+
+        def references(path, **params):
+            return client.get("/api/search/references", params={"path": path, **params})
+
+        response = references(target)
+        assert response.status_code == 200
+        got = response.json()
+        assert [(r["id"], r["title"]) for r in got["issues"]] == [(issue["id"], "이슈")]
+        assert {r["path"] for r in got["pages"]} == {source, title_only}
+        journal = got["journal"][0]
+        assert (journal["date"], journal["line"], journal["snippet"]) == ("2026-12-05", 1, "[[공유]] 일지")
+        assert month.read_bytes() == before
+        assert {r["path"] for r in client.get("/api/search/backlinks", params={"path": target}).json()["pages"]} == {
+            source, title_only, "일지/2026/2026-12",
+        }
+
+        _page(client, "공유", parent=_page(client, "다른 폴더"))
+        got = references(target).json()
+        assert [r["path"] for r in got["pages"]] == [source]
+        assert got["journal"] == []
+        renamed = client.patch("/api/pages", params={"path": target}, json={"title": "바뀐 이름"}).json()["path"]
+        assert references(target).status_code == 404
+        client.patch(f"/api/todos/{issue['id']}", json={"title": "새 이슈 이름"})
+        got = references(renamed, page_uid=uid).json()
+        assert got["issues"][0]["title"] == "새 이슈 이름"
+        assert got["pages"] == []
+        client.delete(f"/api/todos/{issue['id']}")
+        assert references(renamed).json()["issues"] == []
+        client.delete("/api/pages", params={"path": renamed})
+        replacement = _page(client, "바뀐 이름", parent=group)
+        assert replacement == renamed
+        assert references(replacement, page_uid=uid).status_code == 404
+
+
+def test_references_source_recheck_uses_current_text_and_never_initializes_legacy_pages(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    db_path = tmp_path / "db.sqlite"
+    with TestClient(create_app(db_path, vault)) as client:
+        target = _page(client, "원문")
+        line = "중복 [[원문]] 문장"
+        source = _page(client, "출처", f"{line}\n{line}\n`[[원문]]`")
+
+        def snapshot():
+            return {p.relative_to(vault): p.read_bytes() for p in vault.rglob("*") if p.is_file()}
+
+        def recheck():
+            response = client.get("/api/search/references", params={"path": target, "source": source})
+            assert response.status_code == 200
+            return response.json()["pages"]
+
+        before = snapshot()
+        with sqlite3.connect(db_path) as conn:
+            db_before = list(conn.iterdump())
+            duplicate = recheck()
+            assert [row["line"] for row in duplicate] == [0, 1]
+            assert all(row["quote"] is None and row["page_uid"] is None for row in duplicate)
+            assert duplicate[0]["line_key"] == duplicate[1]["line_key"]
+            assert snapshot() == before
+            assert list(conn.iterdump()) == db_before
+
+        client.put("/api/pages", params={"path": source}, json={"content": f"한 줄 추가\n{line}"})
+        moved, = recheck()
+        assert moved["line"] == 1 and moved["quote"] == line and moved["line_key"] == duplicate[0]["line_key"]
+        client.delete("/api/pages", params={"path": source})
+        assert recheck() == []
+        assert _page(client, "출처", line) == source
+        replacement, = recheck()
+        assert replacement["created"] != moved["created"]
+
+
+def test_references_match_editable_note_blocks_and_keep_journal_line_links(tmp_path: Path) -> None:
+    with TestClient(create_app(tmp_path / "db.sqlite", tmp_path / "vault")) as client:
+        target = _page(client, "Target")
+        _page(client, "Raw note", "\n".join([
+            "> [[Target]] quote", "   > [[Target]] next quote", "",
+            "Heading [[Target]] | Value", "--- | :---:", "[[Target]] | Two", "",
+            "| [[Target]] bare pipe |", "", "#### [[Target]] deep heading",
+            "<!-- note comment\n--> [[Target]] still raw",
+        ]))
+        active = _page(client, "Editable note", "\n".join([
+            "# [[Target]] heading", "- [[Target]] item", "1. **[[Target]]** ordered",
+            "plain \\| [[Target]]", "Name | [[Target]] without delimiter", "    > [[Target]] paragraph",
+        ]))
+        assert client.put("/api/journal/2026-12/05", json={
+            "content": "> [[Target]] journal line\n| [[Target]] journal line |",
+        }).status_code == 200
+        result = client.get("/api/search/references", params={"path": target}).json()
+        assert [(p["path"], p["line"]) for p in result["pages"]] == [(active, index) for index in range(6)]
+        assert [p["line"] for p in result["journal"]] == [0, 1]
+
+
 def _excel_table(table_id: str, display: str, *, version: int = 1, **cell: object) -> str:
     payload = {
         "version": version, "id": table_id, "columns": ["excel-column-meta"],
