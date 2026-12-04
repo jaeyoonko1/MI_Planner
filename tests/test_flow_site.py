@@ -28,6 +28,8 @@ class BuildFlowSiteTests(unittest.TestCase):
             )
             html = (output / "index.html").read_text(encoding="utf-8")
             self.assertIn("const FLOW = {", html)
+            self.assertIn("GitHub Actions 빌드", html)
+            self.assertNotIn("GitHub 비공개 빌드", html)
             self.assertIn("2026-11-24 10:00 KST", html)
             self.assertIn("[P4-04] 현황판 + &lt;테스트&gt;", html)
             self.assertIn("https://github.com/jaeyoonko1/MI_Planner/commit/ab12cd34ef56", html)

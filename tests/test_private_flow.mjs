@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseFlow, renderFlow } from '../scripts/render_flow_markdown.mjs';
 
-test('parses real project flow and renders a Korean private dashboard', () => {
+test('parses real project flow and renders the GitHub dashboard for public main', () => {
   const flow = parseFlow(readFileSync(resolve('project_flow.html'), 'utf8'));
   const md = renderFlow(flow, {
     sha: 'abcdef012345', subject: '[P4-04] 평가 현황판',
@@ -13,7 +13,9 @@ test('parses real project flow and renders a Korean private dashboard', () => {
   const total = flow.phases.reduce((n, p) => n + p.tasks.length, 0);
   assert.ok(total > 20);
   assert.match(md, new RegExp(`/${total}개 작업 완료`));
-  assert.match(md, /비공개 개발 현황/);
+  assert.match(md, /공개 GitHub 저장소의 `main`/);
+  assert.match(md, /GitHub Pages에는 게시하지 않습니다/);
+  assert.doesNotMatch(md, /비공개/);
   assert.match(md, /2026\. 11\. 24/);
   assert.match(md, /abcdef0/);
   assert.match(md, /<details>/);

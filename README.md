@@ -195,9 +195,12 @@ Python/FastAPI와 Python 내장 `sqlite3`, 빌드 없이 제공하는 HTML·CSS�
 
 ## 프로젝트 문서
 
+소스 코드와 개발 진행표는 GitHub 공개 `main`에서 볼 수 있습니다. 로드맵 HTML은 Actions 아티팩트로 제공하며 GitHub Pages에는 게시하지 않습니다. 실제 업무 데이터와 로컬 설정은 PC에 보관합니다.
+
 | 문서 | 내용 |
 | --- | --- |
 | [진행 현황](docs/PROJECT_FLOW_STATUS.md) · [로드맵 원본](project_flow.html) | GitHub에서는 진행 현황을 읽고, 검색·필터가 있는 로드맵은 내려받아 브라우저에서 엽니다. |
+| [로드맵 생성·다운로드 안내](docs/GITHUB_PRIVATE_FLOW.md) | 공개 `main`의 진행표 갱신 방식과 HTML 아티팩트 확인 방법 |
 | [기능 명세](docs/SPEC.md) · [설계 결정](docs/DECISIONS.md) · [UI 설계](docs/DESIGN.md) | 화면, 데이터 모델, API와 설계 근거 |
 | [사내 PC 체크리스트](docs/COMPANY_PC_CHECKLIST.md) | 사내 환경에서 확인할 항목 |
 | [사용자 피드백](docs/VOC.md) · [작업 기록](docs/WORKLOG.md) | 개선 요청과 작업 이력 |

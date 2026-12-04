@@ -1,4 +1,4 @@
-/** Render the first, data-only script of project_flow.html as a private GitHub dashboard. */
+/** Render the first, data-only script of project_flow.html as a GitHub dashboard. */
 
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -45,9 +45,9 @@ export function renderFlow(flow, { sha = '', subject = '', now = new Date(), rep
   const shortSubject = String(subject ?? '').split(/\r?\n/, 1)[0].slice(0, 140);
 
   const lines = [
-    '# 🗂️ MI Planner — 비공개 개발 현황',
+    '# 🗂️ MI Planner — 개발 현황',
     '',
-    '> 🔒 **이 문서는 비공개 GitHub 저장소 안에서만 볼 수 있습니다.** GitHub Pages에 공개하지 않습니다.',
+    '> 공개 GitHub 저장소의 `main`에서 읽는 개발 진행표입니다. HTML은 Actions 아티팩트로 제공하며 GitHub Pages에는 게시하지 않습니다. 실제 업무 데이터와 로컬 설정은 포함하지 않습니다.',
     '',
     `**최종 갱신:** ${date} (KST)　·　**원본 FLOW:** ${clean(flow.updated)}　·　**커밋:** ${short}`,
     '',
@@ -105,5 +105,5 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   });
   mkdirSync(dirname(output), { recursive: true });
   writeFileSync(output, markdown, 'utf8');
-  process.stdout.write(`Updated private flow: ${output}\n`);
+  process.stdout.write(`Updated project flow: ${output}\n`);
 }
