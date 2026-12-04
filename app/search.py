@@ -305,6 +305,72 @@ def backlinks(vault: Vault, path: str) -> list[dict]:
     return sorted(linked, key=lambda page: (_key(page["title"]), _key(page["path"])))
 
 
+def _journal_source_days(text: str, path: str) -> Iterator[tuple[str, str]]:
+    _, days = journal.parse(text)
+    for day, body in days.items():
+        try:
+            date.fromisoformat(day)
+        except ValueError:
+            continue
+        if path == journal.month_path(day[:7]):
+            yield day, body
+
+
+GRAPH_NEIGHBOR_LIMIT = 50
+GRAPH_BODY_SCAN_LIMIT = 500
+
+
+def page_graph(vault: Vault, path: str, page_uid: str | None) -> dict:
+    """Read a single neighborhood using the same active wiki links as page references."""
+    def links(page: dict, text: str) -> Iterator[str]:
+        if page["type"] == "note":
+            for _, _, match in _wiki_occurrences(text, note=True):
+                yield _key(match[2])
+        elif page["type"] == "journal":
+            for _, body in _journal_source_days(text, page["path"]):
+                yield from _wiki_targets(body)
+
+    with vault.page_lock:
+        record = vault.read(path)
+        if page_uid is not None and page_uid != record["meta"].get("page_uid"):
+            raise VaultError("페이지가 이동했거나 바뀌었어요.", 404)
+        path = record["path"]
+        pages = list(_pages(vault.tree()))
+        resolve = _wiki_resolver(pages)
+        center = {"path": path, "title": record["meta"].get("title", path.rsplit("/", 1)[-1])}
+        source = {**center, "type": record["meta"].get("type", "note")}
+        destinations = {resolve(token) for token in links(source, record["content"])}
+        incoming, outgoing = [], []
+        scanned = 0
+        incomplete = False
+        for page in sorted(pages, key=lambda page: (_key(page["title"]), _key(page["path"]))):
+            neighbor = page["path"]
+            if neighbor == path:
+                continue
+            node = {"path": neighbor, "title": page["title"]}
+            if neighbor in destinations:
+                if len(outgoing) < GRAPH_NEIGHBOR_LIMIT:
+                    outgoing.append(node)
+                else:
+                    incomplete = True
+            if page["type"] not in {"note", "journal"}:
+                continue
+            if scanned >= GRAPH_BODY_SCAN_LIMIT:
+                incomplete = True
+                continue
+            scanned += 1
+            if any(resolve(token) == path for token in links(page, _body(vault, neighbor))):
+                if len(incoming) < GRAPH_NEIGHBOR_LIMIT:
+                    incoming.append(node)
+                else:
+                    incomplete = True
+                    scanned = GRAPH_BODY_SCAN_LIMIT
+        result = {"center": center, "incoming": incoming, "outgoing": outgoing}
+        if incomplete:
+            result["incomplete"] = True
+        return result
+
+
 def _reference_lines(
     text: str, target: str, resolve: Callable[[str], str | None], *, note: bool = False
 ) -> Iterator[dict]:
@@ -362,17 +428,11 @@ def references(
             if page["type"] != "journal":
                 linked_pages.extend({**origin, **hit} for hit in _reference_lines(text, path, resolve, note=True))
                 continue
-            _, days = journal.parse(text)
-            for day, body in days.items():
-                try:
-                    date.fromisoformat(day)
-                except ValueError:
-                    continue
-                if current == journal.month_path(day[:7]):
-                    day_origin = {**origin, "date": day}
-                    if source is not None:
-                        day_origin["day_revision"] = content_revision(body)
-                    linked_days.extend({**day_origin, **hit} for hit in _reference_lines(body, path, resolve))
+            for day, body in _journal_source_days(text, current):
+                day_origin = {**origin, "date": day}
+                if source is not None:
+                    day_origin["day_revision"] = content_revision(body)
+                linked_days.extend({**day_origin, **hit} for hit in _reference_lines(body, path, resolve))
         return {
             "issues": issues,
             "pages": sorted(linked_pages, key=lambda hit: (_key(hit["title"]), hit["path"], hit["line"])),

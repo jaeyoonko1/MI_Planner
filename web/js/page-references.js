@@ -1,4 +1,5 @@
 import { api } from "./api.js";
+import { mountPageGraph } from "./page-graph.js";
 import { el } from "./ui.js";
 
 export function sameSource(previous, current) {
@@ -29,6 +30,7 @@ export function mountReferences(host, page, onOpen) {
   const title = host.querySelector(":scope > .page-title");
   if (title) title.after(details);
   else host.prepend(details);
+  mountPageGraph(details, page);
   let request;
   let opening = false;
 

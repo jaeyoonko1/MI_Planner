@@ -36,6 +36,15 @@ def references(
     return search.references(request.app.state.vault, conn, path, page_uid, source)
 
 
+@router.get("/page-graph")
+def page_graph(
+    request: Request,
+    path: Annotated[str, Query(min_length=1)],
+    page_uid: str | None = None,
+) -> dict:
+    return search.page_graph(request.app.state.vault, path, page_uid)
+
+
 @router.get("/recent-links")
 def recent_links(request: Request) -> dict:
     """Pages linked from a journal day or edited in the last two weeks (orders the journal `[[` suggestions)."""

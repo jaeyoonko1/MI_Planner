@@ -104,6 +104,73 @@ def test_backlinks_resolve_title_or_full_path_and_skip_literal_examples(tmp_path
         assert client.get("/api/search/backlinks", params={"path": "없는 곳"}).status_code == 404
 
 
+def test_large_page_graph_limits_results_and_incoming_body_reads(tmp_path: Path, monkeypatch) -> None:
+    from app import search
+    from app.vault import Vault
+
+    vault = Vault(tmp_path / "vault")
+    hub = vault.create("", "Hub")["path"]
+    leaves = [vault.create("", f"Leaf {n:02}")["path"] for n in range(12)]
+    vault.write(hub, "\n".join(f"[[{leaf}]]" for leaf in leaves))
+    for leaf in leaves:
+        vault.write(leaf, "[[Hub]]")
+    monkeypatch.setattr(search, "GRAPH_NEIGHBOR_LIMIT", 3)
+    monkeypatch.setattr(search, "GRAPH_BODY_SCAN_LIMIT", 5)
+    body = search._body
+    reads = []
+    def observed(vault, path):
+        reads.append(path)
+        return body(vault, path)
+    monkeypatch.setattr(search, "_body", observed)
+
+    graph = search.page_graph(vault, hub, None)
+    assert graph["incomplete"] is True
+    assert [entry["path"] for entry in graph["incoming"]] == leaves[:3]
+    assert [entry["path"] for entry in graph["outgoing"]] == leaves[:3]
+    assert reads == leaves[:4]
+
+    reads.clear()
+    for leaf in leaves:
+        vault.write(leaf, "")
+    graph = search.page_graph(vault, hub, None)
+    assert graph["incomplete"] is True and graph["incoming"] == []
+    assert reads == leaves[:5]
+
+
+def test_page_graph_uses_current_saved_wiki_links(tmp_path: Path) -> None:
+    with TestClient(create_app(tmp_path / "db.sqlite", tmp_path / "vault")) as client:
+        origin = _page(client, "기준")
+        uid = client.get("/api/pages", params={"path": origin}).json()["meta"]["page_uid"]
+        folder = _page(client, "자료")
+        duplicate = _page(client, "결과", parent=folder)
+        _page(client, "결과", parent=_page(client, "보관"))
+        target = _page(client, "요약", "[[기준]]")
+        _page(client, "코드", "`[[기준]]`")
+        _page(client, "인용", "> [[기준]]")
+        removed = _page(client, "삭제", "[[기준]]")
+        html = _page(client, "첨부 설명", "<p>[[기준]]</p>", kind="html")
+        assert client.delete("/api/pages", params={"path": removed}).status_code == 200
+        assert client.put("/api/journal/2026-12/05", json={"content": "[[기준]] 일지"}).status_code == 200
+        body = f"[[{origin}]] [[결과]] [[{duplicate}]] [[요약]] [[요약]] [[{html}]] [[삭제]]\n"
+        assert client.put("/api/pages", params={"path": origin}, json={"content": body}).status_code == 200
+
+        def graph(path, **params):
+            return client.get("/api/search/page-graph", params={"path": path, **params})
+
+        response = graph(origin, page_uid=uid)
+        assert response.status_code == 200
+        result = response.json()
+        assert result["center"] == {"path": origin, "title": "기준"}
+        assert {node["path"] for node in result["incoming"]} == {target, "일지/2026/2026-12"}
+        assert {node["path"] for node in result["outgoing"]} == {duplicate, target, html}
+        assert len(result["outgoing"]) == 3
+        assert graph(origin, page_uid="stale").status_code == 404
+        assert graph(removed).status_code == 404
+        assert graph(folder).json() == {"center": {"path": folder, "title": "자료"}, "incoming": [], "outgoing": []}
+        assert graph("일지/2026/2026-12").json()["outgoing"] == [{"path": origin, "title": "기준"}]
+        assert client.get("/api/pages", params={"path": origin}).json()["content"] == body
+
+
 def test_references_resolve_saved_sources_and_live_issue_relationships(tmp_path: Path) -> None:
     vault = tmp_path / "vault"
     with TestClient(create_app(tmp_path / "db.sqlite", vault)) as client:
