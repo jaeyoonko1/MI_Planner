@@ -102,6 +102,10 @@ function childEnd(lines, i) {
   return j;
 }
 
+// A line's fold identity ignores the trailing hold note V-041 appends, so holding a line keeps its fold state.
+const HELD_NOTE = /\s*·\s*보류 → \d{1,2}\/\d{1,2}\s*$/;
+export const foldText = (raw) => raw.replace(HELD_NOTE, "").trim();
+
 export function foldInfo(lines) {
   return lines.map((_, i) => (isBlank(lines[i]) ? 0 : childEnd(lines, i) - i));
 }

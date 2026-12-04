@@ -66,7 +66,6 @@ def carry(vault: Vault, conn: sqlite3.Connection, today: str, picks: list[dict[s
     carried: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
     days: dict[str, str] = {}
-    plain: list[tuple[str, int]] = []
     wanted = []
     for pick in picks:
         key = (pick.get("day"), pick.get("index"))
@@ -90,38 +89,54 @@ def carry(vault: Vault, conn: sqlite3.Connection, today: str, picks: list[dict[s
             skipped.append({**pick, "reason": "줄이 바뀌었어요"})
         else:
             todo.append((pick, p))
-    # linked issues first: the existing task update moves the line (same rules as a date drag)
-    for pick, p in todo:
-        if p["id"] is None:
-            plain.append((pick["day"], pick["index"]))
-            continue
-        before = repo.get(conn, p["id"])
-        if before.get("planned_date") == today:
-            skipped.append({**pick, "reason": "이미 오늘 할일이에요"})
-            continue
-        after = repo.update(conn, p["id"], {"planned_date": today})
-        days.update(journal_links.after_task_change(vault, before, after))
-        carried.append({**pick, "title": journal_links.clean_title(p["title"]), "id": p["id"], "moved": True})
+    # Plain lines first: moving a linked line removes it from its day and would shift every later index.
+    # Today is written before the originals are marked, so a failed write never leaves a hold without its copy.
+    plain = [(pick, p) for pick, p in todo if p["id"] is None]
     if plain:
-        docs = journal_links._Docs(vault)  # re-read: moved lines already changed the files
+        docs = journal_links._Docs(vault)
         note = f" · 보류 → {end.month}/{end.day}"
         today_lines = list(docs.lines(today))
         titles = {journal_links.clean_title(p["title"]).casefold() for p in map(journal_links.parse_line, today_lines) if p and p["sym"] != "x"}
-        for day, index in sorted(plain):
-            lines = list(docs.lines(day))
-            p = _open(lines[index]) if 0 <= index < len(lines) else None
-            if p is None:
-                skipped.append({"day": day, "index": index, "reason": "줄이 바뀌었어요"})
-                continue
+        marks: dict[str, list[str]] = {}
+        taken: list[dict[str, Any]] = []
+        for pick, p in sorted(plain, key=lambda x: (x[0]["day"], x[0]["index"])):
             title = journal_links.clean_title(p["title"])
             if title.casefold() in titles:
-                skipped.append({"day": day, "index": index, "reason": "이미 오늘 있어요"})
+                skipped.append({**pick, "reason": "이미 오늘 있어요"})
                 continue
             today_lines.append(f"- [{p['sym']}] {p['title'].strip()}")
-            lines[index] = lines[index].rstrip() + note
-            docs.put(day, lines)
+            marked = marks.setdefault(pick["day"], list(docs.lines(pick["day"])))
+            marked[pick["index"]] = marked[pick["index"]] + note  # only appended: the rest of the line stays as is
             titles.add(title.casefold())
-            carried.append({"day": day, "index": index, "title": title, "id": None, "moved": False})
-        docs.put(today, today_lines)
-        days.update(docs.flush())
+            taken.append({**pick, "title": title, "id": None, "moved": False})
+        if taken:
+            original_today = list(docs.lines(today))
+            first = journal_links._Docs(vault)
+            first.put(today, today_lines)
+            days.update(first.flush())
+            try:
+                second = journal_links._Docs(vault)
+                for day, lines in marks.items():
+                    second.put(day, lines)
+                days.update(second.flush())
+            except Exception:
+                undo = journal_links._Docs(vault)
+                undo.put(today, original_today)
+                undo.flush()
+                raise
+            carried.extend(taken)
+    for pick, p in todo:
+        if p["id"] is None:
+            continue
+        try:
+            before = repo.get(conn, p["id"])
+            if before.get("planned_date") == today:
+                skipped.append({**pick, "reason": "이미 오늘 할일이에요"})
+                continue
+            after = repo.update(conn, p["id"], {"planned_date": today})
+            days.update(journal_links.after_task_change(vault, before, after))
+        except Exception as e:  # one issue failing must not undo the lines already brought over
+            skipped.append({**pick, "reason": f"옮기지 못했어요 · {e}"})
+            continue
+        carried.append({**pick, "title": journal_links.clean_title(p["title"]), "id": p["id"], "moved": True})
     return {"carried": carried, "skipped": skipped, "days": days}

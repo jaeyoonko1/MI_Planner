@@ -3,7 +3,7 @@
 // Double-click opens the linked issue or the day in a side sheet.
 // Inline formatting (V-003) is the note editor's saved markup, written by lineeditor-format.js; the chips, shortcuts and
 // presets are the note toolbar's (note-format-core.js, mdconv.js), so the two editors never drift apart.
-import { KEY_HELP, foldInfo, keyAction, parseLine, toggleDoneRaw } from "./lineeditor-core.js";
+import { KEY_HELP, foldInfo, foldText, keyAction, parseLine, toggleDoneRaw } from "./lineeditor-core.js";
 import { dateTimeAction, dateTimeText } from "./editor-datetime.js";
 import { formatKey, plainText, replaceRendered, run, splitLine, styleAt, styledChars, textToHtml, visibleIndex } from "./lineeditor-format.js";
 import { pasteToLines } from "./lineeditor-paste.js";
@@ -229,7 +229,7 @@ export function mountLineEditor(host, opts) {
     if (!value.trim()) {
       view.dataset.placeholder = opts.placeholder ?? "눌러서 쓰기 — 불렛으로 쭉 쓰고 Ctrl+1로 ☐";
     } else delete view.dataset.placeholder;
-    const fkey = (raw) => `${opts.foldKey || ""}|${raw.trim()}`;
+    const fkey = (raw) => `${opts.foldKey || ""}|${foldText(raw)}`;
     const previous = reuse ? new Map(Array.from(view.children, (row) => [+row.dataset.idx, row])) : null;
     for (let i = 0; i < lines.length; i++) {
       const raw = lines[i];
@@ -342,7 +342,7 @@ export function mountLineEditor(host, opts) {
       if (act.dataset.act === "mark") rewriteLine(idx, toggleDoneRaw);
       else if (act.dataset.act === "task") opts.onOpenTask?.(Number(row.dataset.tid));
       else {
-        const k = `${opts.foldKey || ""}|${value.split("\n")[idx].trim()}`;
+        const k = `${opts.foldKey || ""}|${foldText(value.split("\n")[idx])}`;
         folded.has(k) ? folded.delete(k) : folded.add(k);
         saveFolds();
         paintView(editing ? stateOf() : null);

@@ -92,3 +92,63 @@ def test_import_all_and_duplicate_picks_once(client) -> None:
     res = carry(client, items)
     assert len(res["carried"]) == 2
     assert body(client, TODAY) == "- [ ] 하나\n- [ ] 둘"
+
+
+def test_mixed_pick_touches_only_the_selected_lines(client) -> None:
+    t = client.post("/api/todos", json={"title": "합성 이슈", "planned_date": Y1}).json()
+    put(client, Y1, f"- [ ] 합성 이슈 → 할일 #{t['id']}\n- [ ] 합성 B\n- [ ] 합성 C")
+    res = carry(client, [{"day": Y1, "index": 0}, {"day": Y1, "index": 1}])
+    assert sorted(c["title"] for c in res["carried"]) == ["합성 B", "합성 이슈"] and res["skipped"] == []
+    assert body(client, Y1) == "- [ ] 합성 B · 보류 → 12/4\n- [ ] 합성 C"  # C was not selected: untouched
+    assert "합성 C" not in body(client, TODAY)
+
+
+def test_failed_today_write_leaves_no_hold_and_can_be_retried(tmp_path: Path, monkeypatch) -> None:
+    from app.vault import Vault
+    today, prev = "2026-12-01", "2026-11-30"  # two month files: the original is written in another file
+    with TestClient(create_app(tmp_path / "t.db", tmp_path / "vault"), raise_server_exceptions=False) as c:
+        put(c, prev, "- [ ] 합성 A")
+        real = Vault.write
+        state = {"fail": True}
+
+        def flaky(self, path, text, *a, **k):
+            if state["fail"] and path.endswith("2026-12"):
+                raise OSError("synthetic write failure")
+            return real(self, path, text, *a, **k)
+
+        monkeypatch.setattr(Vault, "write", flaky)
+        r = c.post("/api/journal/carry", json={"date": today, "items": [{"day": prev, "index": 0}]})
+        assert r.status_code >= 400
+        assert body(c, prev) == "- [ ] 합성 A" and body(c, today) == ""  # no half state
+        assert [i["title"] for i in cands(c, today)] == ["합성 A"]  # still offered
+        state["fail"] = False
+        assert carry(c, [{"day": prev, "index": 0}], today)["carried"][0]["title"] == "합성 A"
+        assert body(c, today) == "- [ ] 합성 A"
+
+
+def test_failed_original_mark_rolls_today_back(tmp_path: Path, monkeypatch) -> None:
+    from app.vault import Vault
+    today, prev = "2026-12-01", "2026-11-30"
+    with TestClient(create_app(tmp_path / "t.db", tmp_path / "vault"), raise_server_exceptions=False) as c:
+        put(c, prev, "- [ ] 합성 A")
+        real = Vault.write
+
+        def flaky(self, path, text, *a, **k):
+            if path.endswith("2026-11") and "보류" in text:
+                raise OSError("synthetic write failure")
+            return real(self, path, text, *a, **k)
+
+        monkeypatch.setattr(Vault, "write", flaky)
+        r = c.post("/api/journal/carry", json={"date": today, "items": [{"day": prev, "index": 0}]})
+        assert r.status_code >= 400
+        assert body(c, today) == "" and body(c, prev) == "- [ ] 합성 A"
+
+
+def test_hold_note_only_appends_to_the_line(client) -> None:
+    put(client, Y1, "  - [ ] 합성 A  \n    - 하위 줄\n\t- [!] 합성 B")
+    before = body(client, Y1).split("\n")
+    carry(client, [{"day": Y1, "index": 0}, {"day": Y1, "index": 2}])
+    after = body(client, Y1).split("\n")
+    assert after[0].startswith(before[0]) and after[0][len(before[0]):] == " · 보류 → 12/4"
+    assert after[1] == before[1]
+    assert after[2].startswith(before[2]) and after[2][len(before[2]):] == " · 보류 → 12/4"
