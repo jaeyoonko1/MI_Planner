@@ -827,3 +827,6 @@ V-019 호환 보완: `016_legacy_page_backfill.sql`의 `issue_page_legacy_backfi
 - GET /api/evaluations의 기존 items 각 항목에 progress:{active,done,percent,counts,warned,now}를 추가한다. counts는 단계 key별 칸 수와 __none__(미배정), now는 서버 서울 시간의 조회 시점이다. 기존 항목 필드는 바꾸지 않는다. GET /api/evaluations/{id}/board도 같은 progress를 첨가한다.
 - active는 제외하지 않은 칸, done은 마지막 단계, percent는 기존 보드 Math.round(done/active*100), 0칸은 0이다. 알 수 없는 단계는 미배정이다. warned는 기존 eval_wait.cell_wait에서 warn>0인 칸 수로, 단계 기준과 같은 시각은 초과가 아니며 제외·완료·미정·무기한·일치하는 최신 로그가 없는 칸을 경고로 만들지 않는다.
 - 목록은 메타 집계와 전체 최신 단계 로그/칸을 두 번의 배치 SELECT로 읽는다. 프론트는 평가 수와 관계없이 목록 1회만 요청하고 카드별 보드를 요청하지 않는다. 생성/수정이나 저장 스키마·마이그레이션·설정·환경·배포 계약은 바꾸지 않는다. 목록 조회는 DB와 메타파일을 쓰지 않는다.
+
+## V-046~V-050 표 편집 통합 계약
+수식이 없는 mi-excel-table은 v1, 수식이 있는 표만 v2다. 셀 formula의 source와 stableID references를 보존하고 계산 결과는 뷰에서 만든다. v2 검색/내보내기는 지원하고 재계산할 수 없는 CLI 쓰기는 거절한다([수식 계약](V048-FORMULA.md)). 조건부 규칙은 별도 mi-excel-conditional v1 펜스로 저장한다. 유효하고 모호하지 않은 규칙 메타만 검색에서 제외하며 손상/미지원·일반 본문은 보존한다. 표/차트/규칙 복제는 새 stableID와 단일 문서 Undo로 확정한다. 문서 명령은 expected 원문을 대조하고 기존 리비전 저장 큐/409 초안 정책을 사용한다. DB/API 스키마 추가는 없다.

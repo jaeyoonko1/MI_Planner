@@ -66,6 +66,7 @@ function loadCss() {
   l.rel = "stylesheet";
   l.href = "/css/note.css";
   document.head.append(l);
+  const charts = document.createElement('link'); charts.rel = 'stylesheet'; charts.href = '/css/note-excel-chart.css'; document.head.append(charts);
 }
 
 /**
@@ -80,6 +81,7 @@ export function mountEditor(cfg) {
   const status = el("span", cfg.compact ? "memo-stat" : "jstatus", "");
   status.setAttribute("role", "status");
   const ed = el("div", "note-editor");
+  const excelRibbonHost = el('div', 'excel-ribbon-host');
   ed.contentEditable = "true";
   ed.spellcheck = false;
   ed.setAttribute("role", "textbox");
@@ -371,8 +373,11 @@ export function mountEditor(cfg) {
   };
   if (cfg.foldScope) getFolds(cfg.foldScope).then((s) => { folded = s; applyFolds(); takeSnap(); });
 
-  const noteTables = bindNoteTables(ed, () => { applyFolds(); schedule(); }, {
+  const noteTables = bindNoteTables(ed, () => { applyFolds(); schedule(); cfg.onExcelChanged?.(); }, {
     documentMarkdown: cfg.documentMarkdown || (() => htmlToMd(ed)),
+    commitDocument: cfg.commitExcelDocument,
+    documentHistory: cfg.excelDocumentHistory,
+    ribbonHost: excelRibbonHost,
   });
   noteTables.refresh();
   cleanups.push(noteTables.destroy);
@@ -787,6 +792,7 @@ export function mountEditor(cfg) {
     }
     enterFromItem = null;
     schedule();
+    cfg.onExcelChanged?.();
     applyFolds();
     checkHidden();
     if (img) placeBar();
@@ -799,7 +805,7 @@ export function mountEditor(cfg) {
   cleanups.push(() => window.removeEventListener("pagehide", onHide));
   ed.addEventListener("scroll", onScroll);
 
-  root.append(bar, ed);
+  root.append(bar, excelRibbonHost, ed);
   if (cfg.compact && !cfg.shared) root.append(status);
   cleanups.push(bindWikiEditor(ed, root));
   markEmpty();
@@ -808,6 +814,8 @@ export function mountEditor(cfg) {
   return {
     el: root,
     toolbar: bar,
+    excelToolbar: excelRibbonHost,
+    refreshExcelViews: noteTables.refreshViews,
     flush: save,
     getMd: () => htmlToMd(ed),
     // Replace the text from outside (another view saved). The caller decides when it is safe (not typing).
@@ -871,7 +879,14 @@ export function renderNote(host, page) {
   });
   current = { flush: ctl.flush, destroy: ctl.destroy };
   host.replaceChildren(ctl.el);
-  host.before(mountPptPanel(path)); // V-002: PowerPoint attachments sit above the note
+  const attachments = mountPptPanel(path);
+  if (ctl.toolsBody) {
+    ctl.toolsBody.append(attachments);
+    const meta = host.previousElementSibling;
+    if (meta?.classList.contains('meta')) ctl.toolsBody.append(meta);
+    const title = host.parentElement.querySelector(':scope > .page-title');
+    if (title) { title.title = page.meta.title; title.tabIndex = 0; }
+  } else host.before(attachments);
   if (taskId != null) { // the issue's detail panel may edit the same text
     hub.on(async (i) => {
       if (i.kind !== "task" || Number(i.id) !== Number(taskId) || i.from === "page" || ctl.isBusy()) return;

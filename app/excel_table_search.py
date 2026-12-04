@@ -6,6 +6,7 @@ import math
 import re
 from collections import Counter
 from collections.abc import Callable, Iterator
+from .excel_conditional_search import project as project_conditional
 
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 _EXCEL_INFO = re.compile(r"mi-excel-table[ \t]*")
@@ -265,6 +266,7 @@ def plan_value_fill(text: str, table_id: str, payload: str, *, overwrite: bool) 
 
 def project(text: str, ordinary: Callable[[str], str] | None = None) -> str:
     """Replace recognized table fences with literal display text. Keep ordinary Markdown searchable."""
+    text = project_conditional(text)
     parts, blocks = _document_blocks(text)
     if not blocks:
         return ordinary(text) if ordinary else text

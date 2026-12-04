@@ -1,5 +1,6 @@
 import { copyExcelRange, EXCEL_RANGE_TYPE } from "./excel-table-block.js";
 import { isExcelDimension, isExcelNumber, isExcelStyle } from "./paste-excel.js";
+import { calculateExcelTable, excelCalculatedDisplay } from './excel-formula.js';
 
 export const EXCEL_HTML_NS = "urn:schemas-microsoft-com:office:excel";
 
@@ -80,6 +81,7 @@ function cellHtml(cell, rowSpan, colSpan) {
 
 /** Format the same validated rectangle returned by copyExcelRange, without exporting executable formulas. */
 export function formatExcelClipboardHtml(table, { r0, r1, c0, c1 }) {
+  const calculation = table.version === 2 ? calculateExcelTable(table) : null;
   const columns = table.columns.slice(c0, c1 + 1).map((key) => {
     const width = dimension(table.columnWidths?.[key]);
     return "<col" + cssAttribute(width ? ["width:" + width] : []) + ">";
@@ -92,7 +94,12 @@ export function formatExcelClipboardHtml(table, { r0, r1, c0, c1 }) {
     const cells = [];
     for (let c = c0; c <= c1; c++) {
       if (covered[(r - r0) * width + c - c0]) continue;
-      const cell = table.rows[r].cells[c];
+      let cell = table.rows[r].cells[c];
+      if (cell?.formula && calculation) {
+        const result = calculation.getCell(r, c);
+        cell = { ...cell, displayText: excelCalculatedDisplay(result, cell, table.numberSeparators),
+          value: result.type === 'number' ? { type: 'number', raw: String(result.value) } : null };
+      }
       const rowSpan = cell?.rowSpan ?? 1;
       const colSpan = cell?.colSpan ?? 1;
       for (let y = r; y < r + rowSpan; y++) {

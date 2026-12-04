@@ -20,6 +20,7 @@
 import { IMG_ATTR_RE, imgCssWidth, imgSuffix, parseImgAttr } from "./memocore.js";
 import { listTree, segment } from "./mdblocks.js";
 import { inspectExcelTableBlock } from "./excel-table-block.js";
+import { calculateExcelTable, excelCalculatedDisplay } from './excel-formula.js';
 import { STEP } from "./lineeditor-core.js";
 import { noteSizeInPoints } from "./note-format-core.js";
 import { cellText, parseNoteTable } from "./note-table-model.js";
@@ -196,6 +197,15 @@ function blocksExcelOverflow(cell) {
 const excelResizeHandle = '<span class="note-excel-resize" aria-hidden="true" title="끌어서 열 너비 조절"></span>';
 
 function excelGridHtml(table) {
+  if (table.version === 2) {
+    const calculation = calculateExcelTable(table);
+    table = { ...table, rows: table.rows.map((row, y) => ({ ...row, cells: row.cells.map((cell, x) => {
+      if (!cell?.formula) return cell;
+      const result = calculation.getCell(y, x);
+      return { ...cell, displayText: excelCalculatedDisplay(result, cell, table.numberSeparators),
+        value: result.type === 'number' ? { type: 'number', raw: String(result.value) } : null };
+    }) })) };
+  }
   const width = table.columns.length;
   const covered = new Uint8Array(table.rows.length * width);
   const widths = table.columns.map(id => excelLength(table.columnWidths?.[id]));

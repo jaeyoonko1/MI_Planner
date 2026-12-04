@@ -14,6 +14,10 @@ import { hidePasteChip, showPasteChip } from "./paste-chip.js";
 import { toast } from "./toast.js";
 import { inMenu, pasteClipboard, registerContext } from "./contextmenu.js";
 import { fitExcelText, mountNoteExcel } from "./note-excel.js";
+import { mountNoteExcelCharts } from './note-excel-chart.js';
+import { refreshExcelConditional } from './excel-conditional-view.js';
+import { conditionalFormulaAccess } from './excel-formula-access.js';
+import { applyObservedExcelFormulas } from './excel-clipboard-formula.js';
 
 const plainCellSource = text => cellSource(escapeInline(text));
 
@@ -931,6 +935,25 @@ function mountTable(block, table, host) {
 }
 
 export function bindNoteTables(editor, changed, excel) {
+  let chartView;
+  let disposed = false;
+  const chartContext = {
+    getState: () => ({ markdown: excel.documentMarkdown() }),
+    commit: (next, options) => !!excel.commitDocument?.(next, options),
+    focus: () => editor.focus(),
+  };
+  function refreshViews() {
+    if (disposed || !editor.isConnected || typeof excel?.documentMarkdown !== 'function' || typeof excel.documentMarkdown() !== 'string') return;
+    if (excel.ribbonHost) {
+      for (const ribbon of [...excel.ribbonHost.children]) if (!editor.contains(ribbon._excelOwner)) ribbon.remove();
+      if (![...excel.ribbonHost.children].some(ribbon => !ribbon.hidden) && excel.ribbonHost.firstElementChild) excel.ribbonHost.firstElementChild.hidden = false;
+    }
+    if (!chartView) chartView = mountNoteExcelCharts(editor, chartContext);
+    else chartView.refresh();
+    refreshExcelConditional(editor, excel.documentMarkdown(), conditionalFormulaAccess);
+    for (const block of editor.querySelectorAll('[data-excel-id]')) block._excelRibbonUpdate?.();
+  }
+  queueMicrotask(refreshViews);
   const mounted = new WeakSet();
   const undoStack = [];
   const excelLayout = new ResizeObserver(entries => {
@@ -954,10 +977,11 @@ export function bindNoteTables(editor, changed, excel) {
       if (!grid) continue;
       excelLayout.observe(grid);
       if (!mounted.has(block)) {
-        mountNoteExcel(block, { ...excel, changed });
+        mountNoteExcel(block, { ...excel, changed: () => { changed(); refreshViews(); } });
         mounted.add(block);
       }
     }
+    refreshViews();
   }
 
   // ---- undo for editor-level changes (table removed / pasted). Typing afterwards hands undo back to the
@@ -1113,6 +1137,7 @@ export function bindNoteTables(editor, changed, excel) {
     const replaced = top && emptyLine(top) ? top : null;
     const note = editor.closest(".note-column-stack") || editor;
     let excelSource = null;
+    let notesBlock = tableBlock;
     if (tableBlock.excel) {
       const reservedIds = new Set([...note.querySelectorAll("[data-raw][data-excel-id]")]
         .map(block => block.dataset.excelId));
@@ -1120,11 +1145,12 @@ export function bindNoteTables(editor, changed, excel) {
       do {
         id = crypto.randomUUID();
       } while (reservedIds.has(id));
-      const table = excelTableFromPaste(tableBlock, {
+      let table = excelTableFromPaste(tableBlock, {
         id,
         rowIds: tableBlock.rows.map((_, index) => `r${index + 1}`),
         columnIds: Array.from({ length: tableBlock.cols }, (_, index) => `c${index + 1}`),
       });
+      if (table) { const applied = applyObservedExcelFormulas(table, tableBlock); table = applied.table; notesBlock = applied.notesBlock; }
       excelSource = serializeExcelTable(table, eol);
     }
     const blockFor = format => {
@@ -1176,7 +1202,7 @@ export function bindNoteTables(editor, changed, excel) {
       finish(!excelSource); // keep keyboard focus on the paste options when switching an Excel block
     };
     const size = tableBlock.rows.length + "행 × " + tableBlock.cols + "열";
-    const notes = pasteNotes(tableBlock, { preserveMerges: Boolean(excelSource) });
+    const notes = pasteNotes(notesBlock, { preserveMerges: Boolean(excelSource) });
     if (tableBlock.excel && !excelSource) notes.push("Excel 서식 전체를 저장할 수 없어 일반 표로 붙였어요.");
     showPasteChip({
       message: (excelSource ? "Excel 표로 붙여넣었어요 · " : via === "html" ? "표로 붙여넣었어요 · " : "탭 구분 텍스트를 표로 붙여넣었어요 · ") + size,
@@ -1200,5 +1226,5 @@ export function bindNoteTables(editor, changed, excel) {
     if (index >= 0) undoStack.splice(index, 1);
   }
 
-  return { refresh, insert, pasteBlock, remember, forget, destroy: () => excelLayout.disconnect() };
+  return { refresh, refreshViews, insert, pasteBlock, remember, forget, destroy: () => { disposed = true; chartView?.destroy(); excelLayout.disconnect(); } };
 }

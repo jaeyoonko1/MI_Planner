@@ -72,6 +72,24 @@ export function mountNoteColumns(mountEditor, cfg) {
   const root = element("div", compact ? "rich compact note-layout" : "note-layout");
   const tools = element("div", "note-layout-tools");
   const format = element("div", "note-format-host");
+  const drawer = compact ? null : element('details', 'note-tools-drawer');
+  const drawerBody = compact ? null : element('div', 'note-tools-body');
+  const excelTools = compact ? null : element('div', 'note-excel-tools');
+  const summary = compact ? null : element('summary', '', '편집 도구 · 첨부');
+  if (drawer) {
+    root.classList.add('note-workspace'); root.dataset.editContext = 'text';
+    drawerBody.append(tools, format, excelTools); drawer.append(summary, drawerBody);
+    drawer.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); drawer.open = false; summary.focus(); }
+    });
+    root.addEventListener('focusin', event => {
+      if (!event.target.closest('.note-editor')) return;
+      const table = !!event.target.closest('[data-excel-visible]');
+      root.dataset.editContext = table ? 'table' : 'text';
+      summary.textContent = table ? '표 리본 · 첨부' : '편집 도구 · 첨부';
+      if (table) drawer.open = true;
+    });
+  }
   const viewport = element("div", "note-column-viewport");
   const stack = element("div", "note-column-stack");
   const status = element("span", "jstatus note-layout-status");
@@ -96,7 +114,7 @@ export function mountNoteColumns(mountEditor, cfg) {
   });
   retry.hidden = true;
   viewport.append(stack);
-  root.append(tools, format, viewport);
+  if (drawer) root.append(viewport, drawer); else root.append(tools, format, viewport);
   let source = splitColumns(recoveredDraft ?? content);
   let layout = layoutFor(cfg.layout, rowsOf(source.separators).map((row) => row.length));
   let currentColumn = 0;
@@ -113,6 +131,43 @@ export function mountNoteColumns(mountEditor, cfg) {
   let scopeCount = 0; // fold scopes: the first columns keep their old per-position scopes, new ones get new numbers
   let disposed = false;
   const undoStack = [];
+  const excelUndo = [];
+  const excelRedo = [];
+  function focusExcel(location) {
+    if (!location) return;
+    const block = root.querySelector(`[data-excel-id="${CSS.escape(location.tableId)}"]`);
+    const target = block?.querySelector(`[data-excel-row="${CSS.escape(location.rowId)}"][data-excel-column="${CSS.escape(location.columnId)}"]`)
+      || block?.querySelector('td');
+    target?.focus();
+  }
+  function commitExcelDocument(next, { expected, location } = {}) {
+    if (disposed || conflict || typeof next !== 'string' || typeof expected !== 'string' || expected !== getMd()) {
+      updateStatus('본문이 바뀌었거나 저장 충돌이 있어 적용하지 않았어요. 패널을 다시 여세요.', true);
+      return false;
+    }
+    if (next === expected) return true;
+    const entry = { before: expected, after: next, layout: cloneLayout(layout), location };
+    excelUndo.push(entry); if (excelUndo.length > 20) excelUndo.shift(); excelRedo.length = 0;
+    rebuild(next, entry.layout); focusExcel(location);
+    saveDocument().catch(() => {});
+    return true;
+  }
+  function restoreExcelDocument(reverse) {
+    const from = reverse ? excelUndo : excelRedo, to = reverse ? excelRedo : excelUndo;
+    const entry = from.at(-1);
+    if (!entry || conflict || getMd() !== (reverse ? entry.after : entry.before)) return false;
+    from.pop(); to.push(entry);
+    rebuild(reverse ? entry.before : entry.after, entry.layout); focusExcel(entry.location);
+    saveDocument().catch(() => {});
+    return true;
+  }
+  root.addEventListener('keydown', event => {
+    if (event.isComposing || event.keyCode === 229 || event.altKey || !(event.ctrlKey || event.metaKey)
+      || event.target.matches('input,textarea,select')) return;
+    const key = event.key.toLowerCase();
+    const undo = key === 'z' && !event.shiftKey, redo = key === 'y' || key === 'z' && event.shiftKey;
+    if ((undo || redo) && restoreExcelDocument(undo)) { event.preventDefault(); event.stopPropagation(); }
+  }, true);
 
   function updateStatus(message, bad = false) {
     status.textContent = conflict ? "다른 곳에서 본문이 변경됐어요 · 초안은 아직 저장되지 않았어요"
@@ -355,7 +410,7 @@ export function mountNoteColumns(mountEditor, cfg) {
   // ---- toolbar, shortcuts ---------------------------------------------------------------------------
   function activate(index) {
     currentColumn = index;
-    columns.forEach(({ editor }, i) => { editor.toolbar.hidden = i !== currentColumn; });
+    columns.forEach(({ editor }, i) => { editor.toolbar.hidden = i !== currentColumn; if (editor.excelToolbar && excelTools) editor.excelToolbar.hidden = i !== currentColumn; });
     paintTools();
   }
 
@@ -392,8 +447,9 @@ export function mountNoteColumns(mountEditor, cfg) {
   if (saveLayout) {
     tools.append(add, addBelow, ...modeButtons.values(), helpButton);
   }
-  tools.append(status, retry);
-  if (saveLayout) root.insertBefore(help, format);
+  if (drawer) { const dock = element('div', 'note-save-dock'); dock.append(status, retry); root.append(dock); }
+  else tools.append(status, retry);
+  if (saveLayout) (drawerBody || root).insertBefore(help, format);
 
   root.addEventListener("keydown", (event) => {
     if (event.isComposing || event.keyCode === 229) return;
@@ -552,6 +608,9 @@ export function mountNoteColumns(mountEditor, cfg) {
       report: updateStatus,
       content: markdown,
       documentMarkdown: getMd,
+      commitExcelDocument,
+      excelDocumentHistory: { undo: () => restoreExcelDocument(true), redo: () => restoreExcelDocument(false) },
+      onExcelChanged: () => { for (const col of columns ?? []) col.editor.refreshExcelViews?.(); },
       label: scope ? `본문 ${scope + 1}단` : cfg.label || "본문",
       foldScope: scope && cfg.foldScope ? `${cfg.foldScope}:column:${scope + 1}` : cfg.foldScope,
       save: saveDocument,
@@ -576,6 +635,7 @@ export function mountNoteColumns(mountEditor, cfg) {
     editor.el.addEventListener("focusin", () => activate(columns.indexOf(col)));
     editor.toolbar.hidden = true;
     format.append(editor.toolbar);
+    if (excelTools) excelTools.append(editor.excelToolbar);
     return col;
   }
 
@@ -601,6 +661,7 @@ export function mountNoteColumns(mountEditor, cfg) {
     columns.forEach(({ editor }) => editor.destroy());
     columns = [];
     format.replaceChildren();
+    excelTools?.replaceChildren();
     source = splitColumns(md);
     layout = layoutFor(meta ?? layout, rowsOf(source.separators).map((row) => row.length));
     scopeCount = 0;
@@ -617,6 +678,7 @@ export function mountNoteColumns(mountEditor, cfg) {
     conflict = false;
     documentError = false;
     undoStack.length = 0;
+    excelUndo.length = 0; excelRedo.length = 0;
   }
 
   columns = source.parts.map((part) => makeColumn(part));
@@ -627,6 +689,7 @@ export function mountNoteColumns(mountEditor, cfg) {
   const isBusy = () => pending > 0 || columns.some(({ editor }) => editor.isBusy());
   return {
     el: root,
+    toolsBody: drawerBody,
     getMd,
     syncFrom(md, nextRevision, meta) {
       // Focus alone is not "busy": only a save in flight or unsaved text (getMd() !== last) blocks a sync,

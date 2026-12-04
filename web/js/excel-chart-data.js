@@ -1,5 +1,6 @@
 // Resolve chart references against the current note body, including tables in other columns.
 import { isExcelTableId, readExcelTable } from "./excel-table-block.js";
+import { calculateExcelTable, excelCalculatedDisplay } from './excel-formula.js';
 
 const isSelection = ids => Array.isArray(ids) && ids.length > 0
   && new Set(ids).size === ids.length && Array.from(ids).every(isExcelTableId);
@@ -32,6 +33,15 @@ export function readExcelChartData(markdown, source) {
 export function resolveExcelChartData(table, source) {
   const { tableId, rowIds, xColumnId, yColumnIds, xAxis, headerRowId = null } = source;
   if (table?.id !== tableId) return { status: "unavailable-table" };
+  if (table.version === 2) {
+    const calculation = calculateExcelTable(table);
+    table = { ...table, rows: table.rows.map((row, y) => ({ ...row, cells: row.cells.map((cell, x) => {
+      if (!cell?.formula) return cell;
+      const result = calculation.getCell(y, x);
+      return { ...cell, displayText: excelCalculatedDisplay(result, cell, table.numberSeparators),
+        value: result.type === 'number' ? { type: 'number', raw: String(result.value) } : null };
+    }) })) };
+  }
 
   const selectedRows = new Set(rowIds);
   const rows = table.rows.filter(row => selectedRows.has(row.id));

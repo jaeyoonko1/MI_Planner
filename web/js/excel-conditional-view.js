@@ -34,6 +34,36 @@ function paint(cell, styles) {
   }
 }
 
+function restrictConditionalSpill(grid) {
+  for (const span of grid.querySelectorAll('.note-excel-overflow')) {
+    const cell = span.closest('td');
+    const saved = span.dataset.conditionalBaseClip ?? span.style.clipPath;
+    span.dataset.conditionalBaseClip = saved;
+    span.style.clipPath = saved;
+    // Renderer insets contain calc() with spaces; split only at the top level.
+    const inner = saved.startsWith('inset(') && saved.slice(6, -1);
+    if (!inner) continue;
+    const tokens = []; let depth = 0, token = '';
+    for (const char of inner) {
+      if (char === '(') depth++; else if (char === ')') depth--;
+      if (/\s/.test(char) && depth === 0) { if (token) tokens.push(token); token = ''; } else token += char;
+    }
+    if (token) tokens.push(token);
+    if (tokens.length !== 4) continue;
+    const box = cell.getBoundingClientRect();
+    let left = tokens[3], right = tokens[1], leftBound = -Infinity, rightBound = -Infinity;
+    for (const neighbor of cell.parentElement.cells) {
+      if (neighbor === cell || !neighbor.hasAttribute('data-excel-conditional-fill')) continue;
+      const bound = neighbor.getBoundingClientRect();
+      if (bound.right <= box.left + .5) leftBound = Math.max(leftBound, Math.min(0, bound.right - box.left));
+      else if (bound.left >= box.right - .5) rightBound = Math.max(rightBound, Math.min(0, box.right - bound.left));
+    }
+    if (Number.isFinite(leftBound)) left = `max(${left}, ${leftBound}px)`;
+    if (Number.isFinite(rightBound)) right = `max(${right}, ${rightBound}px)`;
+    span.style.clipPath = `inset(${tokens[0]} ${right} ${tokens[2]} ${left})`;
+  }
+}
+
 /**
  * Call with the complete current note after mounting a grid or replacing cells.
  * Preserve source styles and limit the overlay to visible, supported table IDs.
@@ -50,9 +80,14 @@ export function refreshExcelConditional(root, markdown, formulaAccessForTable) {
     const table = definition && readExcelTable(markdown, definition.tableId);
     if (!table || !definition.rules.some(rule => rule.enabled)) {
       for (const cell of grid.querySelectorAll(paintedCell)) paint(cell, null);
+      restrictConditionalSpill(grid);
+      block.querySelector(':scope > .excel-conditional-status')?.remove();
       continue;
     }
-    const overlay = createExcelConditionalStyles(table, definition.rules, formulaAccessForTable?.(table));
+    const errors = new Set();
+    const overlay = createExcelConditionalStyles(table, definition.rules, {
+      ...formulaAccessForTable?.(table), onFormulaError: code => errors.add(code),
+    });
     const rowIndices = new Map(table.rows.map((row, index) => [row.id, index]));
     for (const cell of grid.querySelectorAll("td[data-excel-row][data-excel-x]")) {
       const row = rowIndices.get(cell.dataset.excelRow);
@@ -60,6 +95,12 @@ export function refreshExcelConditional(root, markdown, formulaAccessForTable) {
       const style = row !== undefined && column >= 0 && column < table.columns.length ? overlay(row, column) : null;
       paint(cell, style);
     }
+    restrictConditionalSpill(grid);
+    let status = block.querySelector(':scope > .excel-conditional-status');
+    if (errors.size) {
+      if (!status) { status = document.createElement('p'); status.className = 'excel-conditional-status'; status.setAttribute('role', 'status'); block.append(status); }
+      status.textContent = `조건부 서식 수식 오류: ${[...errors].join(', ')}`;
+    } else status?.remove();
   }
   for (const block of root.querySelectorAll('[data-raw][data-k="code"]:not([data-excel-id])')) {
     const definition = inspectExcelConditionalBlock({ kind: "code", src: block.dataset.src });

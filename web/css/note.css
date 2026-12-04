@@ -38,6 +38,46 @@
 .note-excel-grid td:has(> .note-excel-oriented) { overflow: clip; }
 .note-editor .note-excel-grid td:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
 .note-editor .note-excel-field { background: var(--panel-2); color: var(--text); outline: 2px solid var(--accent); outline-offset: -2px; }
+.excel-ribbon { position: sticky; left: 0; max-width: 100%; box-sizing: border-box; padding: 10px; background: var(--panel); color: var(--text); border-bottom: 1px solid var(--line); white-space: normal; }
+.excel-ribbon[hidden] { display: none; }
+.excel-ribbon-host:empty { display: none; }
+.excel-ribbon-host { border-bottom: 1px solid var(--line); }
+.note-editor [data-excel-active] [aria-selected="true"] { background-color: var(--sel-bg); }
+.excel-ribbon-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; font-size: 12px; }
+.excel-ribbon-status { color: var(--muted); font-size: var(--fs-min); overflow-wrap: anywhere; }
+.excel-ribbon-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 8px; }
+.excel-ribbon-group { flex: 1 1 150px; min-width: 0; border: 1px solid var(--line); border-radius: 7px; padding: 6px; display: flex; flex-direction: column; justify-content: space-between; gap: 5px; }
+.excel-ribbon-items { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.excel-ribbon-caption { text-align: center; color: var(--muted); font-size: var(--fs-min); }
+.excel-ribbon-button, .excel-ribbon input, .excel-ribbon select { box-sizing: border-box; min-height: 28px; max-width: 100%; border: 1px solid var(--line); border-radius: 5px; color: var(--text); background: var(--panel-2); font: inherit; font-size: var(--fs-min); padding: 3px 6px; }
+.excel-ribbon-button { cursor: pointer; }
+.excel-ribbon-button:hover:not(:disabled), .excel-ribbon-button[aria-pressed="true"] { border-color: var(--accent); background: var(--panel-2); box-shadow: inset 0 -2px var(--accent); }
+.excel-ribbon :is(button,input,select):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.excel-ribbon :disabled { opacity: .5; cursor: not-allowed; }
+.excel-ribbon input[type="number"] { width: 58px; }
+.excel-ribbon input[type="color"] { width: 28px; padding: 2px; }
+.excel-ribbon-control { display: inline-flex; align-items: center; gap: 3px; min-width: 0; font-size: var(--fs-min); }
+.excel-ribbon-value { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+.excel-ribbon-address { min-width: 58px; font: var(--fs-min) Consolas, monospace; }
+.excel-ribbon-value > input { flex: 1; min-width: 0; }
+/* C13: tools occupy their own horizontal lane; opening them never covers the first text target. */
+#view:has(> .note-host) { padding-top: 8px; }
+#view:has(> .note-host) > .page-title { margin: 0 0 6px; font-size: 18px; line-height: 26px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.note-layout.note-workspace:not(.compact) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+.note-layout.note-workspace:not(.compact) > .note-column-viewport { grid-column: 1; grid-row: 1; min-width: 0; }
+.note-tools-drawer { grid-column: 2; grid-row: 1 / 3; width: 140px; position: sticky; top: 8px; background: var(--panel); border-left: 1px solid var(--line); min-width: 0; }
+.note-tools-drawer[open] { width: clamp(320px, 38vw, 540px); }
+.note-tools-drawer > summary { cursor: pointer; padding: 7px 10px; min-height: 30px; box-sizing: border-box; font-size: var(--fs-min); font-weight: 600; }
+.note-tools-drawer > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.note-tools-body { max-height: calc(100vh - 140px); overflow: auto; border-top: 1px solid var(--line); }
+.note-tools-body > .note-format-host { position: static; }
+.note-tools-body > .note-layout-tools { border-right: 0; }
+.note-workspace[data-edit-context="table"] .note-format-host, .note-workspace[data-edit-context="text"] .note-excel-tools { display: none; }
+.note-excel-tools > [hidden] { display: none; }
+.note-tools-body .meta { padding: 10px; overflow-wrap: anywhere; }
+.note-save-dock { grid-column: 1; grid-row: 2; display: flex; gap: 8px; align-items: center; padding: 0 12px; }
+.note-save-dock:has(.note-layout-status:empty):has(.chip[hidden]) { display: none; }
+.note-workspace .note-editor > :first-child { margin-top: 0; }
 
 /* ── P3-04: formatting toolbar (toggle chips + icon buttons, theme tokens, density aware) ── */
 .note-bar { --nb: 30px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 3px; padding: 6px 10px; border-bottom: 1px solid var(--line); position: sticky; top: calc(var(--pad-t) * -1); z-index: 1;
