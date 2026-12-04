@@ -62,6 +62,31 @@ const hueOf = text => {
 const extensionOf = path => (path.trim().replace(/^"(.*)"$/, "$1").match(/\.[A-Za-z0-9][A-Za-z0-9_+-]*$/)?.[0] || "").toLowerCase();
 const initialOf = label => Array.from(label.trim())[0]?.toUpperCase() || "?";
 
+// Links open in a tab of their own that cannot reach this page (noopener). Only when the person turned on
+// "reuse_link_tabs" in config/local.json is a named tab used: pressing the shortcut again then brings that tab back,
+// but a tab opened that way keeps window.opener, so the opened site could navigate this page. The name includes the
+// address, so an edited shortcut never lands in the tab of its old address.
+function openLinkTab(url, id, reuse) {
+  if (!reuse) {
+    const link = el("a");
+    link.href = url.href;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.click();
+    return;
+  }
+  let hash = 2166136261;
+  for (const ch of url.href) hash = Math.imul(hash ^ ch.codePointAt(0), 16777619) >>> 0;
+  const tab = window.open("", `mi-link-${id}-${hash.toString(36)}`);
+  if (!tab) return;
+  try {
+    if (tab.location.href === "about:blank") tab.location.replace(url.href);
+  } catch {
+    // The tab already shows the site: reading its address is blocked, so it is left as it is.
+  }
+  tab.focus();
+}
+
 function shortcutIcon(item, version) {
   const box = el("span", "launcher-icon");
   box.setAttribute("aria-hidden", "true");
@@ -494,11 +519,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
           launchError(item, "새 탭을 열려면 링크를 다시 선택해 주세요.");
           return;
         }
-        const link = el("a");
-        link.href = url.href;
-        link.target = "_blank";
-        link.rel = "noopener noreferrer";
-        link.click();
+        openLinkTab(url, item.id, current.reuse_link_tabs === true);  // the setting as of this very click
         if (fromDialog) dialog.close();
         else if (event.detail > 0 && !dock.contains(originFocus?.target)) restore(originFocus, top);
         return;
@@ -506,11 +527,12 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
       if (fromDialog) announce("Windows에 실행을 요청하는 중…");
       const path = (item.kind === "file" ? "/files/" : "/apps/") + encodeURIComponent(item.id);
       const { ticket } = await request(path + "/ticket");
-      await request(path + "/open", { ticket });
+      const opened = await request(path + "/open", { ticket });
       if (sameDialog()) dialog.close();
       else if (!fromDialog && event.detail > 0 && dock.contains(document.activeElement)
           && !dock.contains(originFocus?.target)) restore(originFocus, top);
-      toast(item.label + " · Windows에 실행을 요청했어요.");
+      toast(item.label + " · " + (opened.activated === "focused" ? "이미 열려 있어서 그 창을 앞으로 가져왔어요."
+        : opened.activated === "flashed" ? "이미 열려 있어요. 작업 표시줄에서 확인해 주세요." : "Windows에 실행을 요청했어요."));
     } catch (error) {
       if (item.kind === "link" && (controller.signal.aborted || !sameLinkSelection())) return;
       const text = item.kind === "link" ? "현재 링크 등록을 확인하지 못했어요. 다시 시도해 주세요."

@@ -58,6 +58,8 @@ class Catalog:
     invalid: int = 0
     files_enabled: bool = False
     file_extensions: frozenset = frozenset()
+    reuse_link_tabs: bool = False
+    focus_file_windows: bool = False
 
 
 def _label(value: object, limit: int) -> bool:
@@ -289,7 +291,8 @@ def catalog_from_config(config: dict) -> Catalog:
             continue
         entries[key] = Entry(key, label, kind, tuple(aliases), target)
     return Catalog(entries, section.get("apps_enabled") is True, invalid,
-                   section.get("files_enabled") is True, frozenset(extensions))
+                   section.get("files_enabled") is True, frozenset(extensions), section.get("reuse_link_tabs") is True,
+                   section.get("focus_file_windows") is True)
 
 
 def windows_target(raw: str) -> Path | None:

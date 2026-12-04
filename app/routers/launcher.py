@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 
 from app.config import DEFAULT_CONFIG_PATH
-from app import launcher_browse, launcher_icons, launcher_lnk
+from app import launcher_browse, launcher_icons, launcher_lnk, launcher_windows
 from app import launcher_store as store
 from app.launcher import (
     BLOCKED_EXTENSIONS,
@@ -111,8 +111,10 @@ def catalog(request: Request) -> JSONResponse:
             else config.apps_enabled and _target(request, entry.target) is not None
         )) for entry in config.entries.values()
     ]
-    return JSONResponse({"items": items, "invalid": config.invalid,
-                         "version": version}, headers=HEADERS)
+    body = {"items": items, "invalid": config.invalid, "version": version}
+    if config.reuse_link_tabs:  # only present when the person opted in
+        body["reuse_link_tabs"] = True
+    return JSONResponse(body, headers=HEADERS)
 
 
 async def _ticket(request: Request, program_id: str, kind: str) -> JSONResponse:
@@ -151,6 +153,9 @@ def _launch(request: Request, program_id: str, token: str, kind: str = "app") ->
         return _error(message, status)
     if kind == "file":
         return _open_registered_file(request, program_id, entry, result[1])
+    activated = _existing_window(request, entry, target, kind)
+    if activated:  # already open: show it instead of starting a second copy
+        return JSONResponse({"accepted": True, "activated": activated}, headers=HEADERS)
     try:
         getattr(request.app.state, "launcher_spawn", spawn_program)(target)
     except (OSError, ValueError, KeyError):
@@ -175,6 +180,9 @@ def _open_registered_file(request: Request, program_id: str, entry: Entry, targe
     try:
         if _file_target(request, entry.target) != target:
             return _error("파일이 바뀌었어요. 다시 선택해 주세요.", 409)
+        activated = _existing_window(request, entry, target, "file")
+        if activated:
+            return JSONResponse({"accepted": True, "activated": activated}, headers=HEADERS)
         try:
             getattr(request.app.state, "launcher_open_file", open_file)(target)
         except (OSError, ValueError, KeyError):
@@ -184,6 +192,24 @@ def _open_registered_file(request: Request, program_id: str, entry: Entry, targe
         timer = Timer(HOLD_SECONDS, closer)  # the associated program opens the file a moment after we return
         timer.daemon = True
         timer.start()
+
+
+def _existing_window(request: Request, entry: Entry, target: Path, kind: str) -> str | None:
+    """Only for the registered entry that was just authorized; the browser never names a process or a window.
+
+    An app: its own executable's window. A file, only when the person turned on focus_file_windows: a window of the
+    program Windows associates with the extension whose title has the file name as a word. Otherwise the caller opens
+    it the usual way."""
+    focus = getattr(request.app.state, "launcher_focus", launcher_windows.focus_existing)
+    if kind == "app":
+        return focus(target, None)
+    if not _catalog(request).focus_file_windows:  # a title carries no folder, so a same-named file elsewhere would match
+        return None
+    associated = getattr(request.app.state, "launcher_associated_exe", launcher_windows.associated_exe)
+    program = associated(target.suffix.lower())
+    if program is None:
+        return None
+    return focus(program, target.name)
 
 
 async def _open(request: Request, program_id: str, kind: str) -> JSONResponse:
