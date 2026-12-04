@@ -2,12 +2,14 @@
 import json
 import re
 from pathlib import Path
+from threading import Lock
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 
 from app.config import DEFAULT_CONFIG_PATH
+from app import launcher_browse, launcher_icons
 from app import launcher_store as store
 from app.launcher import (
     Catalog,
@@ -21,6 +23,9 @@ from app.launcher import (
 router = APIRouter(prefix="/api/launcher")
 TICKET = re.compile(r"[A-Za-z0-9_-]{43}", re.ASCII)
 HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+ICON_HEADERS = {"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "default-src 'none'"}
+_browsing = Lock()
 
 
 def _error(message: str, status: int) -> JSONResponse:
@@ -214,3 +219,53 @@ async def delete_entry(request: Request, entry_id: str) -> JSONResponse:
     except store.StoreError as exc:
         return _store_error(exc)
     return JSONResponse({"deleted": True}, headers=HEADERS)
+
+
+def _icon(request: Request, entry_id: str) -> Response:
+    catalog = _catalog(request)
+    entry = catalog.entries.get(entry_id)
+    if entry is None:
+        return _error("등록된 바로가기를 찾을 수 없어요.", 404)
+    cache = getattr(request.app.state, "launcher_icons", launcher_icons.ICON_DIR)
+    if entry.kind == "app":
+        target = _target(request, entry.target) if catalog.apps_enabled else None
+        found = launcher_icons.program_icon(cache, target, getattr(request.app.state, "launcher_exe_icon",
+                                                                     launcher_icons.exe_icon_png)) if target else None
+    else:
+        found = launcher_icons.link_icon(cache, entry.target, getattr(request.app.state, "launcher_favicon",
+                                                                      launcher_icons.fetch_favicon))
+    if found is None:
+        return _error("아이콘이 없어요.", 404)
+    return Response(found[0], media_type=found[1], headers=ICON_HEADERS)
+
+
+@router.get("/entries/{entry_id}/icon")
+async def entry_icon(request: Request, entry_id: str) -> Response:
+    if not _allowed(request) or request.scope.get("query_string"):
+        return _error("이 컴퓨터의 플래너에서만 아이콘을 볼 수 있어요.", 403)
+    return await run_in_threadpool(_icon, request, entry_id)
+
+
+def _browse(request: Request) -> JSONResponse:
+    if not _browsing.acquire(blocking=False):
+        return _error("이미 파일 선택 창이 열려 있어요.", 409)
+    try:
+        try:
+            raw = getattr(request.app.state, "launcher_browse", launcher_browse.pick_exe)()
+        except launcher_browse.BrowseUnavailable:
+            return _error("이 PC에서는 찾아보기를 쓸 수 없어요. 경로를 직접 입력해 주세요.", 501)
+    finally:
+        _browsing.release()
+    if not raw:
+        return JSONResponse({"cancelled": True}, headers=HEADERS)
+    if _target(request, raw) is None:  # the same server-side check as a typed path
+        return _error("이 위치의 프로그램은 등록할 수 없어요. Program Files 아래의 .exe를 고르세요.", 422)
+    return JSONResponse({"path": raw}, headers=HEADERS)
+
+
+@router.post("/browse")
+async def browse(request: Request) -> JSONResponse:
+    body = await _write_body(request, empty=True)
+    if isinstance(body, JSONResponse):
+        return body
+    return await run_in_threadpool(_browse, request)

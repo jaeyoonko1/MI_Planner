@@ -51,6 +51,57 @@ async function write(method, path, body, version) {
   return data;
 }
 
+// Shortcut icons: fetched once through the guarded API, kept as object URLs; an initial stands in until then or on failure.
+const iconUrls = new Map();
+const iconLoads = new Map();
+const initialOf = label => Array.from(label.trim())[0]?.toUpperCase() || "?";
+
+async function loadIcon(id) {
+  if (iconUrls.has(id)) return iconUrls.get(id);
+  if (!iconLoads.has(id)) {
+    iconLoads.set(id, (async () => {
+      try {
+        const response = await fetch(`/api/launcher/entries/${encodeURIComponent(id)}/icon`, {
+          headers: { "X-MI-Launcher": "1" }, mode: "same-origin", cache: "force-cache", redirect: "error",
+          signal: AbortSignal.timeout(8000),
+        });
+        const type = response.headers.get("content-type") || "";
+        iconUrls.set(id, response.ok && /^image\/(png|x-icon|gif|jpeg)$/.test(type) ? URL.createObjectURL(await response.blob()) : "");
+      } catch {
+        iconUrls.set(id, "");
+      }
+      iconLoads.delete(id);
+      return iconUrls.get(id);
+    })());
+  }
+  return iconLoads.get(id);
+}
+
+function forgetIcons() {
+  for (const url of iconUrls.values()) if (url) URL.revokeObjectURL(url);
+  iconUrls.clear();
+}
+
+function shortcutIcon(item) {
+  const box = el("span", "launcher-icon");
+  box.setAttribute("aria-hidden", "true");
+  const show = url => {
+    if (!url) return;
+    const image = el("img");
+    image.alt = "";
+    image.decoding = "async";
+    image.src = url;
+    box.replaceChildren(image);
+  };
+  const known = iconUrls.get(item.id);
+  if (known) show(known);
+  else {
+    box.append(el("span", "launcher-initial", initialOf(item.label)));
+    if (known === undefined) loadIcon(item.id).then(show);
+  }
+  return box;
+}
+
 function readPins() {
   try {
     const data = JSON.parse(localStorage.getItem(PIN_KEY) || "[]");
@@ -127,7 +178,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
   let catalogRequest, activeRequest, statusOwner, viewRevision = 0;
   let composing = false, shortcutComposing = false, hoverTimer, dockTimer, scanTimer, scanning;
   let previous, pointerFocus, pointerInside = false, edgeInside = false, session = 0;
-  let recent = [], recentLoading = false, drawingDock = false;
+  let recent = [], recentLoading = false, recentLoaded = false, drawingDock = false, catalogText = "";
   let formState, removeTimer, removeArmed = false, listVersion = "";
 
   function announce(text, error = false, owner) {
@@ -199,20 +250,35 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     setDock(false);
   }
 
+  function refreshRecent(revision) {
+    return loadRecent().then(entries => {
+      if (revision !== viewRevision) return;
+      const changed = !recentLoaded || JSON.stringify(entries) !== JSON.stringify(recent);
+      recent = entries;
+      recentLoaded = true;
+      if (changed && dock.dataset.open === "true") drawDock();
+    }).catch(() => {}).finally(() => {
+      if (revision !== viewRevision || !recentLoading) return;
+      recentLoading = false;
+      if (dock.dataset.open === "true") drawDock();
+    });
+  }
+
+  // The lists are fetched at start and kept in memory; opening paints them in the same frame and refreshes behind.
+  function warm() {
+    loadCatalog({ silent: true });
+    recentLoading = !recentLoaded;
+    refreshRecent(viewRevision);
+  }
+
   function showDock() {
     if (dock.dataset.open === "true" || document.querySelector(OVERLAY)) return;
     const revision = viewRevision;
-    recent = [];
-    recentLoading = true;
+    recentLoading = !recentLoaded;
+    drawDock();
     setDock(true);
-    loadCatalog();
-    loadRecent().then(entries => {
-      if (revision === viewRevision && dock.dataset.open === "true") recent = entries;
-    }).catch(() => {}).finally(() => {
-      if (revision !== viewRevision || dock.dataset.open !== "true") return;
-      recentLoading = false;
-      drawDock();
-    });
+    loadCatalog({ silent: catalogState === "ready" });
+    refreshRecent(revision);
   }
 
   function drawDock() {
@@ -221,7 +287,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     const buttons = visiblePins.map(id => items.find(item => item.id === id)).filter(Boolean).map(item => {
       const button = action(item.label, "launcher-dock-item", event => activate(item, event));
       button.dataset.launcherId = item.id;
-      button.prepend(icon(item.kind === "link" ? "launcher-link" : "launcher-app"));
+      button.prepend(shortcutIcon(item));
       button.title = item.ready ? item.label : item.label + " · 실행할 수 없음";
       button.setAttribute("aria-disabled", String(!item.ready));
       return button;
@@ -332,7 +398,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
       const copy = el("span", "launcher-result-copy");
       copy.append(el("strong", "", item.label), el("small", "", item.url?.host || TYPES[item.kind]));
       const marker = !item.ready ? "사용 불가" : pins.includes(item.id) ? "고정" : "";
-      row.append(icon(item.kind === "link" ? "launcher-link" : "launcher-app"), copy, el("span", "launcher-result-marker", marker));
+      row.append(shortcutIcon(item), copy, el("span", "launcher-result-marker", marker));
       return row;
     });
     list.replaceChildren(...rows);
@@ -346,6 +412,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
   }
 
   function setCatalog({ items: listed, invalid: count, version }) {
+    if ((version || "") !== listVersion) forgetIcons();
     listVersion = version || "";
     const available = listed.map(item => ({
       ...item, url: item.kind === "link" ? linkURL(item.url) : null,
@@ -369,20 +436,27 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     }
   }
 
-  async function loadCatalog() {
+  async function loadCatalog({ silent = false } = {}) {
     catalogRequest?.abort();
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]);
     catalogRequest = controller;
-    catalogState = "loading";
-    items = [];
-    renderCatalog();
+    if (!silent || catalogState !== "ready") {
+      catalogState = "loading";
+      items = [];
+      renderCatalog();
+    }
     try {
       const data = await request("", { signal });
       if (controller.signal.aborted || catalogRequest !== controller) return;
+      const text = JSON.stringify(data);
+      const unchanged = silent && catalogState === "ready" && text === catalogText;
+      catalogText = text;
       setCatalog(data);
+      if (unchanged) return;
     } catch {
       if (controller.signal.aborted || catalogRequest !== controller) return;
+      if (silent && catalogState === "ready") return; // keep showing the last good list
       catalogState = "failed";
     }
     renderCatalog();
@@ -560,7 +634,17 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
         : await write("PATCH", "/" + encodeURIComponent(state.id), body, listVersion);
       hideForm(false);
       await reloadAndSelect(saved.id);
-      announce(state.mode === "add" ? "바로가기를 추가했어요." : "바로가기를 수정했어요.");
+      let text = state.mode === "add" ? "바로가기를 추가했어요." : "바로가기를 수정했어요.";
+      let full = false;
+      if (state.mode === "add" && items.some(item => item.id === saved.id)) {
+        if (pins.length < PIN_LIMIT) {
+          if (syncPins([...pins, saved.id])) { text += " 도크에 고정했어요."; drawResults(true); }
+        } else {
+          full = true;
+          text += " 도크가 가득 찼어요, 하나를 빼세요.";
+        }
+      }
+      announce(text, full);
       input.focus({ preventScroll: true });
     } catch (error) {
       if (formState !== state) return;
@@ -577,6 +661,25 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     } finally {
       formSave.disabled = false;
       formEnable.disabled = false;
+    }
+  }
+
+  async function browseExe() {
+    const browse = byId("f-browse");
+    if (!formState || browse.disabled) return;
+    const state = formState;
+    browse.disabled = true;
+    formStatus.classList.remove("is-error");
+    formStatus.textContent = "파일 선택 창을 열었어요. 창이 안 보이면 작업 표시줄을 확인해 주세요.";
+    try {
+      const result = await request("/browse");
+      if (formState !== state) return;
+      formStatus.textContent = "";
+      if (result.path) fields.exe.value = result.path;
+    } catch (error) {
+      if (formState === state) formError(error instanceof TypeError ? "파일 선택 요청에 연결하지 못했어요." : error.message);
+    } finally {
+      browse.disabled = false;
     }
   }
 
@@ -709,6 +812,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     filters.append(chip);
   }
   byId("close").addEventListener("click", () => dialog.close());
+  byId("f-browse").addEventListener("click", browseExe);
   dialog.addEventListener("keydown", event => {
     if (event.key !== "Escape" || composing || event.isComposing || event.keyCode === 229) return;
     event.preventDefault();
@@ -796,5 +900,6 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
 
   setDock(false);
   drawDock();
+  setTimeout(warm, 0);
   return open;
 }

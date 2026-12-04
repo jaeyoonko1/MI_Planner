@@ -46,7 +46,7 @@
   border-radius: 13px;
   background: var(--pop-bg);
   box-shadow: var(--shadow-pop);
-  transition: transform 130ms var(--ease), opacity 130ms var(--ease);
+  transition: transform 200ms var(--ease), opacity 200ms var(--ease);
 }
 .launcher-dock[data-open="true"] .launcher-pins {
   transform: translate(-50%, 0);
@@ -56,7 +56,7 @@
 }
 .launcher-dock-row { display: grid; gap: 4px; min-width: 0; }
 .launcher-dock-label { color: var(--muted); padding-inline: 6px; font-size: 11px; font-weight: 650; }
-.launcher-dock-controls { display: flex; gap: 5px; overflow-x: auto; }
+.launcher-dock-controls { display: flex; gap: 5px; overflow-x: auto; min-height: 38px; }
 .launcher-dock-item > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .launcher-dock-item,
 .launcher-dock-all {
@@ -291,3 +291,11 @@
   .launcher-pins { transition: none; }
   .launcher-track > div { display: none; }
 }
+
+/* V-042: shortcut icons, fixed box so the dock never reflows when an icon arrives */
+.launcher-icon { display: inline-grid; place-items: center; width: 20px; height: 20px; flex: none; border-radius: 5px; overflow: hidden; }
+.launcher-icon img { width: 20px; height: 20px; object-fit: contain; }
+.launcher-initial { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 5px; background: var(--sel-bg, var(--hover)); color: var(--cyan); font: 700 11px/1 var(--font); }
+.launcher-exe-row { display: flex; gap: 6px; align-items: stretch; }
+.launcher-exe-row input { flex: 1; min-width: 0; }
+.launcher-exe-row button { flex: none; }
