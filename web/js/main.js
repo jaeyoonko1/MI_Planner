@@ -606,6 +606,10 @@ const cycle = (target) => () => {
 };
 mountSearchPalette({
   openIssue: openInspector,
+  openJournal: (hash) => {
+    if (location.hash === hash) return route();
+    location.hash = hash;
+  },
   captureOpener: captureLauncherFocus,
   commands: [
     { title: "새 할일 페이지", detail: "Ctrl+N · Alt+N", run: newTaskPage },

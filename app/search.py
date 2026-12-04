@@ -32,11 +32,16 @@ def _pages(nodes: list[dict]) -> Iterator[dict]:
         yield from _pages(node["children"])
 
 
-def _body(vault: Vault, path: str) -> str:
+def _read_page(vault: Vault, path: str) -> dict | None:
     try:
-        return vault.read(path)["content"]
+        return vault.read(path)
     except (VaultError, FileNotFoundError, UnicodeError):
-        return ""
+        return None
+
+
+def _body(vault: Vault, path: str) -> str:
+    page = _read_page(vault, path)
+    return page["content"] if page else ""
 
 
 class _HtmlText(HTMLParser):
@@ -117,16 +122,44 @@ def _results(found: list[tuple[int, dict]], limit: int) -> list[dict]:
     return [item for _, item in found[:limit]]
 
 
-def search(vault: Vault, conn: sqlite3.Connection, query: str, limit: int) -> dict:
+def _journal_matches(page: dict, query: str) -> Iterator[tuple[tuple[int, int], dict]]:
+    path, meta = page["path"], page["meta"]
+    uid, created = meta.get("page_uid"), meta.get("created")
+    if meta.get("type") != "journal" or not (uid or created):
+        return
+    _, days = journal.parse(page["content"])
+    for day, body in days.items():
+        try:
+            when = date.fromisoformat(day)
+        except ValueError:
+            continue
+        if path != journal.month_path(day[:7]) or not body.strip():
+            continue
+        match = _match(day, "", _plain(body, "journal"), query)
+        if match:
+            score, snippet = match
+            yield (score, -when.toordinal()), {
+                "date": day, "path": path, "page_uid": uid, "created": created, "snippet": snippet,
+            }
+
+
+def search(vault: Vault, conn: sqlite3.Connection, query: str, limit: int, *, include_journal: bool = False) -> dict:
+    results: dict[str, list[dict]] = {"pages": [], "tasks": []}
+    if include_journal:
+        results["journal"] = []
     query = _key(query)
     if not query:
-        return {"pages": [], "tasks": []}
+        return results
 
     page_hits: list[tuple[int, dict]] = []
+    journal_hits: list[tuple[tuple[int, int], dict]] = []
     linked: dict[int, tuple[str, str]] = {}
     for page in _pages(vault.tree()):
         path, title, kind = page["path"], page["title"], page["type"]
-        body = _plain(_body(vault, path), kind)
+        record = _read_page(vault, path)
+        body = _plain(record["content"] if record else "", kind)
+        if include_journal and kind == "journal" and record:
+            journal_hits.extend(_journal_matches(record, query))
         if page["task_id"] is not None:
             linked[page["task_id"]] = (path, body)
         match = _match(title, path, body, query)
@@ -145,7 +178,11 @@ def search(vault: Vault, conn: sqlite3.Connection, query: str, limit: int) -> di
         if match:
             score, snippet = match
             task_hits.append((score, {"id": tid, "title": title, "path": path, "snippet": snippet}))
-    return {"pages": _results(page_hits, limit), "tasks": _results(task_hits, limit)}
+    results.update(pages=_results(page_hits, limit), tasks=_results(task_hits, limit))
+    if include_journal:
+        journal_hits.sort(key=lambda hit: hit[0])
+        results["journal"] = [item for _, item in journal_hits[:limit]]
+    return results
 
 
 def _table_cells(line: str) -> tuple[list[str], int]:

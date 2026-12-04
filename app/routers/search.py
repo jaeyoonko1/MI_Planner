@@ -14,9 +14,10 @@ def find(
     request: Request,
     q: Annotated[str, Query(max_length=250)] = "",
     limit: Annotated[int, Query(ge=1, le=60)] = 30,
+    include_journal: bool = False,
     conn=Depends(get_conn),
 ) -> dict:
-    return search.search(request.app.state.vault, conn, q, limit)
+    return search.search(request.app.state.vault, conn, q, limit, include_journal=include_journal)
 
 
 @router.get("/backlinks")

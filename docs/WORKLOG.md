@@ -1,5 +1,12 @@
 # WORKLOG
 
+## 2026-12-05 · 부서 배포 로컬 업무공간 · 일지 검색
+
+- 한 일: Ctrl+K에서 저장된 일지를 본문과 날짜로 찾고 결과를 선택해 월간 화면의 날짜로 이동한다. 기존 페이지·할일·명령 검색과 기존 일지 저장 가드를 사용한다. 같은 날짜를 고르면 기존 저장 가드를 거쳐 월간 일지의 강조를 다시 표시한다.
+- 바뀐 파일: `app/search.py`, `app/routers/search.py`, `web/js/api.js`, `web/js/search-palette.js`, `tests/test_search.py`, `docs/DESIGN.md`, `docs/SPEC.md`, `docs/DECISIONS.md`, `docs/CURRENT.md`, `docs/WORKLOG.md`. 옵션을 쓴 API 호출에만 `journal` 그룹을 추가했다. DB·설정·환경 변수·배포·CI 변경은 없다.
+- 검증: Python 3.11 표적 31건과 전체 955건 통과(기존 경고 2건). Ruff, Node 구문, `git diff --check` 통과. 임시 DB/vault와 Orca Chromium에서 Ctrl+K, 한국어 본문과 ISO 날짜 조회, 페이지·할일 결과, 명령 목록, Enter·클릭으로 평일과 토요일 이동, 합성 조합 중 Enter 억제와 조합 완료 후 조회, Esc를 확인했다. 1108px 다크 화면의 결과와 월간 일지 강조를 확인했다. 물리 한글 IME·실물 Office·공유 클립보드 시험은 미실행이다.
+- 다음: 첨부명 검색은 `app/vault.py` 파일 경로와 `app/ppt_attach.py` 메타데이터를 검토해 첨부 종류마다 원래 소유 문서로 연결한다. 오늘 기록·편집·첨부의 실제 IME/Windows 수용이 남았다. 탭·분할·복원은 `web/js/main.js`의 이동·저장 가드와 `web/js/last-view.js`의 기존 복원에 연결하며 공용 셸·통합 writer 담당이 연결을 소유한다.
+
 ## 2026-12-05 · 부서 배포 · Confluence 트리 미리보기
 
 - 한 일. 최신 `origin/main`을 기준으로 승인 루트 조회, 부분 실패, 버전·원문 링크, 가지 선택을 읽기 전용으로 구현했다.

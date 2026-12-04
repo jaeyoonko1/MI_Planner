@@ -10,7 +10,14 @@ const text = (tag, cls, value) => {
 };
 const key = value => value.trim().normalize("NFC").toLowerCase();
 
-export function mountSearchPalette({ commands, openIssue, captureOpener }) {
+function journalHash(entry) {
+  const params = new URLSearchParams({ day: entry.date });
+  if (entry.page_uid) params.set("page_uid", entry.page_uid);
+  else params.set("created", entry.created);
+  return `${pageHash(entry.path)}?${params}`;
+}
+
+export function mountSearchPalette({ commands, openIssue, openJournal, captureOpener }) {
   const trigger = document.getElementById("search-trigger");
   const modal = text("dialog", "search-palette");
   modal.id = "search-palette";
@@ -21,7 +28,7 @@ export function mountSearchPalette({ commands, openIssue, captureOpener }) {
   input.type = "search";
   input.maxLength = 250;
   input.autocomplete = "off";
-  input.placeholder = "페이지 · 할일 · 명령 검색";
+  input.placeholder = "페이지 · 할일 · 일지 · 명령 검색";
   input.setAttribute("aria-label", input.placeholder);
   input.setAttribute("role", "combobox");
   input.setAttribute("aria-haspopup", "listbox");
@@ -106,9 +113,12 @@ export function mountSearchPalette({ commands, openIssue, captureOpener }) {
     render([commandGroup], "검색 중…");
     timer = setTimeout(async () => {
       try {
-        const { pages, tasks } = await api.search(query);
+        const { pages, tasks, journal = [] } = await api.search(query, { include_journal: true });
         if (generation !== stamp || !modal.open) return;
         render([
+          ["일지", journal.map(entry => ({
+            title: entry.date, snippet: entry.snippet, detail: "월간 일지", run: () => openJournal(journalHash(entry)),
+          }))],
           ["페이지", pages.map(page => ({
             ...page, detail: page.path, run: () => { location.hash = pageHash(page.path); },
           }))],

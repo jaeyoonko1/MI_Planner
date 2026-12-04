@@ -46,6 +46,38 @@ def test_search_titles_live_bodies_and_tasks(tmp_path: Path) -> None:
         assert path.read_bytes() == contents
 
 
+def test_search_journal_returns_distinct_saved_days_and_keeps_legacy_shape(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    with TestClient(create_app(tmp_path / "db.sqlite", vault)) as client:
+        path = "일지/2026/2026-12"
+        marker = "측정 점검"
+        for day in (5, 6):
+            response = client.put(f"/api/journal/2026-12/{day}", json={"content": f"시작 **{marker}**"})
+            assert response.status_code == 200
+
+        month = vault / path / "index.md"
+        before = month.read_text(encoding="utf-8") + (
+            f"\n## 2026-12-32\n{marker}\n\n## 2026-11-30\n{marker}\n"
+        )
+        month.write_text(before, encoding="utf-8")
+        meta = client.get("/api/pages", params={"path": path}).json()["meta"]
+
+        def find(query: str, limit: int = 30) -> dict:
+            response = client.get("/api/search", params={"q": query, "include_journal": True, "limit": limit})
+            assert response.status_code == 200
+            return response.json()
+
+        hits = find(marker)["journal"]
+        assert [hit["date"] for hit in hits] == ["2026-12-06", "2026-12-05"]
+        assert all(hit["path"] == path and hit["snippet"] == f"시작 {marker}" for hit in hits)
+        assert all(hit["created"] == meta["created"] and hit["page_uid"] == meta.get("page_uid") for hit in hits)
+        assert find(marker, limit=1)["journal"] == hits[:1]
+        assert [hit["date"] for hit in find("2026-12-05")["journal"]][:1] == ["2026-12-05"]
+        assert find(" ") == {"pages": [], "tasks": [], "journal": []}
+        assert set(client.get("/api/search", params={"q": marker}).json()) == {"pages", "tasks"}
+        assert month.read_text(encoding="utf-8") == before
+
+
 def test_backlinks_resolve_title_or_full_path_and_skip_literal_examples(tmp_path: Path) -> None:
     with TestClient(create_app(tmp_path / "db.sqlite", tmp_path / "vault")) as client:
         group = _page(client, "문서")

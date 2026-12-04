@@ -22,7 +22,7 @@ const q = (path) => `?path=${encodeURIComponent(path)}`;
 
 export const api = {
   skills: () => request("GET", "/api/skills").then((d) => d.skills),
-  search: (q) => request("GET", "/api/search?" + new URLSearchParams({ q })),
+  search: (q, filters) => request("GET", "/api/search?" + new URLSearchParams({ q, ...filters })),
   treeBlockers: () => request("GET", "/api/pages/tree-blockers").then((d) => d.blocked),
   renameImpact: (path, title) => request("GET", "/api/pages/rename-impact" + q(path) + "&title=" + encodeURIComponent(title)),
   references: (path, uid, source, signal) => {
