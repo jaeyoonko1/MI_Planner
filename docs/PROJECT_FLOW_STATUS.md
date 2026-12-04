@@ -2,9 +2,9 @@
 
 > 🔒 **이 문서는 비공개 GitHub 저장소 안에서만 볼 수 있습니다.** GitHub Pages에 공개하지 않습니다.
 
-**최종 갱신:** 2026. 12. 05. 24:45 (KST)　·　**원본 FLOW:** 2026-12-05　·　**커밋:** [d0f6f16](https://github.com/jaeyoonko1/MI_Planner/commit/d0f6f1688c64981e079ff6fc3d8cd73639fcf379)
+**최종 갱신:** 2026. 12. 05. 01:05 (KST)　·　**원본 FLOW:** 2026-12-05　·　**커밋:** [48caa62](https://github.com/jaeyoonko1/MI_Planner/commit/48caa62e174e21507f1276ed2ce29b86176eface)
 
-**최신 작업:** [V-069] 업무 구조의 마지막 확인 이후 변경 보기
+**최신 작업:** [task_0a683dc350f6] 페이지에서 이 문서를 쓰는 곳
 
 ## 전체 진행률
 
