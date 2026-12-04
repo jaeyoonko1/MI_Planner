@@ -3,7 +3,7 @@ import { isBlankHash, mayTakeFocus, pagePath, rememberable, saveLastView, startT
 
 const store = (seed = {}) => {
   const data = { ...seed };
-  return { data, getItem: k => data[k] ?? null, setItem: (k, v) => { data[k] = v; } };
+  return { data, getItem: k => data[k] ?? null, setItem: (k, v) => { data[k] = v; }, removeItem: k => { delete data[k]; } };
 };
 const tree = [{ path: "노트", children: [{ path: "노트/하나", children: [] }] }];
 const has = path => treeHas(tree, path);
@@ -22,8 +22,8 @@ for (const bad of ["#/", "", "#/unknown", "javascript:alert(1)", "#/page/", "#//
 }
 
 assert.equal(pagePath("#/page/a%20b/c"), "a b/c");
-assert.equal(pagePath("#/page/%E0%A4%A"), null);
-assert.equal(pagePath("#/today"), null);
+assert.equal(pagePath("#/page/%E0%A4%A"), null, "a page address that does not decode");
+assert.equal(pagePath("#/today"), undefined, "not a page address");
 
 // Starting with an address already typed keeps it.
 assert.equal(startTarget(store({ "mi.lastView": "#/todos" }), "#/todos", has), null);
@@ -35,6 +35,13 @@ assert.equal(startTarget(store({ "mi.lastView": "#/todos" }), "#/", has), "#/tod
 assert.equal(startTarget(store({ "mi.lastView": "#/page/노트/하나" }), "", has), "#/page/노트/하나");
 assert.equal(startTarget(store({ "mi.lastView": "#/page/노트/사라짐" }), "", has), "#/today", "a removed page falls back to today");
 assert.equal(startTarget(store({ "mi.lastView": "<script>" }), "", has), "#/today");
+const broken = store({ "mi.lastView": "#/page/%E0%A4%A" });
+assert.equal(startTarget(broken, "", has), "#/today", "an undecodable saved page falls back to today");
+assert.equal("mi.lastView" in broken.data, false, "and the bad value is forgotten");
+const gone = store({ "mi.lastView": "#/page/노트/사라짐" });
+assert.equal(startTarget(gone, "", has), "#/today");
+assert.equal("mi.lastView" in gone.data, false, "a removed page is forgotten too");
+assert.equal(startTarget({ getItem: () => "#/page/%E0%A4%A", removeItem() { throw new Error("denied"); } }, "", has), "#/today", "even when storage refuses removal");
 assert.equal(startTarget({ getItem() { throw new Error("denied"); } }, "", has), "#/today");
 
 const s = store();

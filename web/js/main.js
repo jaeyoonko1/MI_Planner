@@ -538,13 +538,30 @@ window.addEventListener("hashchange", (event) => {
   if (new URL(event.newURL).hash === location.hash) route();
 });
 
-// First screen: the one last used (today when there is none), with the caret at the end of its editor.
-function focusEditorOnStart() {
+// First screen: the one last used (today when there is none). The caret goes to the end of its editor once, after the
+// screen has finished rendering, and only when nothing else holds the focus.
+function lastTextPosition(editor) {
+  const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT, {
+    acceptNode: (node) => node.parentElement?.closest('[contenteditable="false"]') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+  });
+  let last = null;
+  while (walker.nextNode()) last = walker.currentNode;
+  return last;
+}
+
+function focusEditorOnStart(shown) {
+  if (!mayTakeFocus(document)) return;
+  if (typeof shown?.edit === "function") { // the line editor places its own caret
+    shown.edit();
+    return;
+  }
   const editor = viewEl.querySelector('[contenteditable="true"]');
-  if (!editor || !mayTakeFocus(document)) return;
+  if (!editor) return;
   editor.focus({ preventScroll: true });
+  const text = lastTextPosition(editor);
   const range = document.createRange();
-  range.selectNodeContents(editor);
+  if (text) range.setStart(text, text.length);
+  else range.selectNodeContents(editor);
   range.collapse(false);
   const selection = getSelection();
   selection.removeAllRanges();

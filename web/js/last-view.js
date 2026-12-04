@@ -29,9 +29,10 @@ export function saveLastView(storage, hash) {
 
 export const isBlankHash = hash => hash === "" || hash === "#" || hash === "#/";
 
+// undefined: not a page address. null: a page address that does not decode. Otherwise the page path.
 export function pagePath(hash) {
   const match = hash.match(PAGE);
-  if (!match) return null;
+  if (!match) return undefined;
   try {
     return match[1].split("/").map(decodeURIComponent).join("/");
   } catch {
@@ -50,7 +51,18 @@ export function startTarget(storage, hash, hasPage) {
   }
   if (!saved) return TODAY;
   const path = pagePath(saved);
-  return path === null || hasPage(path) ? saved : TODAY;
+  if (path === undefined) return saved;
+  if (path !== null && hasPage(path)) return saved;
+  forget(storage); // an undecodable or removed page address is not kept
+  return TODAY;
+}
+
+function forget(storage) {
+  try {
+    storage.removeItem(KEY);
+  } catch {
+    // Nothing more to do when storage is unavailable.
+  }
 }
 
 export function treeHas(nodes, path) {
