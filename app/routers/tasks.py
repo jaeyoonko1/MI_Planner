@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from contextlib import ExitStack, nullcontext
+from hashlib import sha256
+from pathlib import Path
 from typing import Iterator, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -76,6 +78,19 @@ def _csv(value: str | None) -> list[str]:
     return [v.strip() for v in value.split(",") if v.strip()] if value else []
 
 
+def _review_source(db_path: Path, conn) -> str:
+    path = db_path.resolve()
+    stat = path.stat()
+    initial = conn.execute(
+        "SELECT applied_at FROM schema_migrations ORDER BY name LIMIT 1"
+    ).fetchone()
+    # The file identity survives writes and restarts. Migration provenance also
+    # distinguishes independently created databases copied over the same file.
+    birth = getattr(stat, "st_birthtime_ns", stat.st_ctime_ns if path.drive else 0)
+    identity = (str(path), stat.st_dev, stat.st_ino, birth, initial["applied_at"])
+    return sha256(repr(identity).encode()).hexdigest()
+
+
 @router.get("")
 def list_todos(
     request: Request,
@@ -99,6 +114,7 @@ def list_todos(
     unplanned: bool = False,
     marked: bool = False,
     open_only: bool = False,
+    review_source: bool = False,
 ) -> dict:
     try:
         prios = [int(p) for p in _csv(priority)]
@@ -119,7 +135,10 @@ def list_todos(
         ids=id_list, planned_from=planned_from, planned_to=planned_to, due_from=due_from,
         due_to=due_to, unplanned=unplanned, marked=marked, open_only=open_only,
     )
-    return {"items": items, "requesters": repo.requesters(conn)}
+    result = {"items": items, "requesters": repo.requesters(conn)}
+    if review_source:
+        result["review_source"] = _review_source(request.app.state.db_path, conn)
+    return result
 
 
 def _require_page(vault, page_path: str | None) -> None:

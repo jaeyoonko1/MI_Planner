@@ -31,6 +31,26 @@ def test_create_defaults_and_get(client) -> None:
     assert client.get(f"/api/todos/{t['id']}").json()["requester"] == "홍길동"
 
 
+def test_structure_review_source_survives_edits_and_distinguishes_replaced_db(tmp_path) -> None:
+    db_path = tmp_path / "review.db"
+    vault = tmp_path / "vault"
+    endpoint = "/api/todos?review_source=true"
+    with TestClient(create_app(db_path, vault)) as c:
+        source = c.get(endpoint).json()["review_source"]
+        assert len(source) == 64
+        task = add(c, title="합성 이슈")
+        c.patch(f"/api/todos/{task['id']}", json={"status": "done"})
+        snapshot = c.get(endpoint).json()
+        assert snapshot["review_source"] == source
+        assert snapshot["items"][0]["issue_uid"] == task["issue_uid"]
+        assert "review_source" not in c.get("/api/todos").json()
+    with TestClient(create_app(db_path, vault)) as c:
+        assert c.get(endpoint).json()["review_source"] == source
+    db_path.rename(tmp_path / "previous.db")
+    with TestClient(create_app(db_path, vault)) as c:
+        assert c.get(endpoint).json()["review_source"] != source
+
+
 def test_validation_errors_use_error_key(client) -> None:
     for body in ({"title": " "}, {"title": "x", "status": "nope"}, {"title": "x", "priority": 9},
                  {"title": "x", "due_date": "2026/11/01"}):

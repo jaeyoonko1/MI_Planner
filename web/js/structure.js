@@ -16,6 +16,7 @@ import { buildFieldTree, buildFreeTree, buildIssueTree, flatten, hasKids, isInsi
 import { VALUE_MODES, openDeleteSheet } from "./structdelete.js";
 import { levelGlyph, openAddIssueSheet, openLevelSheet, openParentSheet } from "./structissue.js";
 import { openAddGroupSheet, openMoveSheet } from "./structmove.js";
+import { checkpoint, readCheckpoint, reviewChanges, reviewKey, reviewProjection } from "./structreview.js";
 import { click as selClick, deleteItems, isTypingTarget, moveTo, neighbourAfterRemoval, prune, selectAll, selectionAfterBranchClear, single, toggleActive } from "./structselect.js";
 import { createUndoStack } from "./structundo.js";
 import { toast } from "./toast.js";
@@ -52,7 +53,11 @@ async function renderTree(container, initialView, reloadScreen) {
   let tasksById = new Map(), levelsById = new Map();
   let branchId = null, branch = null;
   const branchFolds = new Set();
-  const folds = () => branch ? branchFolds : folded;
+  const reviewFolds = new Set();
+  let reviewOrigin = null, review = null, baseline = null, source = "";
+  let reviewBusy = false, reviewLoading = null, reviewError = "";
+  let listRequest = 0;
+  const folds = () => reviewOrigin ? reviewFolds : branch ? branchFolds : folded;
   let dragging = null;
   let hideFieldsHint = localStorage.getItem("mi.structure.fieldsHint") === "off";
   let picked = new Set(); // every selected row id; `selected` is the active one (keyboard focus, single-row tools)
@@ -70,9 +75,35 @@ async function renderTree(container, initialView, reloadScreen) {
   const levelByKey = () => Object.fromEntries([...view.levels, ...view.available].map((l) => [l.key, l]));
   const productKey = () => Object.values(fields).find((f) => f.key === "product" || f.label === "제품")?.key ?? null;
 
+  function loadBaseline() {
+    try {
+      baseline = source ? readCheckpoint(localStorage.getItem(reviewKey(source))) : null;
+    } catch {
+      baseline = null;
+    }
+  }
+  async function fetchTaskList() {
+    const request = ++listRequest;
+    const list = await api.todos({ review_source: issues_() });
+    if (request !== listRequest) return false;
+    const nextSource = list.review_source ?? "";
+    if (source && nextSource && source !== nextSource) {
+      branchId = null;
+      branchFolds.clear();
+      folded.clear();
+      adopt(single(""));
+      dismissDetail();
+      if (reviewOrigin) reviewOrigin = { selection: cur(), branchId: null, scroll: 0, pageScroll: 0, detail: false };
+    }
+    if (source !== nextSource) {
+      source = nextSource;
+      loadBaseline();
+    }
+    tasks = list.items;
+    return true;
+  }
   async function fetchAll() {
-    const [t, f] = await Promise.all([api.todos({}), api.todoFields()]);
-    tasks = t.items;
+    const [, f] = await Promise.all([fetchTaskList(), api.todoFields()]);
     fields = Object.fromEntries(f.map((x) => [x.key, x]));
     free = free_() ? await api.structureFree() : null;
   }
@@ -82,13 +113,17 @@ async function renderTree(container, initialView, reloadScreen) {
     index = new Map(flatten(tree).map((n) => [n.id, n]));
     tasksById = new Map(tasks.map((t) => [t.id, t]));
     levelsById = new Map(ilevels().map((l) => [l.id, l]));
-    const branchNode = issues_() && branchId != null ? index.get(`i${branchId}`) : null;
+    const branchNode = issues_() && !reviewOrigin && branchId != null ? index.get(`i${branchId}`) : null;
     branch = branchNode ? issueBranch(branchNode) : null;
-    if (!branch) branchId = null;
+    if (!branch && !reviewOrigin) branchId = null;
+    if (reviewOrigin) {
+      const changes = reviewChanges(tasks, baseline);
+      review = { ...reviewProjection(index, changes), changes };
+    } else review = null;
     adopt(prune(cur(), new Set(index.keys())));
   }
   const issueLabel = (t) => issuePathLabel(t, levelsById.get(t.level_id));
-  const canFold = (n) => hasKids(n) && !branch?.context.has(n.id);
+  const canFold = (n) => hasKids(n) && !review && !branch?.context.has(n.id);
   const cur = () => ({ ids: picked, anchor, active: selected });
   const adopt = (sel) => { picked = sel.ids; anchor = sel.anchor; selected = sel.active; };
 
@@ -99,6 +134,7 @@ async function renderTree(container, initialView, reloadScreen) {
   live.setAttribute("role", "status");
   live.setAttribute("aria-live", "polite");
   const panel = el("section", "panel sview");
+  const pageScroller = container.closest("#view");
   const head = el("div", "shead");
   const rows = el("div", "srows");
   rows.setAttribute("role", "treegrid");
@@ -123,6 +159,8 @@ async function renderTree(container, initialView, reloadScreen) {
     view = await api.saveStructureView({ mode, levels, styles: saveStyles() });
     dismissDetail();
     folded = new Set();
+    reviewOrigin = null;
+    reviewError = "";
     branchId = null;
     branchFolds.clear();
     adopt(single(""));
@@ -252,6 +290,13 @@ async function renderTree(container, initialView, reloadScreen) {
   const bDelete = iconBtn("trash", "삭제", "삭제");
   const bUndo = iconBtn("undo", "되돌리기", "되돌리기");
   const bBranch = iconBtn("search", "선택한 이슈 아래만 보기", "하위 이슈만");
+  const bReview = iconBtn("clock", "마지막 확인 이후 바뀐 이슈만 보기", "변경만 보기");
+  const bCheckpoint = iconBtn("check", "전체 이슈의 확인 기준 저장", "여기까지 확인");
+  bCheckpoint.classList.add("review-confirm");
+  const reviewSummary = el("span", "review-summary");
+  reviewSummary.setAttribute("role", "status");
+  const reviewBar = el("div", "review-filter");
+  reviewBar.append(reviewSummary, bCheckpoint);
   const clearBranch = iconBtn("x", "하위 이슈 필터 해제", "필터 해제");
   const branchLabel = el("span", "branch-path");
   const branchBar = el("div", "branch-filter");
@@ -259,7 +304,9 @@ async function renderTree(container, initialView, reloadScreen) {
   bDelete.classList.add("danger");
   const info = el("small", "sinfo");
   const selectionRule = el("span", "vr");  // only drawn while the selection-based buttons are
-  toolbar.append(bExpand, bCollapse, bBranch, el("span", "vr"), bAddIssue, bAdd, bCopy, bMove, bOpen, selectionRule, bDelete, bUndo, el("span", "grow"), live);
+  toolbar.append(bExpand, bCollapse, bBranch, bReview, el("span", "vr"), bAddIssue, bAdd, bCopy, bMove, bOpen, selectionRule, bDelete, bUndo, el("span", "grow"), live);
+  bReview.addEventListener("click", toggleReview);
+  bCheckpoint.addEventListener("click", confirmReview);
   bAddIssue.addEventListener("click", () => addIssue());
   bExpand.addEventListener("click", () => { folds().clear(); draw(); });
   bCollapse.addEventListener("click", () => {
@@ -273,6 +320,76 @@ async function renderTree(container, initialView, reloadScreen) {
     if (picked.size === 1 && node?.task) showBranch(branchId === node.task.id ? null : node);
   });
   clearBranch.addEventListener("click", () => showBranch(null));
+  async function toggleReview() {
+    if (reviewOrigin) { leaveReview(); return; }
+    const origin = { selection: cur(), branchId, scroll: rows.scrollTop, pageScroll: pageScroller?.scrollTop ?? 0, detail };
+    reviewOrigin = reviewLoading = origin;
+    reviewFolds.clear();
+    reviewError = "";
+    dismissDetail();
+    draw();
+    rows.scrollTop = 0;
+    try {
+      await refreshTasks();
+    } catch {
+      if (reviewOrigin === origin) reviewError = "전체 이슈를 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요.";
+    } finally {
+      if (reviewLoading === origin) reviewLoading = null;
+      if (rows.isConnected) syncTools();
+    }
+  }
+  function leaveReview({ focus = true } = {}) {
+    const saved = reviewOrigin;
+    if (!saved) return;
+    reviewOrigin = null;
+    reviewError = "";
+    branchId = saved.branchId;
+    adopt(saved.selection);
+    dismissDetail();
+    draw();
+    if (saved.detail && picked.size) inspectSelection();
+    if (focus) (rowEls.get(selected) ?? bReview).focus({ preventScroll: true });
+    rows.scrollTop = saved.scroll;
+    pageScroller?.scrollTo({ top: saved.pageScroll, behavior: "instant" });
+  }
+  async function confirmReview() {
+    if (reviewBusy || reviewLoading === reviewOrigin || !reviewOrigin) return;
+    const origin = reviewOrigin;
+    const shownSource = source;
+    const shown = JSON.stringify(checkpoint(tasks));
+    reviewBusy = true;
+    reviewError = "";
+    syncTools();
+    try {
+      const current = await fetchTaskList();
+      if (!rows.isConnected || reviewOrigin !== origin) {
+        if (rows.isConnected && reviewOrigin) draw();
+        return;
+      }
+      if (!current || source !== shownSource || shown !== JSON.stringify(checkpoint(tasks))) {
+        reviewError = "목록이 바뀌었어요. 바뀐 내용을 확인한 뒤 다시 눌러 주세요.";
+        draw();
+        return;
+      }
+      if (!source || !readCheckpoint(shown)) throw new Error("이슈 식별 정보를 읽을 수 없어요.");
+      localStorage.setItem(reviewKey(source), shown);
+      baseline = readCheckpoint(shown);
+      draw();
+      bReview.focus({ preventScroll: true });
+      say("여기까지 확인한 내용을 이 브라우저에 저장했어요.");
+    } catch (e) {
+      if (reviewOrigin === origin) reviewError = `확인 기준을 저장하지 못했어요. ${e.message}`;
+    } finally {
+      reviewBusy = false;
+      if (rows.isConnected) syncTools();
+    }
+  }
+  function onReviewStorage(e) {
+    if (!rows.isConnected) { detachKeys?.(); return; }
+    if (!source || (e.key !== null && e.key !== reviewKey(source))) return;
+    loadBaseline();
+    if (reviewOrigin) draw();
+  }
   function showBranch(node) {
     const fallbackIds = [];
     if (!node) {
@@ -373,6 +490,7 @@ async function renderTree(container, initialView, reloadScreen) {
     focusRow: () => focusRow(selected || [...rowEls.keys()][0]),
     onClose: () => { detail = false; card = ""; clearTimeout(inspectTimer); },
     openRelated(id) {
+      if (review && !review.ids.has(`i${id}`)) leaveReview({ focus: false });
       if (branch && !branch.ids.has(`i${id}`)) {
         branchId = null;
         branchFolds.clear();
@@ -460,7 +578,7 @@ async function renderTree(container, initialView, reloadScreen) {
     const selection = picked.size > 0 || Boolean(n);
     for (const button of [bCopy, bMove, bOpen, bDelete]) button.hidden = !selection;
     selectionRule.hidden = !selection;
-    bBranch.hidden = !issues_() || !selection;
+    bBranch.hidden = !issues_() || !selection || Boolean(review);
     bUndo.hidden = !last;
     bBranch.disabled = !n;
     bBranch.setAttribute("aria-pressed", String(Boolean(branch && n === branch.node)));
@@ -472,9 +590,23 @@ async function renderTree(container, initialView, reloadScreen) {
       branchLabel.textContent = `하위 이슈 필터 · ${path.join(" › ")}`;
       branchLabel.title = branchLabel.textContent;
     }
+    bReview.hidden = !issues_();
+    bReview.setAttribute("aria-pressed", String(Boolean(review)));
+    panel.classList.toggle("reviewing", Boolean(review));
+    reviewBar.hidden = !review;
+    if (review) {
+      const count = review.changes.size;
+      const summary = !baseline ? "아직 확인 기준이 없어요. 여기까지 확인하면 지금의 전체 이슈가 기준이 돼요."
+        : count ? `마지막 확인 이후 ${count}개 변경 · 새 이슈, 상태, 납기`
+          : "마지막 확인 이후 바뀐 이슈가 없어요.";
+      const pending = reviewBusy || reviewLoading === reviewOrigin;
+      const message = reviewError || (pending ? "전체 이슈를 확인하는 중이에요…" : summary);
+      if (reviewSummary.textContent !== message) reviewSummary.textContent = message;
+      bCheckpoint.disabled = pending || (!!baseline && !count && !reviewError);
+    }
     const relevant = branch ? [...branch.ids].map((id) => index.get(id)) : [...index.values()];
     const groups = relevant.filter(hasKids).length;
-    info.textContent = branch ? `하위 이슈 ${branch.node.items.length}개`
+    info.textContent = review ? `변경 이슈 ${review.changes.size}개` : branch ? `하위 이슈 ${branch.node.items.length}개`
       : issues_() ? `${tasks.length}개 이슈 · 하위가 있는 이슈 ${groups}개` : `${tasks.length}개 이슈 · ${groups}개 그룹`;
     if (!foot.contains(info)) foot.prepend(info);
     const foldable = relevant.filter(canFold);
@@ -486,7 +618,7 @@ async function renderTree(container, initialView, reloadScreen) {
   const pk = () => productKey();
   function drawHead() {
     const product = issues_() ? (pk() ? "상위 경로 / 제품 분류" : "상위 경로") : pk() ? "제품" : "";
-    head.replaceChildren(el("span", "", "계층 / 이슈"), el("span", "", "상태 · 완료"), ...(product ? [el("span", "h-prod", product)] : []), el("span", "", "요청자"), el("span", "", "납기"));
+    head.replaceChildren(el("span", "", "계층 / 이슈"), el("span", "", "상태 · 완료"), ...(product ? [el("span", "h-prod", product)] : []), el("span", "h-requester", "요청자"), el("span", "", "납기"));
     panel.classList.toggle("noprod", !product);
     panel.classList.toggle("issue-hierarchy", issues_());
   }
@@ -529,6 +661,7 @@ async function renderTree(container, initialView, reloadScreen) {
 
   function issueRow(n) {
     const t = n.task;
+    const delta = review?.changes.get(n.id);
     const kids = issues_() && n.children?.length > 0;
     const head = issues_() && (kids || n.level?.rank > 0);
     const r = el("div", "srow issue" + (t.status === "done" ? " done" : "") + (head ? " head" : ""));
@@ -539,13 +672,16 @@ async function renderTree(container, initialView, reloadScreen) {
     title.dataset.act = "title";
     if (issues_()) title.title = t.title;
     first.append(title);
-    if (level) first.append(el("small", "lvname", level.label));
+    if (delta?.added) first.append(el("span", "review-tag", "새 이슈"));
+    else if (review && !delta) first.append(el("span", "review-tag context", "상위 경로"));
+    else if (level) first.append(el("small", "lvname", level.label));
     if (n.outOfOrder) first.append(el("small", "lvname", "⤴ 역순"));
     if (free_()) first.append(gripCell());
     const st = el("span", "c-st");
-    st.append(el("span", `pill st-${t.status}`, STATUS[t.status] ?? t.status));
+    if (delta?.status) st.append(deltaCell(delta.status, (v) => STATUS[v] ?? v));
+    else st.append(el("span", `pill st-${t.status}`, STATUS[t.status] ?? t.status));
     if (kids) {
-      st.append(el("span", "cnt sub", `${n.done}/${n.items.length}`));
+      if (!delta?.status) st.append(el("span", "cnt sub", `${n.done}/${n.items.length}`));
       st.title = `하위 이슈 완료 ${n.done} / 전체 ${n.items.length}`;
       r.setAttribute("aria-expanded", String(!canFold(n) || !folds().has(n.id)));
     }
@@ -570,28 +706,36 @@ async function renderTree(container, initialView, reloadScreen) {
       cell.title = `상위 경로 · ${labels.join(" › ") || "최상위"}${product ? `\n저장 분류 · ${product}` : ""}`;
       cells.push(cell);
     } else if (pk()) cells.push(el("span", "c-tx c-prod", product || "—"));
-    cells.push(el("span", "c-tx", t.requester ? `@${t.requester}` : "—"));
+    cells.push(el("span", "c-tx c-requester", t.requester ? `@${t.requester}` : "—"));
     const due = el("span", "c-due");
     const di = dueInfo(t.due_date, t.status === "done");
-    due.append(di ? el("span", `pill ${di.level}`, t.due_date && di.level === "none" ? fmtMD(t.due_date) : di.text) : el("span", "c-tx", "—"));
+    if (delta?.due) due.append(deltaCell(delta.due, (v) => v ?? "없음"));
+    else due.append(di ? el("span", `pill ${di.level}`, t.due_date && di.level === "none" ? fmtMD(t.due_date) : di.text) : el("span", "c-tx", "—"));
     cells.push(due);
     r.append(...cells);
     return r;
   }
 
+  function deltaCell([before, after], label) {
+    const change = el("span", "review-delta");
+    change.append(el("span", "previous", label(before)), el("strong", "current", `→ ${label(after)}`));
+    return change;
+  }
+
   function draw(branchFallbackIds = null) {
     const prevFocus = rows.contains(document.activeElement) ? document.activeElement.closest(".srow")?.dataset.id : null;
+    const scroll = rows.scrollTop;
     drawBar();
     drawFieldHint();
     drawHead();
     rebuild();
     rows.replaceChildren();
     rowEls = new Map();
-    const vis = visibleRows(tree, folds(), branch);
+    const vis = visibleRows(tree, folds(), review ?? branch);
     const visibleIds = vis.map(({ node }) => node.id);
     adopt(branchFallbackIds ? selectionAfterBranchClear(cur(), visibleIds, branchFallbackIds)
       : prune(cur(), new Set(visibleIds))); // a hidden row is never "selected"
-    if (!tasks.length) {
+    if (!review && !tasks.length) {
       rows.append(emptyState({
         title: "아직 이슈가 없어요", icon: "hier",
         desc: issues_() ? "에픽 같은 상위 이슈부터 만들어 보세요. 예: 프로젝트, 스터디, 업무" : "이슈를 추가하면 여기에 분류별로 모여요.",
@@ -611,6 +755,7 @@ async function renderTree(container, initialView, reloadScreen) {
         rowEls.set(n.id, r);
       });
     }
+    foot.hidden = Boolean(review) && !vis.length;
     foot.replaceChildren(
       info,
       el("span", "", issues_() ? "이슈 가운데에 놓으면 그 하위로 · 가장자리는 같은 상위로 · Alt+→ 앞 이슈 안으로 · Alt+← 바깥으로"
@@ -630,7 +775,9 @@ async function renderTree(container, initialView, reloadScreen) {
       notice.append(w);
     }
     syncTools();
+    head.hidden = Boolean(review) && !vis.length;
     head.style.paddingRight = `calc(var(--px) + ${rows.offsetWidth - rows.clientWidth}px)`;
+    if (review) rows.scrollTop = scroll;
     if (prevFocus && rowEls.has(prevFocus)) rowEls.get(prevFocus).focus({ preventScroll: true });
     else if (prevFocus) inspectorContext.focusRow();
     if (detail && (!selected || (branchFallbackIds && !picked.size))) dismissDetail();
@@ -652,6 +799,9 @@ async function renderTree(container, initialView, reloadScreen) {
   }
 
   function reveal(id) {
+    if (review && !review.ids.has(id) && !reviewChanges(tasks, baseline).has(id)) {
+      leaveReview({ focus: false });
+    }
     let n = index.get(id);
     if (!n) return;
     for (let p = n.parent; p; p = p.parent) folds().delete(p.id);
@@ -751,9 +901,7 @@ async function renderTree(container, initialView, reloadScreen) {
   }
 
   async function refreshTasks(silent = false) {
-    const t = await api.todos({});
-    tasks = t.items;
-    if (!silent) { rebuild(); draw(); }
+    if (await fetchTaskList() && !silent && rows.isConnected) draw();
   }
   activeRefresh = async (all = false) => {
     try {
@@ -1034,7 +1182,12 @@ async function renderTree(container, initialView, reloadScreen) {
     else if (e.metaKey && e.key === "Backspace" && inList) { e.preventDefault(); requestDelete(); }
   }
   document.addEventListener("keydown", onDocKey);
-  detachKeys = () => { document.removeEventListener("keydown", onDocKey); detachKeys = null; };
+  window.addEventListener("storage", onReviewStorage);
+  detachKeys = () => {
+    document.removeEventListener("keydown", onDocKey);
+    window.removeEventListener("storage", onReviewStorage);
+    detachKeys = null;
+  };
 
   // ---- events (delegated) --------------------------------------------------------------
   const rowOf = (e) => e.target.closest?.(".srow");
@@ -1155,7 +1308,7 @@ async function renderTree(container, initialView, reloadScreen) {
       [
         !many ? { label: "상세 열기", icon: "open", keys: "Enter", run: () => inspectSelection(true) } : null,
         !many && canFold(n) ? { label: folds().has(n.id) ? "펼치기" : "접기", icon: "chev", keys: folds().has(n.id) ? "→" : "←", run: () => toggleFold(n.id) } : null,
-        !many && issues_() ? { label: branchId === n.task.id ? "하위 이슈 필터 해제" : "하위 이슈만 보기", icon: "search", run: () => showBranch(branchId === n.task.id ? null : n) } : null,
+        !many && issues_() && !review ? { label: branchId === n.task.id ? "하위 이슈 필터 해제" : "하위 이슈만 보기", icon: "search", run: () => showBranch(branchId === n.task.id ? null : n) } : null,
         !many && !group ? { label: "이름 변경", icon: "edit", keys: "F2", run: () => renameIssue(n, rowEls.get(n.id)) } : null,
         !many && renamable(n) ? { label: free_() ? "그룹 이름 변경" : "값 이름 변경", icon: "edit", keys: "F2", run: () => renameGroup(n, rowEls.get(n.id)) } : null,
       ],
@@ -1242,7 +1395,7 @@ async function renderTree(container, initialView, reloadScreen) {
   });
 
   await fetchAll();
-  panel.replaceChildren(toolbar, branchBar, head, rows, foot);
+  panel.replaceChildren(toolbar, branchBar, reviewBar, head, rows, foot);
   container.replaceChildren(bar, fieldHint, notice, panel);
   draw();
 }

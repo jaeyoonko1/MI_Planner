@@ -57,6 +57,32 @@
 .branch-filter[hidden] { display: none; }
 .branch-path { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 12px; }
 .branch-filter .tbtn { flex: none; }
+.review-filter {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 6px var(--px);
+  border-bottom: 1px solid var(--line);
+  background: var(--sel-bg);
+}
+.review-filter[hidden], .sview .shead[hidden], .sview .panel-foot[hidden] { display: none; }
+.review-summary { flex: 1 1 240px; color: var(--text); font-size: 12px; }
+.review-confirm { flex: none; color: var(--sel-fg); border: 1px solid var(--sel-bd); background: var(--panel); }
+.review-tag {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--sel-bg);
+  color: var(--sel-fg);
+  font-size: var(--fs-min);
+  font-weight: 650;
+  white-space: nowrap;
+}
+.review-tag.context { background: var(--panel-2); color: var(--muted); font-weight: 500; }
+.review-delta { display: grid; gap: 1px; padding: 3px 0; font-size: var(--fs-min); line-height: 1.25; }
+.review-delta .previous { color: var(--muted); }
+.review-delta .current { color: var(--sel-fg); font-weight: 650; }
 @media (max-width: 1279px) { .branch-filter .tbtn { order: -1; } }
 .slive { font-size: var(--fs-min); color: var(--warn-fg); }
 .slive:empty { display: none; }
@@ -68,12 +94,15 @@
 .shead, .srow { display: grid; grid-template-columns: var(--cols); align-items: center; gap: 8px; padding: 0 var(--px); }
 @container (max-width: 640px) { .shead, .srow { --cols: minmax(0, 1fr) 112px 88px 96px; } .sview .h-prod, .sview .c-prod { display: none; } }
 @container (max-width: 745px) {
+  .reviewing.issue-hierarchy :is(.shead, .srow) { --cols: minmax(0, 1fr) 80px 104px 64px 92px; }
   .issue-hierarchy .path-prefix { display: none; }
   .issue-hierarchy .srow .c1 { gap: 6px; padding-left: min(calc(var(--d, 0) * 16px), 64px); }
   .issue-hierarchy .srow .lvname { max-width: 64px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 }
 @container (max-width: 640px) {
   .issue-hierarchy .shead, .issue-hierarchy .srow { --cols: minmax(0, 1fr) 96px 72px 92px; }
+  .reviewing.issue-hierarchy :is(.shead, .srow) { --cols: minmax(0, 1fr) 75px 90px; }
+  .reviewing :is(.h-requester, .c-requester) { display: none; }
 }
 .shead { height: 30px; border-bottom: 1px solid var(--line); font-size: var(--fs-min); font-weight: 650; letter-spacing: .08em; color: var(--dim); background: var(--panel); }
 .issue-hierarchy .h-prod { word-break: keep-all; }

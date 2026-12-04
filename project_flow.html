@@ -54,9 +54,11 @@ const VERIFY = {
 };
 const FLOW = {
   project: "MI_Planner",
-  updated: "2026-12-04",
+  updated: "2026-12-05",
   phases: [
     { id: "V", name: "VOC (사용자 의견)", goal: "쌓인 의견을 우선순위 1→5 순으로 먼저 처리한다 (docs/VOC.md)", tasks: [
+      { id: "V-069", title: "[기능추가·우선2 추정] 업무 구조에서 마지막 확인 이후 변경만 보기", tool: "Codex", size: "M", done: true,
+        desc: "기본 꺼짐. 새 이슈·상태·납기 전후와 상위 경로 표시, 명시적 확인과 기존 트리 복귀. DB 폴더 이동·다른 경로에서 열기·파일 교체 시 새 기준이 필요하다. Claude 교차 리뷰 및 합성 검증 통과." },
       { id: "V-043", title: "[개선·우선2] 도크 파일·바로가기 아이콘", tool: "Codex", size: "L", done: false,
         desc: "지정 아이콘·Application Reference 등록과 기존 항목 일괄 갱신 검증. 항목별 추출 예외를 격리함. 실제 ClickOnce 앱 실행 미실행." },
 

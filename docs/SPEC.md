@@ -276,6 +276,7 @@ vault/
 - 화면: 목록 + **버튼 필터**(상태·우선순위·납기 임박·요청자), 인라인 편집.
 - **확정(P2-03) API** (`/api/todos`, 스키마 변경 없음):
   - `GET /api/todos` → `{items, requesters}`. 필터(모두 선택, AND): `status`·`priority`(쉼표 구분 다중), `requester`, `due_within=N`(오늘~N일 뒤 납기, done 제외), `overdue=true`(납기 지남, done 제외), `planned_date`, `eval_id`, `page_path`, `parent_task_id`, `top_level=true`, `q`(제목·메모 검색). 정렬: 납기 오름차순(없으면 뒤), 우선순위, id.
+  - V-069 변경 보기는 `GET /api/todos?review_source=true`로 전체 이슈와 불투명한 `review_source`를 조회한다. 데이터베이스의 정규화된 파일 경로·파일 식별 정보·최초 마이그레이션 시각을 해시한 값이며, 일반 조회에서는 생략된다. DB 폴더 이동·다른 경로에서 열기·DB 파일 교체로 원본 식별자가 달라지면 새 확인 기준이 필요하다. 클라이언트는 브라우저 프로필과 데이터 원본별로 이슈 번호·`issue_uid`·상태·납기만 확인 기준에 보관한다. 확인 기준은 서버에 쓰지 않는다.
   - `q`가 있으면 페이지 소유 관계로 연결된 이슈의 메모 검색에는 현재 vault 본문을 사용한다. 독립 메모는 DB 본문을 사용한다. 통합 검색과 같은 Excel 표 표시 문자열을 추출하며 목록 응답의 저장 메모와 정렬은 기존 계약을 따른다.
   - `POST /api/todos`(title 필수, 201), `GET /{id}`, `PATCH /{id}`(보낸 필드만 수정, null로 비우기 가능), `DELETE /{id}` → `{ok:true}`. 상위 할일 삭제 시 하위는 최상위로 풀림. 순환·자기 참조 거부.
   - 오류: 검증 400, 없음 404, 요청 형식 오류 422 — 모두 `{"error": "..."}`.
