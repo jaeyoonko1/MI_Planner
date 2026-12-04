@@ -2,9 +2,9 @@
 
 > 🔒 **이 문서는 비공개 GitHub 저장소 안에서만 볼 수 있습니다.** GitHub Pages에 공개하지 않습니다.
 
-**최종 갱신:** 2026. 12. 04. 22:00 (KST)　·　**원본 FLOW:** 2026-12-04　·　**커밋:** [2a65f9f](https://github.com/jaeyoonko1/MI_Planner/commit/2a65f9fb8e7df9a1da4d23ab5891925de8be9ce1)
+**최종 갱신:** 2026. 12. 04. 22:06 (KST)　·　**원본 FLOW:** 2026-12-04　·　**커밋:** [cda92c0](https://github.com/jaeyoonko1/MI_Planner/commit/cda92c0b4ea77dc1eb7b35cbbe1d5b6ade69ffc1)
 
-**최신 작업:** [V-062] Record the dock handle overlap as already fixed (docs only)
+**최신 작업:** [V-063] Raise the smallest text to 12px through one token (compact density keeps 11px)
 
 ## 전체 진행률
 
