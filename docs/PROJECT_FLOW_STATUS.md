@@ -2,9 +2,9 @@
 
 > 🔒 **이 문서는 비공개 GitHub 저장소 안에서만 볼 수 있습니다.** GitHub Pages에 공개하지 않습니다.
 
-**최종 갱신:** 2026. 12. 04. 21:57 (KST)　·　**원본 FLOW:** 2026-12-04　·　**커밋:** [b71b834](https://github.com/jaeyoonko1/MI_Planner/commit/b71b834584761c15e53dd25ad7aad6591ffe04f8)
+**최종 갱신:** 2026. 12. 04. 22:00 (KST)　·　**원본 FLOW:** 2026-12-04　·　**커밋:** [2a65f9f](https://github.com/jaeyoonko1/MI_Planner/commit/2a65f9fb8e7df9a1da4d23ab5891925de8be9ce1)
 
-**최신 작업:** [V-061] Collapse the stalled-stages card to one line when nothing is stalled
+**최신 작업:** [V-062] Record the dock handle overlap as already fixed (docs only)
 
 ## 전체 진행률
 
