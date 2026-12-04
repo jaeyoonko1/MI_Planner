@@ -458,3 +458,8 @@
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .launcher-dialog, .launcher-dock-row, .launcher-handle { background: var(--pop-bg); }
 }
+
+/* V-066: the top-bar shortcut button is a secondary control, like "AI에게 요청"; blue fill is left to each screen's main action */
+#launcher-trigger { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; flex: none; border: 1px solid var(--line); border-radius: 9px; background: var(--panel-2); color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer; transition: background .15s, color .15s, border-color .15s; filter: none; }
+#launcher-trigger:hover, #launcher-trigger[aria-expanded="true"] { background: var(--hover); color: var(--text); border-color: var(--line-2); filter: none; }
+#launcher-trigger svg.i { width: 14px; height: 14px; color: var(--blue); }
