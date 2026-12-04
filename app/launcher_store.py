@@ -6,10 +6,13 @@ an executable path or a full URL beyond what the catalog endpoint already expose
 """
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
 import os
 import secrets
 import shutil
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock
@@ -19,6 +22,7 @@ from urllib.parse import urlsplit
 from app.launcher import ID, MAX_ENTRIES, _exe_syntax, _label, _link, _origin
 
 _LOCK = Lock()
+LOCK_WAIT = 3.0
 MAX_BODY = 8192
 FIELDS = {"kind", "label", "aliases", "url", "exe", "enable_apps"}
 
@@ -90,11 +94,22 @@ def _splice(text: str, section: dict) -> str:
     return text[:close] + '\n  "launcher": ' + body + "\n" + text[close:]
 
 
+def _retry(action):
+    """Windows briefly denies access while another process has the file open; retry a few times."""
+    for attempt in range(40):
+        try:
+            return action()
+        except PermissionError:
+            if attempt == 39:
+                raise
+            time.sleep(0.025)
+
+
 def _read(path: Path) -> tuple[str, dict]:
     if not path.exists():
         return "{\n}\n", {}
     try:
-        text = path.read_bytes().decode("utf-8")
+        text = _retry(path.read_bytes).decode("utf-8")
         data = json.loads(text.removeprefix("﻿"))
     except (OSError, ValueError) as exc:
         raise StoreError("config/local.json을 읽을 수 없어요. JSON 형식을 확인해 주세요.", 409) from exc
@@ -111,14 +126,16 @@ def _write(path: Path, old_text: str, old: dict, section: dict) -> None:
         raise StoreError("설정을 안전하게 저장할 수 없어요.", 409)
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
-        shutil.copyfile(path, path.with_name(path.name + ".bak"))
+        backup = path.with_name(path.name + ".bak")
+        _retry(lambda: shutil.copyfile(path, backup))
+        shutil.copymode(path, backup)
     temp = path.with_name(f"{path.name}.{secrets.token_hex(4)}.tmp")
     try:
         with open(temp, "wb") as handle:
             handle.write(new_text.encode("utf-8"))
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temp, path)
+        _retry(lambda: os.replace(temp, path))
     except OSError as exc:
         temp.unlink(missing_ok=True)
         raise StoreError("설정 파일을 저장하지 못했어요. 파일 권한을 확인해 주세요.", 409) from exc
@@ -246,9 +263,78 @@ def _apps_gate(section: dict, requested: object) -> None:
     section["apps_enabled"] = True
 
 
-def add_entry(path: Path, body: object, exe_check: Callable[[str], object]) -> str:
+def _section_version(data: dict) -> str:
+    raw = json.dumps(data.get("launcher"), sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def version(path: Path) -> str:
+    """Opaque token for the current launcher section; "broken" when the file cannot be read."""
+    try:
+        return _section_version(_read(path)[1])
+    except StoreError:
+        return "broken"
+
+
+def _try_lock(handle) -> bool:
+    try:
+        if os.name == "nt":
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
+
+
+def _unlock(handle) -> None:
+    with contextlib.suppress(OSError):
+        if os.name == "nt":
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+@contextlib.contextmanager
+def _exclusive(path: Path):
+    """Thread lock plus an OS file lock, so separate processes cannot interleave read-modify-write."""
     with _LOCK:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            handle = open(path.with_name(path.name + ".lock"), "a+b")
+        except OSError as exc:
+            raise StoreError("설정 파일을 저장하지 못했어요. 파일 권한을 확인해 주세요.", 409) from exc
+        try:
+            deadline = time.monotonic() + LOCK_WAIT
+            while not _try_lock(handle):
+                if time.monotonic() >= deadline:
+                    raise StoreError("다른 저장이 진행 중이에요. 잠시 후 다시 시도해 주세요.", 409, "busy")
+                time.sleep(0.05)
+            try:
+                yield
+            finally:
+                _unlock(handle)
+        finally:
+            handle.close()
+
+
+def _check_version(data: dict, expected: object) -> None:
+    if not isinstance(expected, str) or not expected:
+        raise StoreError("목록 버전이 필요해요. 목록을 새로 불러온 뒤 다시 시도해 주세요.", 409, "stale")
+    if expected != _section_version(data):
+        raise StoreError("다른 곳에서 바로가기가 바뀌었어요. 목록을 새로 불러왔어요. 확인한 뒤 다시 시도해 주세요.", 409, "stale")
+
+
+def add_entry(path: Path, body: object, exe_check: Callable[[str], object], expected: object = None) -> str:
+    with _exclusive(path):
         text, data = _read(path)
+        _check_version(data, expected)
         section = _section(data)
         fields = _fields(body, partial=False)
         kind = fields.get("kind")
@@ -270,9 +356,11 @@ def add_entry(path: Path, body: object, exe_check: Callable[[str], object]) -> s
         return entry["id"]
 
 
-def update_entry(path: Path, entry_id: str, body: object, exe_check: Callable[[str], object]) -> str:
-    with _LOCK:
+def update_entry(path: Path, entry_id: str, body: object, exe_check: Callable[[str], object],
+                 expected: object = None) -> str:
+    with _exclusive(path):
         text, data = _read(path)
+        _check_version(data, expected)
         section = _section(data)
         fields = _fields(body, partial=True)
         if "kind" in fields:
@@ -300,9 +388,10 @@ def update_entry(path: Path, entry_id: str, body: object, exe_check: Callable[[s
         return entry_id
 
 
-def delete_entry(path: Path, entry_id: str) -> None:
-    with _LOCK:
+def delete_entry(path: Path, entry_id: str, expected: object = None) -> None:
+    with _exclusive(path):
         text, data = _read(path)
+        _check_version(data, expected)
         section = _section(data)
         index = _find(section, entry_id)
         allow_http = section.get("allow_http") is True

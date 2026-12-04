@@ -21,6 +21,10 @@ TICKET = f"{ROOT}/apps/tool/ticket"
 OPEN = f"{ROOT}/apps/tool/open"
 
 
+def without_version(data: dict) -> dict:
+    return {key: value for key, value in data.items() if key != "version"}
+
+
 def example() -> dict:
     return {
         "enabled": True,
@@ -123,9 +127,9 @@ def test_default_off_bad_config_and_safe_errors(fixture):
     assert not client.get(ROOT, headers=HEADERS).json()["items"][1]["ready"]
     assert client.post(TICKET, headers=POST_HEADERS, content="{}").status_code == 403
     config.write_text("{", encoding="utf-8")
-    assert client.get(ROOT, headers=HEADERS).json() == {"items": [], "invalid": 1}
+    assert without_version(client.get(ROOT, headers=HEADERS).json()) == {"items": [], "invalid": 1}
     config.unlink()
-    assert client.get(ROOT, headers=HEADERS).json() == {"items": [], "invalid": 0}
+    assert without_version(client.get(ROOT, headers=HEADERS).json()) == {"items": [], "invalid": 0}
     assert not launches
 
 
@@ -173,7 +177,7 @@ def test_loopback_http_requires_explicit_policy(fixture):
     settings["link_origins"] = ["http://127.0.0.1:4567"]
     settings["entries"][0]["url"] = "http://127.0.0.1:4567/demo"
     save(settings)
-    assert client.get(ROOT, headers=HEADERS).json() == {"items": [], "invalid": 1}
+    assert without_version(client.get(ROOT, headers=HEADERS).json()) == {"items": [], "invalid": 1}
     settings["allow_http"] = True
     save(settings)
     assert client.get(ROOT, headers=HEADERS).json()["items"][0]["url"].endswith("/demo")

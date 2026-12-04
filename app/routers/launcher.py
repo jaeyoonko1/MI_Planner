@@ -91,7 +91,8 @@ def catalog(request: Request) -> JSONResponse:
             config.apps_enabled and _target(request, entry.target) is not None
         )) for entry in config.entries.values()
     ]
-    return JSONResponse({"items": items, "invalid": config.invalid}, headers=HEADERS)
+    return JSONResponse({"items": items, "invalid": config.invalid,
+                         "version": store.version(_config_path(request))}, headers=HEADERS)
 
 
 @router.post("/apps/{program_id}/ticket")
@@ -167,6 +168,11 @@ def _config_path(request: Request) -> Path:
     return getattr(request.app.state, "launcher_config", DEFAULT_CONFIG_PATH)
 
 
+def _version(request: Request) -> str | None:
+    values = request.headers.getlist("x-mi-launcher-version")
+    return values[0] if len(values) == 1 and re.fullmatch(r"[0-9a-z]{1,16}", values[0]) else None
+
+
 def _exe_check(request: Request):
     return lambda raw: _target(request, raw)
 
@@ -177,10 +183,12 @@ async def add_entry(request: Request) -> JSONResponse:
     if isinstance(body, JSONResponse):
         return body
     try:
-        entry_id = await run_in_threadpool(store.add_entry, _config_path(request), body, _exe_check(request))
+        entry_id = await run_in_threadpool(store.add_entry, _config_path(request), body, _exe_check(request),
+                                          _version(request))
     except store.StoreError as exc:
         return _store_error(exc)
-    return JSONResponse({"id": entry_id}, status_code=201, headers=HEADERS)
+    return JSONResponse({"id": entry_id, "version": store.version(_config_path(request))},
+                        status_code=201, headers=HEADERS)
 
 
 @router.patch("/entries/{entry_id}")
@@ -189,7 +197,8 @@ async def update_entry(request: Request, entry_id: str) -> JSONResponse:
     if isinstance(body, JSONResponse):
         return body
     try:
-        await run_in_threadpool(store.update_entry, _config_path(request), entry_id, body, _exe_check(request))
+        await run_in_threadpool(store.update_entry, _config_path(request), entry_id, body,
+                                          _exe_check(request), _version(request))
     except store.StoreError as exc:
         return _store_error(exc)
     return JSONResponse({"id": entry_id}, headers=HEADERS)
@@ -201,7 +210,7 @@ async def delete_entry(request: Request, entry_id: str) -> JSONResponse:
     if isinstance(body, JSONResponse):
         return body
     try:
-        await run_in_threadpool(store.delete_entry, _config_path(request), entry_id)
+        await run_in_threadpool(store.delete_entry, _config_path(request), entry_id, _version(request))
     except store.StoreError as exc:
         return _store_error(exc)
     return JSONResponse({"deleted": True}, headers=HEADERS)

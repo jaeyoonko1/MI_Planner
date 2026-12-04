@@ -1,4 +1,9 @@
 import json
+import multiprocessing
+import os
+import stat
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -28,7 +33,8 @@ def fixture(tmp_path):
 
 
 def send(client, method, path, body=None, headers=None):
-    payload = {"headers": {**WRITE, **(headers or {})}}
+    version = client.get(ROOT, headers=GET).json()["version"]
+    payload = {"headers": {**WRITE, "x-mi-launcher-version": version, **(headers or {})}}
     if body is not None:
         payload["content"] = body if isinstance(body, (str, bytes)) else json.dumps(body)
     elif method == "DELETE":
@@ -128,7 +134,7 @@ def test_program_requires_confirmation_and_a_valid_installed_path(fixture):
         assert response.status_code == 422 and exe not in response.text, exe
         assert not config.exists()
     ok = send(client, "POST", ROOT + "/entries", {**body, "enable_apps": True})
-    assert ok.status_code == 201 and ok.json() == {"id": ok.json()["id"]}
+    assert ok.status_code == 201 and set(ok.json()) == {"id", "version"}
     saved = json.loads(config.read_text("utf-8"))["launcher"]
     assert saved["apps_enabled"] is True and saved["entries"][0]["exe"] == EXE
     entry = listed(client)[0]
@@ -183,3 +189,104 @@ def test_unknown_missing_and_malformed_config(fixture):
         response = send(client, "POST", ROOT + "/entries", link())
         assert response.status_code == 409
         assert config.read_text("utf-8") == text, "a broken file is never overwritten"
+
+
+def test_stale_or_missing_version_is_409_and_nothing_changes(fixture):
+    client, config = fixture
+    key = send(client, "POST", ROOT + "/entries", link()).json()["id"]
+    snapshot = config.read_bytes()
+    old = client.get(ROOT, headers=GET).json()["version"]
+    assert send(client, "POST", ROOT + "/entries", link("Second")).status_code == 201
+    saved = config.read_bytes()
+    for method, path, body in (("POST", "/entries", link("Third")), ("PATCH", f"/entries/{key}", {"label": "x"}), ("DELETE", f"/entries/{key}", None)):
+        stale = send(client, method, ROOT + path, body, {"x-mi-launcher-version": old})
+        assert stale.status_code == 409 and stale.json()["code"] == "stale", method
+        bare = {**WRITE}
+        response = client.request(method, ROOT + path, headers=bare, **({"content": json.dumps(body)} if body else {}))
+        assert response.status_code == 409 and response.json()["code"] == "stale", method
+        assert config.read_bytes() == saved
+    assert snapshot != saved
+
+
+def test_backup_and_lock_files_are_git_ignored_and_keep_the_file_mode(fixture):
+    client, config = fixture
+    config.write_text("{}", "utf-8")
+    os.chmod(config, 0o640 if os.name != "nt" else stat.S_IREAD | stat.S_IWRITE)
+    assert send(client, "POST", ROOT + "/entries", link()).status_code == 201
+    backup = config.with_name("local.json.bak")
+    assert backup.read_text("utf-8") == "{}"
+    assert stat.S_IMODE(backup.stat().st_mode) == stat.S_IMODE(config.stat().st_mode) or os.name == "nt"
+    root = Path(__file__).resolve().parent.parent
+    for name in ("config/local.json", "config/local.json.bak", "config/local.json.lock", "config/local.json.1a2b3c4d.tmp"):
+        result = subprocess.run(["git", "check-ignore", "-q", name], cwd=root)
+        assert result.returncode == 0, name + " must be ignored by git"
+
+
+WORKER = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from pathlib import Path
+from app import launcher_store as store
+path, label, ready, go = Path(sys.argv[2]), sys.argv[3], Path(sys.argv[4]), Path(sys.argv[5])
+body = {"kind": "link", "label": label, "aliases": [], "url": "https://" + label + ".example.invalid/x"}
+version = store.version(path)
+ready.write_text("1")
+while not go.exists():
+    pass
+try:
+    store.add_entry(path, body, lambda raw: None, version)
+    print("ok")
+except store.StoreError as exc:
+    print(exc.code or "error")
+"""
+
+
+def run_workers(tmp_path, config, names, same_version):
+    root = str(Path(__file__).resolve().parent.parent)
+    script = tmp_path / "worker.py"
+    script.write_text(WORKER, "utf-8")
+    go = tmp_path / "go"
+    procs, readies = [], []
+    for name in names:
+        ready = tmp_path / f"ready-{name}"
+        readies.append(ready)
+        procs.append(subprocess.Popen([sys.executable, str(script), root, str(config), name, str(ready), str(go)],
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
+    import time
+    while not all(r.exists() for r in readies):
+        time.sleep(0.02)
+    go.write_text("1")
+    results = [p.communicate(timeout=60) for p in procs]
+    assert all(out.strip() for out, _ in results), [err[-400:] for _, err in results]
+    return [out.strip() for out, _ in results]
+
+
+def test_two_processes_saving_at_once_never_lose_an_entry(tmp_path):
+    config = tmp_path / "config" / "local.json"
+    config.parent.mkdir()
+    config.write_text('{"keep": 1}', "utf-8")
+    outcomes = run_workers(tmp_path, config, ["alpha", "beta", "gamma", "delta"], True)
+    saved = [entry["label"] for entry in json.loads(config.read_text("utf-8"))["launcher"]["entries"]]
+    assert outcomes.count("ok") == len(saved) >= 1, (outcomes, saved)
+    assert all(o in ("ok", "stale") for o in outcomes), outcomes
+    assert json.loads(config.read_text("utf-8"))["keep"] == 1
+    assert len(set(saved)) == len(saved)
+
+
+def test_lock_wait_gives_up_with_busy_instead_of_overwriting(tmp_path, monkeypatch):
+    from app import launcher_store as store
+    config = tmp_path / "config" / "local.json"
+    config.parent.mkdir()
+    config.write_text("{}", "utf-8")
+    monkeypatch.setattr(store, "LOCK_WAIT", 0.2)
+    other = open(config.with_name("local.json.lock"), "a+b")
+    assert store._try_lock(other)
+    try:
+        body = {"kind": "link", "label": "x", "aliases": [], "url": "https://x.example.invalid/"}
+        with pytest.raises(store.StoreError) as raised:
+            store.add_entry(config, body, lambda raw: None, store.version(config))
+        assert raised.value.code == "busy" and raised.value.status == 409
+    finally:
+        store._unlock(other)
+        other.close()
+    assert config.read_text("utf-8") == "{}"

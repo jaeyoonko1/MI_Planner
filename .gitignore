@@ -6,6 +6,10 @@ backups/
 vault/
 recipe_cache/
 config/local.json
+config/local.json.*
+config/*.bak
+config/*.lock
+config/*.tmp
 
 # python
 __pycache__/

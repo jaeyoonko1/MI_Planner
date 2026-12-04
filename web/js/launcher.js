@@ -34,8 +34,8 @@ async function request(path = "", { ticket, signal } = {}) {
   return data;
 }
 
-async function write(method, path, body) {
-  const headers = { "X-MI-Launcher": "1" };
+async function write(method, path, body, version) {
+  const headers = { "X-MI-Launcher": "1", "X-MI-Launcher-Version": version || "none" };
   const options = { method, headers, mode: "same-origin", cache: "no-store", redirect: "error" };
   if (body) {
     headers["Content-Type"] = "application/json";
@@ -128,7 +128,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
   let composing = false, shortcutComposing = false, hoverTimer, dockTimer, scanTimer, scanning;
   let previous, pointerFocus, pointerInside = false, edgeInside = false, session = 0;
   let recent = [], recentLoading = false, drawingDock = false;
-  let formState, removeTimer, removeArmed = false;
+  let formState, removeTimer, removeArmed = false, listVersion = "";
 
   function announce(text, error = false, owner) {
     statusOwner = owner;
@@ -345,7 +345,8 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     announceCatalog();
   }
 
-  function setCatalog({ items: listed, invalid: count }) {
+  function setCatalog({ items: listed, invalid: count, version }) {
+    listVersion = version || "";
     const available = listed.map(item => ({
       ...item, url: item.kind === "link" ? linkURL(item.url) : null,
       terms: [item.label, ...item.aliases].map(normalized),
@@ -555,8 +556,8 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     formEnable.disabled = true;
     try {
       const body = formBody(values);
-      const saved = state.mode === "add" ? await write("POST", "", body)
-        : await write("PATCH", "/" + encodeURIComponent(state.id), body);
+      const saved = state.mode === "add" ? await write("POST", "", body, listVersion)
+        : await write("PATCH", "/" + encodeURIComponent(state.id), body, listVersion);
       hideForm(false);
       await reloadAndSelect(saved.id);
       announce(state.mode === "add" ? "바로가기를 추가했어요." : "바로가기를 수정했어요.");
@@ -567,6 +568,9 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
         formEnable.hidden = false;
         formError("프로그램 실행이 꺼져 있어요. 이 PC에서 프로그램 실행을 켜고 저장할까요?");
         formEnable.focus({ preventScroll: true });
+      } else if (error.code === "stale") {
+        formError(error.message);
+        loadCatalog();
       } else {
         formError(error instanceof TypeError ? "저장 요청에 연결하지 못했어요." : error.message);
       }
@@ -589,12 +593,13 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     disarmRemove();
     remove.disabled = true;
     try {
-      await write("DELETE", "/" + encodeURIComponent(item.id));
+      await write("DELETE", "/" + encodeURIComponent(item.id), undefined, listVersion);
       if (pins.includes(item.id)) syncPins(pins.filter(id => id !== item.id));
       await loadCatalog();
       announce("바로가기를 삭제했어요.");
       input.focus({ preventScroll: true });
     } catch (error) {
+      if (error.code === "stale") await loadCatalog();
       announce(error instanceof TypeError ? "삭제 요청에 연결하지 못했어요." : error.message, true);
     } finally {
       remove.disabled = false;
