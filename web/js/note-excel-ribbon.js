@@ -74,7 +74,7 @@ export function mountExcelRibbon(block, context, host) {
   button(editing, '되돌리기', 'undo'); button(editing, '다시 실행', 'redo');
   const extensions = group('삽입·규칙');
   button(extensions, '표·연결 차트 복제', 'duplicate-bundle');
-  for (const [label, command] of [['차트', 'chart'], ['수식 편집', 'formula'], ['조건부 서식', 'conditional-format']]) {
+  for (const [label, command] of [['차트', 'chart'], ['수식 편집', 'formula'], ['조건부 서식', 'conditional-format'], ['표·셀 서식', 'cell-styles']]) {
     const b = button(extensions, label, command); b.dataset.extension = command;
   }
   const valueRow = el('form', 'excel-ribbon-value');

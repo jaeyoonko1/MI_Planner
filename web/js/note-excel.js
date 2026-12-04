@@ -19,6 +19,7 @@ import { openExcelConditional } from './excel-conditional-dialog.js';
 import { conditionalFormulaAccess } from './excel-formula-access.js';
 import { applyObservedExcelFormulas } from './excel-clipboard-formula.js';
 import { copyExcelBundle } from './excel-bundle-copy.js';
+import { openExcelCellStyles } from './excel-cell-styles-panel.js';
 
 const directions = {
   ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
@@ -130,7 +131,7 @@ function measureColumnWidths(grid, { c0, c1 }) {
 
 export function mountNoteExcel(block, { documentMarkdown, changed, commitDocument, documentHistory, ribbonHost, extensions = {} }) {
   const commands = { formula: openExcelFormulaPanel, chart: openNoteExcelChart,
-    'conditional-format': openExcelConditional, ...extensions };
+    'conditional-format': openExcelConditional, 'cell-styles': openExcelCellStyles, ...extensions };
   const id = block.dataset.excelId;
   const undo = [];
   const redo = [];

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><title>표·셀 서식 어댑터 검증</title>
+<link rel="stylesheet" href="../css/theme.css">
+<style>
+body { margin: 32px; color: var(--text); background: var(--bg); font: 15px system-ui; }
+main { max-width: 900px; } table { border-collapse: collapse; table-layout: fixed; width: 100%; }
+td { border: 1px solid var(--line); padding: 8px; overflow-wrap: anywhere; }
+[hidden] { display: none !important; }
+</style>
+<h1>측정 결과</h1><button id="open">표·셀 서식</button><main></main><output></output>
+<script type="module">
+import { openExcelCellStyles } from "../js/excel-cell-styles-panel.js";
+import { readExcelTable, serializeExcelTable } from "../js/excel-table-block.js";
+import { mdToHtml, refreshExcelTableViews } from "../js/mdconv.js";
+
+const query = new URLSearchParams(location.search);
+document.documentElement.dataset.mode = query.get("theme") || "dark";
+const data = { version: 1, id: "sample", columns: ["sample","limit","reading"],
+  rows: [["시료","기준","측정값"],["시료 A", "12", "12.4"],["긴 시료 이름 ".repeat(12), "14", ""]].map((row,i) =>
+    ({ id: "r" + i, cells: row.map(displayText => ({ displayText, value: null })) })) };
+const root = document.querySelector("main"), launch = document.querySelector("#open");
+const initial = serializeExcelTable(data);
+let markdown = initial, history = [], fail = false;
+const range = { r0: 0, r1: 2, c0: 0, c1: 2 };
+function render() { root.innerHTML = mdToHtml(markdown); refreshExcelTableViews(root); }
+const context = {
+  getState: () => ({ markdown, table: readExcelTable(markdown, "sample"), tableId: "sample", rowId: "r0", columnId: "sample", range }),
+  commit(after, { expected }) {
+    if (fail || expected !== markdown) return false;
+    history.push(markdown); markdown = after; render(); return true;
+  },
+  focus: () => launch.focus(),
+};
+launch.onclick = () => openExcelCellStyles(context);
+function assert(condition, name) { if (!condition) throw Error(name); }
+function press(dialog, title) {
+  const control = [...dialog.querySelectorAll("button")].find(b => b.textContent === title);
+  assert(control, title); control.click();
+}
+async function run() {
+  render();
+  let dialog = openExcelCellStyles(context);
+  assert(document.activeElement.textContent === "표 스타일", "initial focus");
+  press(dialog, "청록");
+  assert(dialog.querySelector("td").style.backgroundColor === "rgb(36, 88, 81)", "preview");
+  if (query.has("panel")) return;
+  const composing = new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true, cancelable: true });
+  dialog.dispatchEvent(composing);
+  assert(composing.defaultPrevented && dialog.open, "composition escape");
+  fail = true; press(dialog, "적용");
+  assert(history.length === 0 && dialog.open && dialog.querySelector("[role=status]").textContent.includes("저장"), "rejected commit");
+  fail = false; press(dialog, "적용");
+  await new Promise(resolve => setTimeout(resolve, 35));
+  assert(document.activeElement === launch && history.length === 1, "focus and single commit");
+  const saved = markdown;
+  assert(root.querySelector("td").style.backgroundColor === "rgb(36, 88, 81)", "render after apply");
+  markdown = history.pop(); render(); assert(markdown === initial, "undo");
+  markdown = saved; render();
+  assert(readExcelTable(markdown, "sample").rows[0].cells[0].styles["background-color"] === "#245851", "reopen");
+  for (const [kind, label, expected] of [["cell", "주의", "#fff0cc"], ["pattern", null, "gray-125"], ["border", "내부선", "1px solid #64748b"], ["clear", null, undefined]]) {
+    dialog = openExcelCellStyles(context, { initial: kind });
+    if (label) press(dialog, label);
+    press(dialog, "적용");
+    await new Promise(resolve => setTimeout(resolve, 35));
+    const cell = readExcelTable(markdown, "sample").rows[0].cells[0];
+    const actual = kind === "pattern" ? cell.fillPattern?.pattern : kind === "border"
+      ? cell.styles["border-bottom"] : cell.styles?.["background-color"];
+    assert(actual === expected, kind + " saved");
+  }
+  markdown = saved; render();
+  dialog = openExcelCellStyles(context, { initial: "border" });
+  press(dialog, "내부선"); markdown += "\n"; press(dialog, "적용");
+  assert(dialog.open && dialog.querySelector("[role=status]").textContent.includes("바뀌"), "stale");
+  dialog.close();
+}
+try { await run(); document.querySelector("output").value = "PASS"; }
+catch (error) { document.querySelector("output").value = "FAIL " + error.message; throw error; }
+</script></html>
