@@ -2,9 +2,9 @@
 
 > 🔒 **이 문서는 비공개 GitHub 저장소 안에서만 볼 수 있습니다.** GitHub Pages에 공개하지 않습니다.
 
-**최종 갱신:** 2026. 12. 04. 21:36 (KST)　·　**원본 FLOW:** 2026-12-04　·　**커밋:** [51d8860](https://github.com/jaeyoonko1/MI_Planner/commit/51d88605c2898be57c8c37cb2c4550f9d1003a12)
+**최종 갱신:** 2026. 12. 04. 21:57 (KST)　·　**원본 FLOW:** 2026-12-04　·　**커밋:** [b71b834](https://github.com/jaeyoonko1/MI_Planner/commit/b71b834584761c15e53dd25ad7aad6591ffe04f8)
 
-**최신 작업:** [V-045] Keep the dock tooltip dark under reduced transparency
+**최신 작업:** [V-061] Collapse the stalled-stages card to one line when nothing is stalled
 
 ## 전체 진행률
 
