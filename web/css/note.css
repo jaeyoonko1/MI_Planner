@@ -135,7 +135,16 @@
 
 /* P3-03: adjacent note editors share formatting and save controls. */
 .note-layout { min-width: 0; }
-.note-layout-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+/* V-064: on a wide screen (the format bar still fits on its two lines) the layout tools share a row with it instead of stacking above it */
+@media (min-width: 1560px) {
+  .note-layout:not(.compact) { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: stretch; }
+  .note-layout:not(.compact) > .note-layout-tools { grid-column: 1; grid-row: 1; flex-wrap: nowrap; align-content: flex-start; border-right: 1px solid var(--line); padding-block: 6px; }
+  .note-layout:not(.compact) > .note-format-host { grid-column: 2; grid-row: 1; }
+  .note-layout:not(.compact) > .note-layout-help { grid-column: 1 / -1; grid-row: 2; }
+  .note-layout:not(.compact) > .note-column-viewport { grid-column: 1 / -1; grid-row: 3; }
+}
+.note-layout-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 10px; border-bottom: 1px solid var(--line); }
+.note-layout:not(.compact) .note-layout-tools .chip { height: 26px; padding-block: 0; }
 .note-layout-tools .chip[hidden], .note-format-host .note-bar[hidden] { display: none; }
 .note-layout-tools .chip:disabled { opacity: .55; cursor: default; }
 .note-layout-status { min-width: 0; margin-left: auto; }
