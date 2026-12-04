@@ -326,6 +326,11 @@ export function mountRichTextEditor(host, { cell, submit, close, isRibbonTarget 
   paint();
   return {
     field, finish, getDraft: () => draft, isComposing: () => composing,
+    replaceSelection(text) {
+      if (composing || disposed || typeof text !== 'string') return false;
+      insert(text);
+      return true;
+    },
     copyFormat() {
       return composing || disposed ? null : copyCharacterFormat(draft, ...interval(), inheritedStyle());
     },

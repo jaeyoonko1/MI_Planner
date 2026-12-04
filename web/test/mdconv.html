@@ -996,6 +996,25 @@ ok(!hostile.querySelector("script,img,b") && ![...hostile.querySelectorAll("*")]
   ok(!space(disabled.ed) && !disabled.ed.querySelector("a"), "auto-link: shared editors without the page option stay unchanged");
   disabled.cleanup();
 }
+{
+  const source = serializeExcelTable({ version: 1, id: 'key-entry', columns: ['c'],
+    rows: [{ id: 'r', cells: [{ displayText: 'ABC', value: null }] }] });
+  const editor = load(source); editor.classList.add('note-editor'); document.body.append(editor);
+  const binding = bindNoteTables(editor, () => {}, { documentMarkdown: () => htmlToMd(editor) });
+  binding.refresh();
+  const cell = editor.querySelector('td'); cell.focus();
+  cell.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', bubbles: true, cancelable: true }));
+  const field = editor.querySelector('.note-excel-rich-field');
+  ok(field?.textContent === 'z', 'Excel character editor: direct printable key replaces the initial selection');
+  field?.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
+  ok(field?.textContent === 'ABC', 'Excel character editor: direct-entry draft Undo restores the original text');
+  field?.dispatchEvent(new KeyboardEvent('keydown', { key: 'y', ctrlKey: true, bubbles: true, cancelable: true }));
+  ok(field?.textContent === 'z', 'Excel character editor: direct-entry draft Redo restores typed text');
+  field?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  ok(!editor.querySelector('.note-excel-rich-field') && htmlToMd(editor) === source,
+    'Excel character editor: cancelling direct entry preserves the original table source');
+  binding.destroy(); editor.remove();
+}
 const n = res.length, f = res.filter((l) => l.startsWith("FAIL")).length;
 document.getElementById("out").textContent = `${f ? "FAIL" : "PASS"} summary: ${n - f}/${n}\n` + res.join("\n");
 </script>

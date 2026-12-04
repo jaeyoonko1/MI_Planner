@@ -879,7 +879,8 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
     } else if (!mod && event.key.length === 1 && !event.altKey) {
       event.preventDefault();
       edit(cell);
-      if (field) { field.value = event.key; field.setSelectionRange(field.value.length, field.value.length); }
+      if (richEditor) richEditor.replaceSelection(event.key);
+      else if (field) { field.value = event.key; field.setSelectionRange(field.value.length, field.value.length); }
     } else if (Object.hasOwn(directions, event.key)) {
       event.preventDefault();
       const [dx, dy] = directions[event.key];
