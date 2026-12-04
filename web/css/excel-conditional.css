@@ -1,0 +1,135 @@
+[data-excel-conditional-metadata] { display: none !important; }
+.note-excel-grid td[data-excel-conditional-fill] {
+  background-color: var(--excel-conditional-fill) !important;
+  background-image: none !important;
+}
+.note-excel-grid td[data-excel-conditional-ink],
+.note-excel-grid td[data-excel-conditional-ink] span { color: var(--excel-conditional-ink) !important; }
+.note-excel-grid td[data-excel-conditional-weight],
+.note-excel-grid td[data-excel-conditional-weight] span { font-weight: var(--excel-conditional-weight) !important; }
+
+.excel-conditional-dialog {
+  width: min(720px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line-2);
+  border-radius: 14px;
+  box-shadow: 0 18px 70px #0005;
+  font-size: 13px;
+}
+
+.excel-conditional-dialog[open], .excel-conditional-dialog form { display: flex; flex-direction: column; }
+.excel-conditional-dialog form { min-height: 0; }
+.excel-conditional-dialog::backdrop { background: var(--scrim); }
+.excel-conditional-dialog [hidden] { display: none !important; }
+.excel-conditional-dialog h2, .excel-conditional-dialog h3, .excel-conditional-dialog p { margin: 0; }
+.excel-conditional-dialog h2 { font-size: 20px; line-height: 1.35; }
+.excel-conditional-dialog h3 { font-size: 13px; color: var(--text-2); }
+.excel-conditional-heading, .excel-conditional-dialog footer {
+  padding: 16px 20px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex: none;
+}
+.excel-conditional-heading p { margin-top: 4px; color: var(--muted); }
+
+.excel-conditional-body {
+  display: grid;
+  grid-template-columns: minmax(175px, 0.85fr) minmax(260px, 1.8fr);
+  overflow: auto;
+  min-height: 0;
+  border-block: 1px solid var(--line);
+}
+.excel-conditional-rules, .excel-conditional-fields { padding: 14px 16px; min-width: 0; }
+.excel-conditional-rules { background: var(--panel-2); border-inline-end: 1px solid var(--line); }
+.excel-conditional-rule-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.excel-conditional-rules ol { margin: 10px 0; padding: 0; list-style: none; max-height: 220px; overflow: auto; }
+.excel-conditional-rules li + li { margin-top: 4px; }
+.excel-conditional-rules li button {
+  display: grid;
+  width: 100%;
+  padding: 7px 9px;
+  background: transparent;
+  text-align: start;
+  gap: 2px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: var(--text);
+}
+.excel-conditional-rules li button:hover { background: var(--hover); }
+.excel-conditional-rules li button[aria-pressed=true] {
+  background: var(--sel-bg);
+  border-color: var(--blue);
+}
+.excel-conditional-rules li button > :is(strong, span) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.excel-conditional-rules li button > span { color: var(--muted); }
+.excel-conditional-reorder, .excel-conditional-flags { display: flex; gap: 6px; flex-wrap: wrap; }
+.excel-conditional-reorder [data-delete] { margin-inline-start: auto; color: var(--red); }
+
+.excel-conditional-fields { display: grid; align-content: start; gap: 10px; }
+.excel-conditional-fields > label, .excel-conditional-pair > label { display: grid; gap: 3px; }
+.excel-conditional-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 8px; }
+.excel-conditional-pair:empty, .excel-conditional-pair:not(:has(> label:not([hidden]))) { display: none; }
+.excel-conditional-fields input[type=text], .excel-conditional-fields select {
+  min-width: 0;
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 8px;
+  background: var(--bg-2);
+  color: var(--text);
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  font: inherit;
+}
+.excel-conditional-fields fieldset { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px 8px; min-width: 0; border: 1px solid var(--line-2); border-radius: 7px; }
+.excel-conditional-fields legend { padding-inline: 4px; color: var(--text-2); }
+.excel-conditional-fields input[type=color] { width: 30px; height: 25px; padding: 1px; margin-inline-end: 8px; border: 1px solid var(--line-2); background: var(--bg-2); }
+.excel-conditional-fields input[type=color]:disabled { opacity: 0.4; }
+.excel-conditional-fields input[type=checkbox] { accent-color: var(--blue-s); }
+.excel-conditional-flags { column-gap: 14px; color: var(--text-2); }
+.excel-conditional-flags label, .excel-conditional-fields fieldset label { display: flex; align-items: center; gap: 5px; }
+
+.excel-conditional-preview { padding-top: 9px; border-top: 1px solid var(--line); }
+.excel-conditional-preview p { color: var(--muted); margin-top: 3px; }
+.excel-conditional-preview ol {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.excel-conditional-preview li {
+  display: flex;
+  min-width: 0;
+  align-items: stretch;
+  overflow: hidden;
+  border: 1px solid var(--line-2);
+  border-radius: 5px;
+}
+.excel-conditional-preview li > span { padding: 2px 5px; }
+.excel-conditional-preview li > span:first-child { color: var(--muted); background: var(--panel-2); }
+.excel-conditional-preview li > span:last-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.excel-conditional-empty { align-self: center; justify-self: center; padding: 32px 16px; color: var(--muted); }
+
+.excel-conditional-dialog footer { align-items: center; }
+.excel-conditional-dialog footer > div { display: flex; gap: 7px; flex: none; }
+.excel-conditional-dialog [data-error] { color: var(--red); }
+.excel-conditional-dialog .excel-conditional-primary { background: var(--blue-s); color: #fff; border-color: transparent; }
+.excel-conditional-dialog .excel-conditional-primary:hover { filter: brightness(1.12); }
+.excel-conditional-dialog :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+
+@media (max-width: 540px) {
+  .excel-conditional-body { grid-template-columns: 1fr; }
+  .excel-conditional-rules { border-inline-end: 0; border-block-end: 1px solid var(--line); }
+  .excel-conditional-rules ol { max-height: 135px; }
+  .excel-conditional-dialog footer { flex-wrap: wrap; }
+  .excel-conditional-dialog footer > div { margin-inline-start: auto; }
+}
