@@ -163,6 +163,7 @@ export function mountNoteColumns(mountEditor, cfg) {
   }
   root.addEventListener('keydown', event => {
     if (event.isComposing || event.keyCode === 229 || event.altKey || !(event.ctrlKey || event.metaKey)
+      || event.target.closest?.('.note-excel-rich-field')
       || event.target.matches('input,textarea,select')) return;
     const key = event.key.toLowerCase();
     const undo = key === 'z' && !event.shiftKey, redo = key === 'y' || key === 'z' && event.shiftKey;

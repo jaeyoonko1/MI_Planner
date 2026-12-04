@@ -67,6 +67,7 @@ function loadCss() {
   l.href = "/css/note.css";
   document.head.append(l);
   const charts = document.createElement('link'); charts.rel = 'stylesheet'; charts.href = '/css/note-excel-chart.css'; document.head.append(charts);
+  const characters = document.createElement('link'); characters.rel = 'stylesheet'; characters.href = '/css/excel-richtext-edit.css'; document.head.append(characters);
 }
 
 /**

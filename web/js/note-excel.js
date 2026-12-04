@@ -20,6 +20,9 @@ import { conditionalFormulaAccess } from './excel-formula-access.js';
 import { applyObservedExcelFormulas } from './excel-clipboard-formula.js';
 import { copyExcelBundle } from './excel-bundle-copy.js';
 import { openExcelCellStyles } from './excel-cell-styles-panel.js';
+import { openRichTextEditor } from './excel-richtext-edit.js';
+
+let copiedCharacterFormat;
 
 const directions = {
   ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
@@ -138,15 +141,22 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
   let active;
   let anchor;
   let field;
+  let richEditor;
   let composing = false;
   let dragging = false;
   let selection;
   let painted = new Set();
   let ribbon;
+  let documentRoot = block.closest('.note-layout') ?? block.parentElement;
+  const currentBlock = () => documentRoot.querySelector(`[data-excel-id="${CSS.escape(id)}"]`);
 
   const grid = () => block.querySelector(":scope > .note-excel-grid");
   const location = cell => [cell.dataset.excelRow, cell.dataset.excelColumn];
   const selectorFor = ([row, column]) => `[data-excel-row="${row}"][data-excel-column="${column}"]`;
+  function focusPosition(position) {
+    const target = currentBlock()?.querySelector(selectorFor(position));
+    if (target) { target.tabIndex = 0; target.focus(); }
+  }
   const cellAt = (table, [row, column]) => table.rows.find(item => item.id === row).cells[table.columns.indexOf(column)];
   function select(cell, focus = true, start = cell) {
     if (active && active !== cell) active.tabIndex = -1;
@@ -389,6 +399,44 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
       range: table.version === 2 || updated.version === 2, layout: table.version === 2 || updated.version === 2 }, focus);
   }
 
+  function editCharacters(cell) {
+    if (field || !block.hasAttribute('data-excel-visible')) return;
+    documentRoot = block.closest('.note-layout') ?? block.parentElement;
+    const table = readExcelTable(documentMarkdown(), id);
+    const value = table && cellAt(table, location(cell));
+    if (!table || value?.formula) {
+      toast('수식 셀은 F2나 수식 편집에서 원문을 바꾸세요. 계산 결과에는 문자 서식을 저장하지 않아요.');
+      return;
+    }
+    select(cell);
+    try {
+      richEditor = openRichTextEditor(cell, {
+        getState,
+        commit: (next, options) => !!commitDocument?.(next, { ...options,
+          location: { tableId: id, rowId: cell.dataset.excelRow, columnId: cell.dataset.excelColumn } }),
+      }, {
+        resolveText({ table, rowId, columnId, text }) {
+          const next = editExcelCellInput(table, rowId, columnId, text);
+          return next ? { table: next } : { error: '값이나 수식 원문을 확인하세요. 초안은 유지했어요.' };
+        },
+        reportError: message => toast(message, { error: true }),
+        label: `Excel ${cell.parentElement.rowIndex + 1}행 ${Number(cell.dataset.excelX) + 1}열 문자 선택`,
+        isRibbonTarget: target => !!target && !!ribbon?.root.contains(target),
+        close({ focus }) {
+          field = null; richEditor = null; composing = false;
+          ribbon?.update();
+          if (focus) focusPosition(location(cell));
+        },
+      });
+      field = richEditor.field;
+      field.addEventListener('compositionstart', () => { composing = true; ribbon?.update(); });
+      field.addEventListener('compositionend', () => { composing = false; ribbon?.update(); });
+      ribbon?.update();
+    } catch (error) {
+      toast(error.message, { error: true });
+    }
+  }
+
   function edit(cell) {
     if (field || !block.hasAttribute("data-excel-visible")) return;
     const table = readExcelTable(documentMarkdown(), id);
@@ -396,6 +444,7 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
     select(cell);
     const position = location(cell);
     const sourceCell = cellAt(table, position);
+    if (!sourceCell?.formula && sourceCell?.value?.type !== 'number') { editCharacters(cell); return; }
     const previous = block.dataset.src;
     const contents = [...cell.childNodes];
     const input = document.createElement("textarea");
@@ -460,7 +509,8 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
     const inputValue = cell?.formula ? excelFormulaSource(table, cell.formula)
       : cell?.value?.type === 'number' ? cell.value.raw : cell?.displayText ?? '';
     return { markdown, table, tableId: id, rowId: active.dataset.excelRow, columnId: active.dataset.excelColumn,
-      range: { ...selection }, cell, inputValue, editing: !!field, composing };
+      range: { ...selection }, cell, inputValue, editing: !!field, richEditing: !!richEditor,
+      characterStyles: richEditor?.copyFormat(), composing };
   };
   function commitTable(result) {
     if (!result?.table) {
@@ -478,6 +528,32 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
   }
   function execute(command, value) {
     if (composing) return;
+    if (command === 'character-edit') { editCharacters(active); return; }
+    if (richEditor) {
+      if (command === 'undo' || command === 'redo') { richEditor[command](); return; }
+      if (command === 'copy-character-format') {
+        copiedCharacterFormat = richEditor.copyFormat();
+        if (!copiedCharacterFormat) toast('먼저 서식을 복사할 문자를 선택하세요.');
+        return;
+      }
+      if (command === 'paste-character-format') {
+        if (copiedCharacterFormat) richEditor.format('pasteFormat', copiedCharacterFormat);
+        else toast('먼저 문자를 선택하고 문자 서식 복사를 누르세요.');
+        return;
+      }
+      const mark = command === 'toggle' ? { 'font-weight': 'bold', 'font-style': 'italic', 'text-decoration-line': 'underline' }[value[0]]
+        : command === 'double-underline' ? 'doubleUnderline' : command;
+      if (['bold', 'italic', 'underline', 'doubleUnderline', 'font-family', 'font-size', 'color', 'superscript', 'subscript', 'grow', 'shrink'].includes(mark)) {
+        if (!richEditor.format(mark, value)) toast('먼저 서식을 바꿀 문자를 선택하세요.');
+        ribbon?.update(); return;
+      }
+      if (!richEditor.finish(true, false)) return;
+      if (!block.isConnected) { currentBlock()?._excelExecute?.(command, value); return; }
+      if (command === 'finish-character-edit') return;
+    }
+    if (['copy-character-format', 'paste-character-format', 'superscript', 'subscript', 'grow', 'shrink', 'finish-character-edit'].includes(command)) {
+      toast('문자 선택 편집을 연 뒤 문자를 선택해 사용하세요.'); return;
+    }
     field?.blur();
     const state = getState();
     if (!state || field) return;
@@ -573,7 +649,9 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
     }
   }
   ribbon = mountExcelRibbon(block, { getState, execute,
+    leave: target => { if (richEditor && !field?.contains(target)) richEditor.finish(true, false); },
     extensionReason: command => Object.hasOwn(commands, command) ? '' : '해당 전용 기능은 아직 연결되지 않았어요. 지원 완료로 처리하지 않아요.' }, ribbonHost);
+  block._excelExecute = execute;
   block._excelRibbonUpdate = ribbon.update;
   block._tableHistory = {
     editing: () => !!field,
@@ -605,9 +683,22 @@ export function mountNoteExcel(block, { documentMarkdown, changed, commitDocumen
     if (event.target !== active && event.target.matches("td[data-excel-row]")) select(event.target, false);
   });
   block.addEventListener("pointerdown", resizeColumn);
+  block.addEventListener('pointerdown', event => {
+    const cell = event.target.closest('td[data-excel-row]');
+    if (event.button !== 0 || !richEditor || !cell || field?.parentElement === cell) return;
+    event.preventDefault(); event.stopPropagation();
+    const position = location(cell);
+    if (richEditor.finish(true, false)) focusPosition(position);
+  }, true);
   block.addEventListener("mousedown", event => {
     dragging = false;
     const cell = event.target.closest("td[data-excel-row]");
+    if (richEditor && cell && field?.parentElement !== cell) {
+      event.preventDefault();
+      const position = location(cell);
+      if (richEditor.finish(true, false)) focusPosition(position);
+      return;
+    }
     if (event.button === 2 && !event.ctrlKey && cell && !field && intersects(selection, cellBounds(cell))) {
       event.preventDefault(); // Keep the selected columns when opening their context menu.
       return;

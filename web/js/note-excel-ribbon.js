@@ -23,6 +23,8 @@ export function mountExcelRibbon(block, context, host) {
   }
   function button(parent, label, command, value, style) {
     const b = el('button', 'excel-ribbon-button', label); b.type = 'button'; b.title = label; b.setAttribute('aria-label', label);
+    b.dataset.command = command;
+    b.addEventListener('pointerdown', e => { if (context.getState()?.richEditing) e.preventDefault(); });
     b.addEventListener('click', () => context.execute(command, value)); parent.append(b); controls.push(b);
     if (style) toggles.push({ b, ...style });
     return b;
@@ -46,6 +48,12 @@ export function mountExcelRibbon(block, context, host) {
   button(font, '기울임', 'toggle', ['font-style', 'italic', 'normal'], { key: 'font-style', value: 'italic' });
   button(font, '밑줄', 'toggle', ['text-decoration-line', 'underline', 'none'], { key: 'text-decoration-line', value: 'underline' });
   button(font, '이중 밑줄', 'double-underline');
+  for (const [label, command] of [['문자 선택 편집', 'character-edit'], ['문자 편집 확정', 'finish-character-edit'],
+    ['문자 서식 복사', 'copy-character-format'], ['문자 서식 적용', 'paste-character-format'],
+    ['글자 크게', 'grow'], ['글자 작게', 'shrink'], ['위 첨자', 'superscript'], ['아래 첨자', 'subscript']]) {
+    const b = button(font, label, command);
+    if (command !== 'character-edit') b.dataset.characterCommand = 'true';
+  }
   for (const [label, key, initial] of [['글자색', 'color', '#1d2634'], ['채우기', 'background-color', '#fff3b0']]) {
     const wrap = el('label', 'excel-ribbon-control', label); const input = el('input'); input.type = 'color'; input.value = initial; input.setAttribute('aria-label', label);
     input.addEventListener('change', () => context.execute(key, input.value)); wrap.append(input); font.append(wrap); controls.push(input);
@@ -93,19 +101,25 @@ export function mountExcelRibbon(block, context, host) {
     const valid = state && block.hasAttribute('data-excel-visible');
     if (!block.hasAttribute('data-excel-visible')) ribbon.hidden = true;
     const reason = !valid ? '표가 중복되었거나 원문이 바뀌었어요.' : state.composing ? '한글 조합 중 · 조합을 끝낸 뒤 명령을 사용하세요.'
-      : state.editing ? '셀 입력 중 · 리본을 누르면 값을 확정하고 셀 전체에 적용해요. 부분 글자 서식은 별도 기능이에요.' : '';
+      : state.richEditing ? '문자 선택 편집 · 글꼴은 선택 문자만, 나머지 명령은 확정 뒤 셀 전체에 적용해요. Enter 확정 · Esc 취소'
+      : state.editing ? '수식·숫자 원문 입력 중 · 리본 명령은 입력 확정 뒤 셀 전체에 적용해요.' : '';
     status.textContent = reason || `${RANGE_LABEL(state.range)} · 셀 전체`;
     name.textContent = valid ? RANGE_LABEL(state.range) : '선택 없음';
-    for (const input of controls) { input.disabled = !valid || !!state?.composing; input.title = reason || input.getAttribute('aria-label') || input.textContent; }
+    for (const input of controls) {
+      input.disabled = !valid || !!state?.composing;
+      if (input.dataset.characterCommand) input.hidden = !state?.richEditing;
+      input.title = reason || input.getAttribute('aria-label') || input.textContent;
+    }
     if (valid) {
+      const styles = state.characterStyles ?? state.cell?.styles ?? {};
       if (document.activeElement !== value) value.value = state.inputValue ?? state.cell?.displayText ?? '';
-      if (document.activeElement !== size) size.value = parseFloat(state.cell?.styles?.['font-size']) || 11;
+      if (document.activeElement !== size) size.value = parseFloat(styles['font-size']) || 11;
       for (const { input, key, fallback } of bindings) {
-        const current = state.cell?.styles?.[key] ?? fallback;
+        const current = styles[key] ?? fallback;
         if ([...input.options].some(option => option.value === current)) input.value = current;
         else input.selectedIndex = -1;
       }
-      for (const { b, key, value } of toggles) b.setAttribute('aria-pressed', String(state.cell?.styles?.[key] === value));
+      for (const { b, key, value } of toggles) b.setAttribute('aria-pressed', String(styles[key] === value));
       for (const b of extensions.querySelectorAll('[data-extension]')) {
         const why = context.extensionReason(b.dataset.extension);
         b.disabled ||= !!why; if (why) b.title = why;
@@ -123,6 +137,7 @@ export function mountExcelRibbon(block, context, host) {
     const key = event.key.toLowerCase();
     if (key === 'z' || key === 'y') { event.preventDefault(); event.stopPropagation(); context.execute(key === 'y' || event.shiftKey ? 'redo' : 'undo'); }
   });
+  ribbon.addEventListener('focusout', event => { if (!ribbon.contains(event.relatedTarget)) context.leave?.(event.relatedTarget); });
   update();
-  return { update, activate, destroy: () => ribbon.remove() };
+  return { root: ribbon, update, activate, destroy: () => ribbon.remove() };
 }

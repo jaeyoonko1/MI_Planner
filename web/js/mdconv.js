@@ -166,7 +166,10 @@ function excelCellText(displayText, richText) {
   if (richText) {
     return richText.map((line) => line.map((run) => {
       const decoration = run.styles["text-underline-style"] === "double" ? { "text-decoration-style": "double" } : {};
-      return `<span${excelStyle({ ...run.styles, ...decoration })}>${esc(run.text)}</span>`;
+      let text = `<span${excelStyle({ ...run.styles, ...decoration })}>${esc(run.text)}</span>`;
+      if (run.script === 'sup' || run.script === 'sub') text = `<${run.script}>${text}</${run.script}>`;
+      if (run.href) text = `<a href="${escAttr(run.href)}" data-md="1" title="${LINK_TITLE}">${text}</a>`;
+      return text;
     }).join("")).join("<br>");
   }
   return esc(displayText).replace(/\r\n?|\n/g, "<br>");

@@ -14,7 +14,7 @@
 import { BASE_PX, COLORS, HLS, LINK_HREF, SIZES, markdownUrl } from "./mdconv.js";
 import { EXCEL_HTML_NS, unwrapClipboardHtml } from "./excel-clipboard.js";
 import { cellSource, parseClipboardTable } from "./note-table-model.js";
-import { excelCellMetadata, excelColumnLayout, excelNumberSeparators, excelRowHeights, excelTextStyles, sameExcelTextStyles } from "./paste-excel.js";
+import { excelCellMetadata, excelColumnLayout, excelNumberSeparators, excelRowHeights, excelTextStyles, sameExcelTextStyles, isExcelTextLink } from "./paste-excel.js";
 
 // ---------------------------------------------------------------- limits --
 export const PASTE_LIMITS = { cells: 10000, rows: 1000, cols: 60 };
@@ -250,6 +250,12 @@ export function applyStyle(ctx, node, rules) {
   if (tag === "s" || tag === "strike" || tag === "del") next.s = true;
   if (tag === "font" && node.attrs.color) next.color = textPreset(node.attrs.color);
   if (tag === "a") next.href = safeHref(node.attrs.href);
+  if (ctx.excelStyles) {
+    const script = tag === 'sup' ? 'sup' : tag === 'sub' ? 'sub' : styleOf(node, rules)['vertical-align'];
+    if (script === 'super' || script === 'sup') next.script = 'sup';
+    else if (script === 'sub') next.script = 'sub';
+    else if (script === 'baseline') delete next.script;
+  }
   if (tag === "mark") next.bg = highlightPreset(styleOf(node, rules).background) || HLS[0];
   const css = styleOf(node, rules);
   const weight = css["font-weight"];
@@ -531,9 +537,10 @@ export function tableFromNode(tableNode, rules, limits = PASTE_LIMITS, excel = f
         if (layoutOnly && layoutColspan > 1 && cellNode.attrs["x:num"] === undefined) {
           origin.displaySpan = layoutColspan;
         }
-        if (excel && runs.some((run) => !run.br && !sameExcelTextStyles(run.excelStyles, ctx.excelStyles))) {
-          origin.richText = runsToLines(runs, (a, b) => sameExcelTextStyles(a.excelStyles, b.excelStyles))
-            .map((line) => line.map(({ text, excelStyles }) => ({ text, styles: excelStyles })));
+        if (excel && runs.some((run) => !run.br && (run.script || isExcelTextLink(run.href) || !sameExcelTextStyles(run.excelStyles, ctx.excelStyles)))) {
+          origin.richText = runsToLines(runs, (a, b) => a.script === b.script && a.href === b.href && sameExcelTextStyles(a.excelStyles, b.excelStyles))
+            .map((line) => line.map(({ text, excelStyles, script, href }) => ({ text, styles: excelStyles,
+              ...(script ? { script } : {}), ...(isExcelTextLink(href) ? { href } : {}) })));
         }
         origin.align = alignOf(css);
         for (let dr = 0; dr < rowspan && r + dr <= lastKeptRow; dr++) {

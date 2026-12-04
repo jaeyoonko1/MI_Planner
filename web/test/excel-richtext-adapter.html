@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>셀 문자 편집 어댑터 시험</title>
+<link rel="stylesheet" href="../css/theme.css">
+<link rel="stylesheet" href="../css/excel-richtext-edit.css">
+<style>
+  body { background: var(--bg); color: var(--text); font: 1rem var(--font); padding: 2rem }
+  main { max-width: 36rem; }
+  button, td { background: var(--panel); border: 1px solid var(--line-2); color: var(--text); padding: .5rem }
+  table { margin-block: .6rem; width: 100%; border-collapse: collapse }
+</style>
+<main><button>굵게</button><table><tr><td></td></tr></table><output>검증 중</output></main>
+<script type="module">
+import { openRichTextEditor } from "../js/excel-richtext-edit.js";
+import { readExcelTable, serializeExcelTable, editExcelCell } from "../js/excel-table-block.js";
+
+const params = new URLSearchParams(location.search);
+document.documentElement.dataset.mode = params.get("mode") || "dark";
+const initial = { displayText: "가나다\n\n마", value: { type: "number", raw: "123" },
+  richText: [[{ text: "가나다", styles: { color: "#728edf" } }], [], [{ text: "마", styles: {} }]] };
+const table = { version: 1, id: "sample", columns: ["col"], rows: [{ id: "row", cells: [initial] }] };
+const host = document.querySelector("td"), button = document.querySelector("button"), output = document.querySelector("output");
+const prefix = "앞\r\n<!-- column -->\r\n\r\n", suffix = "\r\n\r\n<!-- row -->\r\n뒤";
+let markdown = prefix + serializeExcelTable(table, "\r\n") + suffix;
+let submissions = 0, parses = 0, conflict = false, lastError = "", editor;
+function assert(ok, message) { if (!ok) throw Error(message); }
+const context = {
+  getState() {
+    const table = readExcelTable(markdown, "sample");
+    return { markdown, table, tableId: table.id, rowId: "row", columnId: "col", cell: table.rows[0].cells[0] };
+  },
+  commit(next, { expected }) {
+    submissions++;
+    if (expected !== markdown || conflict) return false;
+    markdown = next;
+    return true;
+  },
+};
+function open() {
+  editor = openRichTextEditor(host, context, {
+    isRibbonTarget: target => button.contains(target), close() {}, reportError: e => { lastError = e; },
+    resolveText({ table, rowId, columnId, text }) {
+      parses++;
+      return { table: editExcelCell(table, rowId, columnId, { displayText: text, value: { type: "text", raw: text } }) };
+    },
+  });
+}
+button.onclick = () => editor.format("bold");
+function selectMiddle() {
+  const node = editor.field.firstChild.firstChild;
+  getSelection().setBaseAndExtent(node, 2, node, 1);
+}
+try {
+  if (params.has("reopen")) {
+    markdown = localStorage.getItem("v051-fixture");
+    assert(context.getState().cell.value.raw === "123" && context.getState().cell.richText[0][1].styles["font-weight"] === "bold", "재열기");
+    open();
+  } else {
+    open();
+    selectMiddle();
+    button.focus();
+    button.click();
+    assert(getSelection().toString() === "나" && getSelection().direction === "backward"
+      && document.activeElement === editor.field, "선택/포커스 복원");
+    assert(editor.undo(), "초안 취소");
+    assert(editor.getDraft().richText[0].length === 1 && editor.redo(), "다시 실행");
+    const span = editor.field.firstChild;
+    editor.field.dispatchEvent(new CompositionEvent("compositionstart"));
+    assert(!editor.format("italic") && !editor.finish() && !editor.undo() && span === editor.field.firstChild, "조합 보호");
+    editor.field.dispatchEvent(new CompositionEvent("compositionend"));
+    conflict = true;
+    assert(!editor.finish() && editor.field.isConnected && getSelection().toString() === "나", "충돌 초안 유지");
+    conflict = false;
+    assert(editor.finish() && submissions === 2 && parses === 0, "서식 단일 저장");
+    assert(context.getState().cell.value.raw === "123" && context.getState().cell.richText[1].length === 0, "값 및 빈 줄");
+    assert(markdown.startsWith(prefix) && markdown.endsWith(suffix), "여러 단 주변 원문");
+    const saved = markdown;
+    localStorage.setItem("v051-fixture", saved);
+    open();
+    document.execCommand("insertText", false, "수정");
+    assert(editor.getDraft().displayText === "수정" && editor.finish() && parses === 1, "문자 편집 값 해석");
+    assert(context.getState().cell.value.raw === "수정", "값 모델 반영");
+    open();
+    editor.field.dispatchEvent(new CompositionEvent("compositionstart"));
+    const composingNode = editor.field.firstChild.firstChild;
+    composingNode.data = "한글";
+    editor.field.dispatchEvent(new InputEvent("input", { isComposing: true, data: "한글" }));
+    assert(editor.getDraft().displayText === "수정" && composingNode.isConnected, "조합 중 DOM 보존");
+    editor.field.dispatchEvent(new CompositionEvent("compositionend"));
+    assert(editor.getDraft().displayText === "한글" && editor.undo() && editor.getDraft().displayText === "수정", "조합 확정 및 취소");
+    editor.finish(false);
+    markdown = saved;
+    open();
+    editor.field.dispatchEvent(new KeyboardEvent("keydown", { key: "i", ctrlKey: true }));
+    markdown += "\n변경";
+    assert(!editor.finish() && lastError && editor.field.isConnected, "오래된 원문 거부");
+    editor.finish(false);
+    markdown = saved;
+    open();
+  }
+  getSelection().setBaseAndExtent(editor.field.childNodes[1].firstChild, 0, editor.field.childNodes[1].firstChild, 1);
+  if (params.has("composition")) {
+    editor.field.dispatchEvent(new CompositionEvent("compositionstart"));
+    const node = editor.field.childNodes[1].firstChild;
+    node.data = "한";
+    editor.field.dispatchEvent(new InputEvent("input", { isComposing: true, data: "한" }));
+    assert(!editor.format("bold") && !editor.finish() && editor.field.contains(node), "조합 중 캡처");
+  }
+  output.textContent = "PASS";
+} catch (error) {
+  output.textContent = "FAIL " + error.message;
+  console.error(error);
+}
+</script>
+</html>

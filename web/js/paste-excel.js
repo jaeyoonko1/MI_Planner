@@ -2,6 +2,8 @@
 
 export const isExcelDimension = (value) => typeof value === "string" && value.length <= 256
   && /^(?:\d+(?:\.\d+)?|\.\d+)(?:px|pt)?$/i.test(value);
+export const isExcelTextLink = value => typeof value === 'string' && value.length <= 8192
+  && /^(?:https?:|mailto:|onenote:|ftp:)[^\s<>"\\\u0000-\u001f\u007f]+$/i.test(value);
 const dimension = (value) => isExcelDimension(value) ? value : undefined;
 const color = /^(?:#[\da-f]{3}(?:[\da-f]{3})?|[a-z]+|rgba?\([\d., %/]+\))$/i;
 const fontFamily = /^(?:[\p{L}\p{M}\d _-]+|"[^"<>&\\]+"|'[^'<>&\\]+')(?:\s*,\s*(?:[\p{L}\p{M}\d _-]+|"[^"<>&\\]+"|'[^'<>&\\]+'))*$/u;

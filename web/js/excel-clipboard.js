@@ -74,7 +74,12 @@ function cellHtml(cell, rowSpan, colSpan) {
   const merge = (rowSpan > 1 ? ' rowspan="' + rowSpan + '"' : "") + (colSpan > 1 ? ' colspan="' + colSpan + '"' : "");
   const runsMatch = richText?.map(line => line.map(run => run.text).join("")).join("\n") === displayText;
   const content = runsMatch
-    ? richText.map(line => line.map(run => '<span' + cssAttribute(cellStyles(run.styles)) + '>' + escapeHtml(run.text) + '</span>').join("")).join(lineBreak)
+    ? richText.map(line => line.map(run => {
+      let text = '<span' + cssAttribute(cellStyles(run.styles)) + '>' + escapeHtml(run.text) + '</span>';
+      if (run.script === 'sup' || run.script === 'sub') text = '<' + run.script + '>' + text + '</' + run.script + '>';
+      if (run.href) text = '<a href="' + escapeHtml(run.href) + '">' + text + '</a>';
+      return text;
+    }).join("")).join(lineBreak)
     : multiline(displayText);
   return "<td" + merge + type + cssAttribute(styles) + ">" + content + "</td>";
 }

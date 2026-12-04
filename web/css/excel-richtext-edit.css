@@ -1,0 +1,20 @@
+.note-excel-rich-field {
+  box-sizing: border-box;
+  min-height: 1.5em;
+  min-width: 1ch;
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: text;
+  user-select: text;
+  background: var(--panel-2);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  padding: 2px 4px;
+}
+
+.note-excel-rich-field::selection,
+.note-excel-rich-field ::selection {
+  background-color: Highlight;
+  color: HighlightText;
+}

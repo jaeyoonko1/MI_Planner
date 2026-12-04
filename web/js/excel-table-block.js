@@ -1,7 +1,7 @@
 // Candidate Markdown storage for editable Excel tables. Unknown blocks stay in the Markdown source.
 import { joinBlocks, segment } from "./mdblocks.js";
 import { clipboardTableText, compareTableValues, parseClipboardTable, tableSortValue } from "./note-table-model.js";
-import { isExcelDimension, isExcelFillPattern, isExcelNumber, isExcelStyle } from "./paste-excel.js";
+import { isExcelDimension, isExcelFillPattern, isExcelNumber, isExcelStyle, isExcelTextLink } from "./paste-excel.js";
 import {
   bindExcelFormula, calculateExcelTable, copyExcelFormula, excelCalculatedDisplay, isExcelFormula,
   MAX_EXCEL_FORMULA_LENGTH, remapExcelFormulas,
@@ -30,7 +30,9 @@ function validValue(value) {
 
 function validRichText(lines) {
   return Array.isArray(lines) && [...lines].every(line => Array.isArray(line) && [...line].every(run =>
-    isRecord(run) && hasOnly(run, ["text", "styles"]) && typeof run.text === "string" && validStyles(run.styles)));
+    isRecord(run) && hasOnly(run, ["text", "styles", "script", "href"]) && typeof run.text === "string" && validStyles(run.styles)
+    && (run.script === undefined || run.script === 'sup' || run.script === 'sub')
+    && (run.href === undefined || isExcelTextLink(run.href))));
 }
 
 function validFill(fill) {
