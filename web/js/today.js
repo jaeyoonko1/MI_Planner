@@ -2,7 +2,9 @@
 import { api } from "./api.js";
 import { formatWait, formatThreshold } from "./eval-wait-model.js";
 import { hub } from "./hub.js";
-import { mountDay } from "./dayeditor.js";
+import { dayTitle, mountDay } from "./dayeditor.js";
+import { navTargets, nextLabel, prevLabel, validDate } from "./day-nav.js";
+import { toast } from "./toast.js";
 import { taskRow } from "./taskrow.js";
 import { chipRow, debounce, el, emptyState, errorState, parseISO, skeleton, svg, WD } from "./ui.js";
 import { pageHash } from "./wikilinks.js";
@@ -142,14 +144,78 @@ export async function renderToday(container, onViewed) {
     const left = el("section", "panel");
     const body = el("div", "panel-body");
     const status = el("span", "jstatus");
-    editor = mountDay(body, data.date, data.journal, {
+    let viewDate = data.date;
+    let moving = false;
+    const dayOptions = {
       toolbar: true,
       placeholder: "오늘 할 일을 불렛으로 쭉 쓰세요 — Tab으로 구조화, Ctrl+1로 ☐ ☑ ★ !",
       onState: (k, msg) => { status.dataset.k = k; status.textContent = msg; },
-    });
+    };
+    editor = mountDay(body, viewDate, data.journal, dayOptions);
+    const head = panelHead("cal", "오늘 일지");
+    const headTitle = head.querySelector("h2");
+    const nav = el("div", "day-nav");
+    nav.setAttribute("role", "group");
+    nav.setAttribute("aria-label", "일지 날짜 이동");
+    const prev = el("button", "btn quiet sm"), todayBtn = el("button", "btn quiet sm", "오늘"), next = el("button", "btn quiet sm");
+    for (const b of [prev, todayBtn, next]) b.type = "button";
+    const pick = el("input", "day-pick");
+    pick.type = "date";
+    pick.setAttribute("aria-label", "일지 날짜 선택");
+    const badge = el("span", "day-badge", "오늘이 아니에요");
+    nav.append(prev, todayBtn, next, pick);
+    head.append(badge, el("span", "grow"), nav);
+
+    function paintNav() {
+      const t = navTargets(viewDate, data.date);
+      headTitle.replaceChildren(svg("cal"), t.isToday ? "오늘 일지" : dayTitle(viewDate));
+      badge.hidden = t.isToday;
+      todayBtn.disabled = t.isToday;
+      prev.textContent = prevLabel(t.isToday);
+      next.textContent = nextLabel(t.isToday);
+      prev.setAttribute("aria-label", `${t.prev} 일지로 이동`);
+      next.setAttribute("aria-label", `${t.next} 일지로 이동`);
+      pick.value = viewDate;
+      left.classList.toggle("other-day", !t.isToday);
+    }
+
+    // Saves the day on screen first; another day's text then opens in the same editor (same save path).
+    async function goTo(date) {
+      if (moving || date === viewDate || !validDate(date)) { paintNav(); return; }
+      moving = true;
+      try {
+        if (!await hub.flushDays()) {
+          toast("저장하지 못한 변경이 있어 날짜를 옮기지 않았어요", { error: true });
+          paintNav();
+          return;
+        }
+        let content = data.journal;
+        if (date !== data.date) {
+          const month = await api.journal(date.slice(0, 7));
+          hub.putTasks(month.tasks);
+          content = month.days[date] || "";
+        }
+        if (!container.isConnected) return;
+        hub.clearDays();
+        body.replaceChildren();
+        viewDate = date;
+        editor = mountDay(body, viewDate, content, dayOptions);
+        paintNav();
+      } catch (e) {
+        toast(`일지를 열지 못했어요 · ${e.message}`, { error: true });
+        paintNav();
+      } finally {
+        moving = false;
+      }
+    }
+    prev.addEventListener("click", () => goTo(navTargets(viewDate, data.date).prev));
+    next.addEventListener("click", () => goTo(navTargets(viewDate, data.date).next));
+    todayBtn.addEventListener("click", () => goTo(data.date));
+    pick.addEventListener("change", () => goTo(pick.value));
     const foot = el("div", "panel-foot");
     foot.append(el("span", "", "☐ ☑ ★ ! 줄은 할일 목록·주간·월간과 같은 이슈예요"), el("span", "grow"), status);
-    left.append(panelHead("cal", "오늘 일지"), body, foot);
+    left.append(head, body, foot);
+    paintNav();
 
     const right = el("section", "panel");
     const rfoot = el("div", "panel-foot");
