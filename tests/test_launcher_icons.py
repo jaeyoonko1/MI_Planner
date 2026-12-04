@@ -99,17 +99,17 @@ def test_real_exe_icon_is_extracted_locally():
 # ---- native file dialog -----------------------------------------------------------------------
 def test_browse_returns_a_checked_path(env):
     app, c, _, _ = env
-    app.state.launcher_browse = lambda: EXE
+    app.state.launcher_browse = lambda *a: EXE
     r = c.post("/api/launcher/browse", headers=POST, content="{}")
-    assert r.status_code == 200 and r.json() == {"path": EXE}
+    assert r.status_code == 200 and r.json() == {"kind": "app", "path": EXE}
 
 
 def test_browse_cancel_and_forbidden_paths(env):
     app, c, _, _ = env
-    app.state.launcher_browse = lambda: None
+    app.state.launcher_browse = lambda *a: None
     assert c.post("/api/launcher/browse", headers=POST, content="{}").json() == {"cancelled": True}
     for bad in (r"C:\Windows\System32\cmd.exe", r"C:\Users\Public\x.lnk", r"C:\Temp\run.bat"):
-        app.state.launcher_browse = lambda bad=bad: bad
+        app.state.launcher_browse = lambda *a, bad=bad: bad
         r = c.post("/api/launcher/browse", headers=POST, content="{}")
         assert r.status_code == 422 and "path" not in r.json()
 
@@ -117,7 +117,7 @@ def test_browse_cancel_and_forbidden_paths(env):
 def test_browse_keeps_the_write_guard(env):
     app, c, _, _ = env
     opened = []
-    app.state.launcher_browse = lambda: opened.append(1) or EXE
+    app.state.launcher_browse = lambda *a: opened.append(1) or EXE
     assert c.post("/api/launcher/browse", headers={**POST, "origin": "http://evil.example.invalid"}, content="{}").status_code == 403
     assert c.post("/api/launcher/browse", headers={k: v for k, v in POST.items() if k != "x-mi-launcher"}, content="{}").status_code == 403
     assert c.post("/api/launcher/browse", headers=POST, content='{"a":1}').status_code == 422
@@ -129,7 +129,7 @@ def test_browse_when_no_dialog_is_available(env):
     app, c, _, _ = env
     from app import launcher_browse
 
-    def broken():
+    def broken(*args):
         raise launcher_browse.BrowseUnavailable
 
     app.state.launcher_browse = broken

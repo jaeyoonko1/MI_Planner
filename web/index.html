@@ -167,11 +167,12 @@
       <div class="launcher-kinds" id="launcher-kinds" role="group" aria-label="유형">
         <button class="launcher-filter" type="button" data-kind="link" aria-pressed="true">사내 링크</button>
         <button class="launcher-filter" type="button" data-kind="app" aria-pressed="false">Windows 프로그램</button>
+        <button class="launcher-filter" type="button" data-kind="file" aria-pressed="false">파일</button>
       </div>
       <label>이름<input id="launcher-f-label" maxlength="80" autocomplete="off"></label>
       <label>별칭 <small>쉼표로 구분 · 선택</small><input id="launcher-f-aliases" maxlength="300" autocomplete="off"></label>
       <label id="launcher-f-url-wrap">주소 <small>https로 시작</small><input id="launcher-f-url" maxlength="2048" autocomplete="off" inputmode="url" spellcheck="false"></label>
-      <label id="launcher-f-exe-wrap">설치 경로 <small>Program Files 아래 .exe</small><span class="launcher-exe-row"><input id="launcher-f-exe" maxlength="1024" autocomplete="off" spellcheck="false"><button class="btn sm" id="launcher-f-browse" type="button">찾아보기…</button></span></label>
+      <label id="launcher-f-exe-wrap">경로 <small id="launcher-f-exe-hint">Program Files 아래 .exe</small><span class="launcher-exe-row"><input id="launcher-f-exe" maxlength="1024" autocomplete="off" spellcheck="false"><button class="btn sm" id="launcher-f-browse" type="button">찾아보기…</button></span></label>
       <p class="launcher-form-note" id="launcher-form-note"></p>
       <p class="launcher-status" id="launcher-form-status" role="status"></p>
       <div class="launcher-actions">

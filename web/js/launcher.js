@@ -2,13 +2,14 @@ import { icon } from "./icons.js";
 import { toast } from "./toast.js";
 import { EDITING, OVERLAY, hoverAllowed as pointerMayOpen } from "./launcher-hover.js";
 import { formBody, formProblem } from "./launcher-edit-model.js";
+import { forgetIcons, iconUrls, loadIcon } from "./launcher-icon-cache.js";
 import { el } from "./ui.js";
 
 const PIN_KEY = "mi.launcher.pins";
 const PIN_LIMIT = 6;
 const BOTTOM_EDGE = 8;
-const TYPES = { link: "사내 링크", app: "Windows 프로그램" };
-const FILTERS = [["all", "전체"], ["link", "사내 링크"], ["app", "프로그램"]];
+const TYPES = { link: "사내 링크", app: "Windows 프로그램", file: "파일" };
+const FILTERS = [["all", "전체"], ["link", "사내 링크"], ["app", "프로그램"], ["file", "파일"]];
 const normalized = value => value.trim().normalize("NFC").toLowerCase();
 const byId = id => document.getElementById("launcher-" + id);
 
@@ -19,14 +20,14 @@ function action(label, className, handler) {
   return button;
 }
 
-async function request(path = "", { ticket, signal } = {}) {
+async function request(path = "", { ticket, signal, body } = {}) {
   const headers = { "X-MI-Launcher": "1" };
   const options = { headers, mode: "same-origin", cache: "no-store", redirect: "error", signal };
   if (path) {
     headers["Content-Type"] = "application/json";
     if (ticket) headers["X-MI-Launch-Ticket"] = ticket;
     options.method = "POST";
-    options.body = "{}";
+    options.body = body ? JSON.stringify(body) : "{}";
   }
   const response = await fetch("/api/launcher" + path, options);
   const data = await response.json().catch(() => null);
@@ -46,48 +47,22 @@ async function write(method, path, body, version) {
   if (!response.ok) {
     const error = new Error(data?.error || "바로가기를 저장하지 못했어요.");
     error.code = data?.code;
+    error.extension = data?.extension;
     throw error;
   }
   return data;
 }
 
-// Shortcut icons: fetched once through the guarded API, kept as object URLs; an initial stands in until then or on failure.
-const iconUrls = new Map();
-const iconLoads = new Map();
+// Icons: see launcher-icon-cache.js.
 const hueOf = text => {
   let hash = 2166136261;
   for (const ch of text) hash = Math.imul(hash ^ ch.codePointAt(0), 16777619) >>> 0;
   return hash % 360;
 };
+const extensionOf = path => (path.trim().replace(/^"(.*)"$/, "$1").match(/\.[A-Za-z0-9][A-Za-z0-9_+-]*$/)?.[0] || "").toLowerCase();
 const initialOf = label => Array.from(label.trim())[0]?.toUpperCase() || "?";
 
-async function loadIcon(id) {
-  if (iconUrls.has(id)) return iconUrls.get(id);
-  if (!iconLoads.has(id)) {
-    iconLoads.set(id, (async () => {
-      try {
-        const response = await fetch(`/api/launcher/entries/${encodeURIComponent(id)}/icon`, {
-          headers: { "X-MI-Launcher": "1" }, mode: "same-origin", cache: "force-cache", redirect: "error",
-          signal: AbortSignal.timeout(8000),
-        });
-        const type = response.headers.get("content-type") || "";
-        iconUrls.set(id, response.ok && /^image\/(png|x-icon|gif|jpeg)$/.test(type) ? URL.createObjectURL(await response.blob()) : "");
-      } catch {
-        iconUrls.set(id, "");
-      }
-      iconLoads.delete(id);
-      return iconUrls.get(id);
-    })());
-  }
-  return iconLoads.get(id);
-}
-
-function forgetIcons() {
-  for (const url of iconUrls.values()) if (url) URL.revokeObjectURL(url);
-  iconUrls.clear();
-}
-
-function shortcutIcon(item) {
+function shortcutIcon(item, version) {
   const box = el("span", "launcher-icon");
   box.setAttribute("aria-hidden", "true");
   const show = url => {
@@ -101,7 +76,7 @@ function shortcutIcon(item) {
   const initial = el("span", "launcher-initial", initialOf(item.label));
   // Links are always an initial with a colour fixed by the name: the server never fetches anything from the network.
   initial.style.setProperty("--h", String(hueOf(item.id + item.label)));
-  if (item.kind !== "app") {
+  if (item.kind === "link") {
     box.append(initial);
     return box;
   }
@@ -109,7 +84,7 @@ function shortcutIcon(item) {
   if (known) show(known);
   else {
     box.append(initial);
-    if (known === undefined) loadIcon(item.id).then(show);
+    if (known === undefined) loadIcon(item.id, version).then(show);
   }
   return box;
 }
@@ -299,7 +274,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     const buttons = visiblePins.map(id => items.find(item => item.id === id)).filter(Boolean).map(item => {
       const button = action(item.label, "launcher-dock-item", event => activate(item, event));
       button.dataset.launcherId = item.id;
-      button.prepend(shortcutIcon(item));
+      button.prepend(shortcutIcon(item, listVersion));
       button.title = item.ready ? item.label : item.label + " · 실행할 수 없음";
       button.setAttribute("aria-disabled", String(!item.ready));
       return button;
@@ -382,7 +357,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     earlier.disabled = at < 1;
     later.disabled = at < 0 || at >= pins.length - 1;
     launch.disabled = !item.ready;
-    launch.textContent = item.kind === "link" ? "새 탭에서 열기" : "실행";
+    launch.textContent = item.kind === "link" ? "새 탭에서 열기" : item.kind === "file" ? "열기" : "실행";
   }
 
   function drawResults(keep = false) {
@@ -410,7 +385,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
       const copy = el("span", "launcher-result-copy");
       copy.append(el("strong", "", item.label), el("small", "", item.url?.host || TYPES[item.kind]));
       const marker = !item.ready ? "사용 불가" : pins.includes(item.id) ? "고정" : "";
-      row.append(shortcutIcon(item), copy, el("span", "launcher-result-marker", marker));
+      row.append(shortcutIcon(item, listVersion), copy, el("span", "launcher-result-marker", marker));
       return row;
     });
     list.replaceChildren(...rows);
@@ -430,7 +405,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
       ...item, url: item.kind === "link" ? linkURL(item.url) : null,
       terms: [item.label, ...item.aliases].map(normalized),
     }));
-    items = available.filter(item => item.kind === "app" || item.url);
+    items = available.filter(item => item.kind !== "link" || item.url);
     invalid = count + available.length - items.length;
     catalogState = "ready";
     if (items.length && !invalid) {
@@ -493,7 +468,8 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
         : dock.dataset.open === "true" && !document.querySelector(OVERLAY));
     const originFocus = pointerFocus || null;
     if (!item.ready) {
-      launchError(item, "이 PC에서 프로그램 실행 설정과 설치 상태를 확인해 주세요.");
+      launchError(item, item.kind === "file" ? "이 PC에서 파일 열기 설정과 파일 위치를 확인해 주세요."
+        : "이 PC에서 프로그램 실행 설정과 설치 상태를 확인해 주세요.");
       return;
     }
     activeRequest = pending;
@@ -528,7 +504,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
         return;
       }
       if (fromDialog) announce("Windows에 실행을 요청하는 중…");
-      const path = "/apps/" + encodeURIComponent(item.id);
+      const path = (item.kind === "file" ? "/files/" : "/apps/") + encodeURIComponent(item.id);
       const { ticket } = await request(path + "/ticket");
       await request(path + "/open", { ticket });
       if (sameDialog()) dialog.close();
@@ -583,12 +559,13 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
 
   function setFormKind(kind) {
     form.dataset.kind = kind;
+    byId("f-exe-hint").textContent = kind === "file" ? "허용한 확장자의 파일 · 전체 경로" : "Program Files 아래 .exe";
     for (const button of byId("kinds").children) button.setAttribute("aria-pressed", String(button.dataset.kind === kind));
     formState.kind = kind;
   }
 
   function showForm(mode, item) {
-    formState = { mode, id: item?.id, kind: item?.kind || "link", enableApps: false };
+    formState = { mode, id: item?.id, kind: item?.kind || "link", approvals: {}, browseName: "" };
     form.dataset.mode = mode;
     byId("form-title").textContent = mode === "add" ? "바로가기 추가" : "바로가기 수정";
     fields.label.value = item?.label || "";
@@ -602,6 +579,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     formStatus.textContent = "";
     formStatus.classList.remove("is-error");
     formEnable.hidden = true;
+    delete formEnable.dataset.gate;
     formSave.disabled = false;
     setFormKind(formState.kind);
     form.hidden = false;
@@ -628,9 +606,12 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     if (at >= 0) select(at, true);
   }
 
-  async function saveForm(enableApps = false) {
+  async function saveForm(gate = "", approvedExtension = "") {
     if (!formState || formSave.disabled) return;
-    const values = { ...formState, enableApps, label: fields.label.value, aliases: fields.aliases.value,
+    if (gate) formState.approvals[gate] = gate === "allowExtension" ? approvedExtension : true;
+    const { approvals } = formState;
+    const values = { ...formState, enableApps: approvals.enableApps, allowExtension: approvals.allowExtension === extensionOf(fields.exe.value) ? approvals.allowExtension : "",
+      enableFiles: approvals.enableFiles, label: fields.label.value, aliases: fields.aliases.value,
       url: fields.url.value, exe: fields.exe.value };
     const problem = formProblem(values);
     if (problem) {
@@ -660,9 +641,17 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
       input.focus({ preventScroll: true });
     } catch (error) {
       if (formState !== state) return;
-      if (error.code === "apps_disabled") {
+      const asks = {
+        apps_disabled: ["enableApps", "프로그램 실행이 꺼져 있어요. 이 PC에서 프로그램 실행을 켜고 저장할까요?", "프로그램 실행 켜고 저장"],
+        files_disabled: ["enableFiles", "파일 열기가 꺼져 있어요. 이 PC에서 파일 열기를 켜고 저장할까요?", "파일 열기 켜고 저장"],
+        extension_unlisted: ["allowExtension", `이 확장자를 허용할까요? ${error.extension || ""} 파일을 등록하고 열 수 있게 돼요.`, "허용하고 저장"],
+      }[error.code];
+      if (asks) {
+        formEnable.dataset.gate = asks[0];
+        formEnable.dataset.extension = error.extension || "";
+        formEnable.textContent = asks[2];
         formEnable.hidden = false;
-        formError("프로그램 실행이 꺼져 있어요. 이 PC에서 프로그램 실행을 켜고 저장할까요?");
+        formError(asks[1]);
         formEnable.focus({ preventScroll: true });
       } else if (error.code === "stale") {
         formError(error.message);
@@ -676,6 +665,27 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     }
   }
 
+  const stemOf = text => text.replace(/^.*[\\/]/, "").replace(/\.[^.]*$/, "");
+
+  // A picked or dropped path (or the original of a shortcut) fills the form; the server already checked it.
+  function applyPicked(result, hint = "") {
+    if (!formState) return;
+    if (formState.mode === "edit" && result.kind !== formState.kind) {
+      formError(formState.kind === "file" ? "이 항목은 파일이에요. 프로그램은 새 바로가기로 추가해 주세요."
+        : "이 항목은 프로그램이에요. 파일은 새 바로가기로 추가해 주세요.");
+      return;
+    }
+    if (formState.mode === "add") setFormKind(result.kind);
+    fields.exe.value = result.path;
+    if (formState.mode === "add" && !fields.label.value.trim()) fields.label.value = hint || stemOf(result.path);
+    formState.approvals = {};
+    formEnable.hidden = true;
+    formStatus.classList.remove("is-error");
+    formStatus.textContent = result.had_arguments
+      ? "바로가기에 붙어 있던 인자는 버리고 원본만 등록해요."
+      : result.from_shortcut ? "바로가기가 가리키는 원본을 찾았어요." : "";
+  }
+
   async function browseExe() {
     const browse = byId("f-browse");
     if (!formState || browse.disabled) return;
@@ -684,16 +694,77 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     formStatus.classList.remove("is-error");
     formStatus.textContent = "파일 선택 창을 열었어요. 창이 안 보이면 작업 표시줄을 확인해 주세요.";
     try {
-      const result = await request("/browse");
+      const body = { kind: state.kind === "file" ? "file" : "app" };
+      if (state.browseName) body.name = state.browseName;
+      const result = await request("/browse", { body });
       if (formState !== state) return;
       formStatus.textContent = "";
-      if (result.path) fields.exe.value = result.path;
+      if (result.path) applyPicked(result, stemOf(state.browseName || ""));
     } catch (error) {
       if (formState === state) formError(error instanceof TypeError ? "파일 선택 요청에 연결하지 못했어요." : error.message);
     } finally {
       browse.disabled = false;
     }
   }
+
+  const hasFiles = event => Array.from(event.dataTransfer?.types || []).includes("Files");
+
+  async function dropFile(file) {
+    if (!dialog.open && !open()) return;
+    if (!formState || (formState.mode === "add" && form.hidden)) showForm("add");
+    if (!formState) return;
+    const state = formState;
+    if (/\.lnk$/i.test(file.name)) {
+      if (file.size > 65536) {
+        formError("바로가기 파일이 너무 커요. (64KB 이하만 읽어요)");
+        return;
+      }
+      formStatus.classList.remove("is-error");
+      formStatus.textContent = "바로가기의 원본을 찾는 중…";
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        let binary = "";
+        for (let at = 0; at < bytes.length; at += 8192) binary += String.fromCharCode(...bytes.subarray(at, at + 8192));
+        const result = await request("/resolve-lnk", { body: { lnk: btoa(binary) } });
+        if (formState === state) applyPicked(result, stemOf(file.name));
+      } catch (error) {
+        if (formState === state) formError(error instanceof TypeError ? "바로가기 읽기 요청에 연결하지 못했어요." : error.message);
+      }
+      return;
+    }
+    // A browser never reveals where a dropped file lives, so the path has to come from the picker or the clipboard.
+    if (state.mode === "add") setFormKind(/\.exe$/i.test(file.name) ? "app" : "file");
+    if (state.mode === "add" && !fields.label.value.trim()) fields.label.value = stemOf(file.name);
+    state.browseName = file.name;
+    formStatus.classList.remove("is-error");
+    formStatus.textContent = "브라우저가 끌어온 파일의 위치를 알려주지 않아요. ‘찾아보기…’에서 같은 파일을 고르거나, "
+      + "탐색기에서 파일을 선택하고 Ctrl+Shift+C로 복사한 경로를 붙여넣어 주세요.";
+  }
+
+  function acceptDrops(target) {
+    target.addEventListener("dragover", event => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+      target.classList.add("is-dropping");
+    });
+    target.addEventListener("dragleave", event => {
+      if (!target.contains(event.relatedTarget)) target.classList.remove("is-dropping");
+    });
+    target.addEventListener("drop", event => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      target.classList.remove("is-dropping");
+      const file = event.dataTransfer.files[0];
+      if (file) dropFile(file);
+    });
+  }
+  for (const target of [dock, top, dialog]) acceptDrops(target);
+  document.addEventListener("dragover", event => {
+    // Carrying a file toward the bottom edge brings the dock up so it can be dropped on.
+    if (hasFiles(event) && event.clientY >= window.innerHeight - 48 && dock.dataset.open !== "true"
+        && !document.querySelector(OVERLAY)) showDock();
+  });
 
   async function removeSelected() {
     const item = results[selected];
@@ -732,7 +803,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     if (button && formState?.mode === "add") setFormKind(button.dataset.kind);
   });
   byId("f-cancel").addEventListener("click", () => hideForm(true));
-  formEnable.addEventListener("click", () => saveForm(true));
+  formEnable.addEventListener("click", () => saveForm(formEnable.dataset.gate, formEnable.dataset.extension));
   form.addEventListener("submit", event => {
     event.preventDefault();
     saveForm();

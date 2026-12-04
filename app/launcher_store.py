@@ -19,19 +19,21 @@ from threading import Lock
 from typing import Callable
 from urllib.parse import urlsplit
 
-from app.launcher import ID, MAX_ENTRIES, _exe_syntax, _label, _link, _origin
+from app.launcher import (BLOCKED_EXTENSIONS, ID, MAX_ENTRIES, MAX_EXTENSIONS, _exe_syntax, _label, _link, _origin, file_syntax,
+                          normalize_extension)
 
 _LOCK = Lock()
 LOCK_WAIT = 3.0
 MAX_BODY = 8192
-FIELDS = {"kind", "label", "aliases", "url", "exe", "enable_apps"}
+FIELDS = {"kind", "label", "aliases", "url", "exe", "path", "enable_apps", "enable_files", "allow_extension"}
 
 
 class StoreError(Exception):
-    def __init__(self, message: str, status: int = 422, code: str = "") -> None:
+    def __init__(self, message: str, status: int = 422, code: str = "", extra: dict | None = None) -> None:
         super().__init__(message)
         self.status = status
         self.code = code
+        self.extra = extra or {}
 
 
 @dataclass(frozen=True)
@@ -177,18 +179,26 @@ def _fields(body: object, *, partial: bool) -> dict:
         if len(aliases) > 12:
             raise StoreError("별칭은 12개까지 넣을 수 있어요.")
         result["aliases"] = aliases
-    for key in ("url", "exe"):
+    for key in ("url", "exe", "path"):
         if key in body:
             if not isinstance(body[key], str):
                 raise StoreError("요청 내용이 올바르지 않아요.")
-            result[key] = body[key].strip()
-    if "enable_apps" in body:
-        if not isinstance(body["enable_apps"], bool):
+            text = body[key].strip()
+            if len(text) > 1 and text[0] == text[-1] == '"':  # Explorer's "Copy as path" adds the quotes
+                text = text[1:-1].strip()
+            result[key] = text
+    for key in ("enable_apps", "enable_files"):
+        if key in body:
+            if not isinstance(body[key], bool):
+                raise StoreError("요청 내용이 올바르지 않아요.")
+            result[key] = body[key]
+    if "allow_extension" in body:  # the approval names the extension it was given for
+        if not isinstance(body["allow_extension"], str):
             raise StoreError("요청 내용이 올바르지 않아요.")
-        result["enable_apps"] = body["enable_apps"]
+        result["allow_extension"] = body["allow_extension"]
     if "kind" in body:
-        if body["kind"] not in ("link", "app"):
-            raise StoreError("유형은 링크나 프로그램이어야 해요.")
+        if body["kind"] not in ("link", "app", "file"):
+            raise StoreError("유형은 링크, 프로그램, 파일 중 하나여야 해요.")
         result["kind"] = body["kind"]
     return result
 
@@ -218,6 +228,32 @@ def _exe(raw: str, check: Callable[[str], object]) -> str:
     if not path or check(str(path)) is None:
         raise StoreError("이 프로그램은 등록할 수 없어요. 로컬 고정 드라이브의 Program Files 아래 설치된 .exe만 쓸 수 있어요.")
     return str(path)
+
+
+def _file(raw: str, check: Callable[[str], object]) -> tuple[str, str]:
+    parsed = file_syntax(raw) if raw else None
+    if not parsed:
+        if raw and Path(raw).suffix.lower() in BLOCKED_EXTENSIONS:
+            raise StoreError("이 확장자는 보안상 파일로 등록할 수 없어요. (.exe는 프로그램으로 등록하세요)", 422, "extension_blocked")
+        raise StoreError("이 파일은 등록할 수 없어요. 로컬 드라이브에 있는 파일의 전체 경로를 입력해 주세요.")
+    if check(str(parsed[0])) is None:
+        raise StoreError("이 파일은 등록할 수 없어요. 로컬 고정 드라이브에 실제로 있는 파일이어야 하고, 바로가기·연결 폴더·네트워크 경로는 쓸 수 없어요.")
+    return str(parsed[0]), parsed[1]
+
+
+def _file_gates(section: dict, extension: str, fields: dict) -> None:
+    """Both questions are answered by the person, one time each; nothing is written until they are."""
+    listed = {normalize_extension(item) for item in section.get("file_extensions", [])}
+    if extension not in listed:
+        if normalize_extension(fields.get("allow_extension")) != extension:
+            raise StoreError(f"{extension} 확장자를 허용할까요?", 409, "extension_unlisted", {"extension": extension})
+        if len(section.get("file_extensions", [])) >= MAX_EXTENSIONS:  # more would make the whole list unreadable
+            raise StoreError("허용할 수 있는 확장자 수를 넘었어요.")
+        section["file_extensions"] = [*section.get("file_extensions", []), extension]
+    if section.get("files_enabled") is not True:
+        if fields.get("enable_files") is not True:
+            raise StoreError("파일 열기가 꺼져 있어요. 켜고 저장할지 확인해 주세요.", 409, "files_disabled")
+        section["files_enabled"] = True
 
 
 def _new_id(section: dict) -> str:
@@ -341,7 +377,8 @@ def _check_version(data: dict, expected: object) -> None:
         raise StoreError("다른 곳에서 바로가기가 바뀌었어요. 목록을 새로 불러왔어요. 확인한 뒤 다시 시도해 주세요.", 409, "stale")
 
 
-def add_entry(path: Path, body: object, exe_check: Callable[[str], object], expected: object = None) -> str:
+def add_entry(path: Path, body: object, exe_check: Callable[[str], object], expected: object = None,
+              file_check: Callable[[str], object] = lambda raw: None) -> str:
     with _exclusive(path):
         text, data = _read(path)
         _check_version(data, expected)
@@ -349,7 +386,7 @@ def add_entry(path: Path, body: object, exe_check: Callable[[str], object], expe
         fields = _fields(body, partial=False)
         kind = fields.get("kind")
         if kind is None:
-            raise StoreError("유형은 링크나 프로그램이어야 해요.")
+            raise StoreError("유형은 링크, 프로그램, 파일 중 하나여야 해요.")
         if len(section.get("entries", [])) >= MAX_ENTRIES:
             raise StoreError("등록할 수 있는 바로가기 수를 넘었어요.")
         allow_http = section.get("allow_http") is True
@@ -357,6 +394,9 @@ def add_entry(path: Path, body: object, exe_check: Callable[[str], object], expe
         if kind == "link":
             entry["url"], origin = _normalized_link(fields.get("url", ""), allow_http)
             _add_origin(section, origin, allow_http)
+        elif kind == "file":
+            entry["path"], extension = _file(fields.get("path", ""), file_check)
+            _file_gates(section, extension, fields)
         else:
             entry["exe"] = _exe(fields.get("exe", ""), exe_check)
             _apps_gate(section, fields.get("enable_apps"))
@@ -367,7 +407,7 @@ def add_entry(path: Path, body: object, exe_check: Callable[[str], object], expe
 
 
 def update_entry(path: Path, entry_id: str, body: object, exe_check: Callable[[str], object],
-                 expected: object = None) -> str:
+                 expected: object = None, file_check: Callable[[str], object] = lambda raw: None) -> str:
     with _exclusive(path):
         text, data = _read(path)
         _check_version(data, expected)
@@ -386,8 +426,14 @@ def update_entry(path: Path, entry_id: str, body: object, exe_check: Callable[[s
             if fields.get("url"):
                 entry["url"], origin = _normalized_link(fields["url"], allow_http)
                 _add_origin(section, origin, allow_http)
+        elif entry.get("kind") == "file":
+            if fields.get("url") or fields.get("exe"):
+                raise StoreError("요청 내용이 올바르지 않아요.")
+            if fields.get("path"):
+                entry["path"], extension = _file(fields["path"], file_check)
+                _file_gates(section, extension, fields)
         else:
-            if fields.get("url"):
+            if fields.get("url") or fields.get("path"):
                 raise StoreError("요청 내용이 올바르지 않아요.")
             if fields.get("exe"):
                 entry["exe"] = _exe(fields["exe"], exe_check)

@@ -25,6 +25,11 @@ EXECUTION_HOSTS = {
     "msiexec", "node", "powershell", "pwsh", "python", "pythonw", "reg", "regasm", "regsvcs",
     "regsvr32", "rundll32", "wscript", "wsl", "wt",
 }
+BLOCKED_EXTENSIONS = frozenset({
+    ".exe", ".com", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".msi",
+    ".msp", ".scr", ".pif", ".cpl", ".hta", ".lnk", ".url", ".reg", ".jar", ".dll", ".sys", ".inf",
+})
+EXTENSION = re.compile(r"\.[a-z0-9][a-z0-9_+-]{0,15}", re.ASCII)
 MAX_ENTRIES = 500
 TICKET_LIFETIME = 15.0
 RELAUNCH_DELAY = 2.0
@@ -51,6 +56,8 @@ class Catalog:
     entries: dict[str, Entry]
     apps_enabled: bool = False
     invalid: int = 0
+    files_enabled: bool = False
+    file_extensions: frozenset = frozenset()
 
 
 def _label(value: object, limit: int) -> bool:
@@ -113,6 +120,101 @@ def _exe_syntax(raw: object) -> PureWindowsPath | None:
     return path
 
 
+def normalize_extension(raw: object) -> str | None:
+    """".DCURL" -> ".dcurl"; None for anything that is not a plain extension or is permanently blocked."""
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip().lower()
+    if text and not text.startswith("."):
+        text = "." + text
+    return text if EXTENSION.fullmatch(text) and text not in BLOCKED_EXTENSIONS else None
+
+
+def _plain_syntax(raw: object) -> PureWindowsPath | None:
+    """Drive-letter path in plain printable text. Rejects UNC, the extended-length prefix, alternate data streams,
+    device-style names, trailing dots or spaces and empty components."""
+    if not isinstance(raw, str) or len(raw) > 1024 or not re.match(r"^[A-Za-z]:[\\/]", raw):
+        return None
+    if any(not ch.isprintable() or ch in '*?"<>|%' for ch in raw):
+        return None
+    components = re.split(r"[\\/]", raw[3:])
+    if any(not part or part[-1] in " ." or ":" in part or part.upper().split(".")[0] in RESERVED
+           for part in components):
+        return None
+    return PureWindowsPath(raw)
+
+
+def file_syntax(raw: object) -> tuple[PureWindowsPath, str] | None:
+    """A local drive-letter path to a file with a non-blocked extension."""
+    path = _plain_syntax(raw)
+    extension = normalize_extension(path.suffix) if path else None
+    return (path, extension) if path and extension and path.name != path.suffix else None
+
+
+RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{n}" for n in range(1, 10)), *(f"LPT{n}" for n in range(1, 10))}
+MAX_EXTENSIONS = 200
+
+
+def _local_file(path: PureWindowsPath) -> Path | None:
+    """Local fixed drive, no reparse point or junction on any component, canonical spelling, regular file."""
+    if os.name != "nt":
+        return None
+    target = Path(str(path))
+    try:
+        if ctypes.windll.kernel32.GetDriveTypeW(ctypes.c_wchar_p(target.anchor)) != 3:  # DRIVE_FIXED
+            return None
+        for part in (target, *target.parents):
+            if part.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                return None
+        if target.resolve(strict=True) != target or not target.is_file():
+            return None
+        return target
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def file_target(raw: str) -> Path | None:
+    """The real file behind a registered path, or None. Called again right before opening."""
+    parsed = file_syntax(raw)
+    return _local_file(parsed[0]) if parsed else None
+
+
+def lnk_source(raw: str) -> Path | None:
+    """A picked .lnk, checked like any other local file before a single byte of it is read (and size-capped)."""
+    path = _plain_syntax(raw)
+    if not path or path.suffix.lower() != ".lnk" or path.name == path.suffix:
+        return None
+    target = _local_file(path)
+    try:
+        return target if target and target.stat().st_size <= 65536 else None
+    except OSError:
+        return None
+
+
+def hold_file(target: Path):
+    """Keep a handle on the file (sharing read and write, never delete) so it cannot be renamed, deleted or have a
+    folder above it replaced by a junction until the returned closer runs. Closes the gap between the last check and
+    the moment Windows opens the file. None when the file cannot be held."""
+    if os.name != "nt":
+        return None
+    from ctypes import wintypes
+    kernel32 = ctypes.windll.kernel32
+    kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                                     wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    # GENERIC_READ (attribute-only access would skip sharing checks), share read|write, OPEN_EXISTING, OPEN_REPARSE_POINT
+    handle = kernel32.CreateFileW(str(target), 0x80000000, 0x3, None, 3, 0x200000, None)
+    if handle in (None, wintypes.HANDLE(-1).value):
+        return None
+    return lambda: kernel32.CloseHandle(handle)
+
+
+def open_file(target: Path) -> None:
+    """Hand the file to the program Windows associates with it (verb "open"); nothing else is run by us."""
+    os.startfile(str(target), "open")  # noqa: S606 - extension allow-list and path checks happen before this
+
+
 def read_catalog(path: Path) -> Catalog:
     try:
         return catalog_from_config(load_config(path))
@@ -134,6 +236,18 @@ def catalog_from_config(config: dict) -> Catalog:
             or not isinstance(raw_origins, list) or len(raw_origins) > MAX_ENTRIES):
         return Catalog({}, invalid=1)
     allow_http = section.get("allow_http") is True
+    raw_extensions = section.get("file_extensions", [])
+    extensions: set[str] = set()
+    invalid = 0
+    if not isinstance(raw_extensions, list) or len(raw_extensions) > MAX_EXTENSIONS:
+        invalid += 1
+        raw_extensions = []
+    for raw in raw_extensions:
+        extension = normalize_extension(raw)
+        if extension:
+            extensions.add(extension)
+        else:
+            invalid += 1
     allowed = set()
     for raw in raw_origins:
         if not isinstance(raw, str) or len(raw) > 300:
@@ -145,7 +259,6 @@ def catalog_from_config(config: dict) -> Catalog:
 
     entries = {}
     duplicates = set()
-    invalid = 0
     for item in raw_entries:
         if not isinstance(item, dict):
             invalid += 1
@@ -153,13 +266,16 @@ def catalog_from_config(config: dict) -> Catalog:
         key, label, kind = item.get("id"), item.get("label"), item.get("kind")
         aliases = item.get("aliases", [])
         if (not isinstance(key, str) or not ID.fullmatch(key) or not _label(label, 80)
-                or kind not in ("link", "app") or not isinstance(aliases, list) or len(aliases) > 12
+                or kind not in ("link", "app", "file") or not isinstance(aliases, list) or len(aliases) > 12
                 or not all(_label(alias, 48) for alias in aliases)):
             invalid += 1
             continue
-        raw = item.get("url") if kind == "link" else item.get("exe")
+        raw = item.get("url") if kind == "link" else item.get("path" if kind == "file" else "exe")
         if kind == "link":
             target = _link(raw, allowed, allow_http)
+        elif kind == "file":
+            parsed = file_syntax(raw)
+            target = str(parsed[0]) if parsed and parsed[1] in extensions else None
         else:
             exe = _exe_syntax(raw)
             target = str(exe) if exe else None
@@ -172,7 +288,8 @@ def catalog_from_config(config: dict) -> Catalog:
             duplicates.add(key)
             continue
         entries[key] = Entry(key, label, kind, tuple(aliases), target)
-    return Catalog(entries, section.get("apps_enabled") is True, invalid)
+    return Catalog(entries, section.get("apps_enabled") is True, invalid,
+                   section.get("files_enabled") is True, frozenset(extensions))
 
 
 def windows_target(raw: str) -> Path | None:

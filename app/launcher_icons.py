@@ -44,7 +44,17 @@ def exe_icon_png(path: Path) -> bytes | None:
         return None
 
 
-def _extract(path: str) -> bytes | None:
+def type_icon_png(extension: str) -> bytes | None:
+    """The icon Windows shows for an extension (its associated program), from the extension alone: no file is read."""
+    if sys.platform != "win32":
+        return None
+    try:
+        return _extract(extension, by_type=True)
+    except Exception:  # noqa: BLE001 - decoration only
+        return None
+
+
+def _extract(path: str, by_type: bool = False) -> bytes | None:
     import ctypes
     from ctypes import wintypes
 
@@ -79,7 +89,20 @@ def _extract(path: str) -> bytes | None:
                                 ctypes.c_void_p, wintypes.UINT]
 
     large = ctypes.c_void_p()
-    if shell32.ExtractIconExW(path, 0, ctypes.byref(large), None, 1) < 1 or not large.value:
+    if by_type:
+        class SHFILEINFO(ctypes.Structure):
+            _fields_ = [("hIcon", ctypes.c_void_p), ("iIcon", ctypes.c_int), ("dwAttributes", wintypes.DWORD),
+                        ("szDisplayName", ctypes.c_wchar * 260), ("szTypeName", ctypes.c_wchar * 80)]
+
+        shell32.SHGetFileInfoW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(SHFILEINFO),
+                                           wintypes.UINT, wintypes.UINT]
+        shell32.SHGetFileInfoW.restype = ctypes.c_void_p
+        found = SHFILEINFO()
+        # SHGFI_ICON | SHGFI_USEFILEATTRIBUTES: look up by name only, never touch a file.
+        if not shell32.SHGetFileInfoW(path, 0x80, ctypes.byref(found), ctypes.sizeof(found), 0x100 | 0x10)                 or not found.hIcon:
+            return None
+        large = ctypes.c_void_p(found.hIcon)
+    elif shell32.ExtractIconExW(path, 0, ctypes.byref(large), None, 1) < 1 or not large.value:
         return None
     info = ICONINFO()
     dc = user32.GetDC(None)
@@ -154,3 +177,7 @@ def cached(cache_dir: Path, key: str, produce) -> tuple[bytes, str] | None:
 
 def program_icon(cache_dir: Path, exe: Path, produce=exe_icon_png) -> tuple[bytes, str] | None:
     return cached(cache_dir, f"app|{exe}|{_stamp(exe)}", lambda: produce(exe))
+
+
+def file_icon(cache_dir: Path, extension: str, produce=type_icon_png) -> tuple[bytes, str] | None:
+    return cached(cache_dir, f"type|{extension}", lambda: produce(extension))

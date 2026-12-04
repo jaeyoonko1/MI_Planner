@@ -275,7 +275,8 @@
 }
 .launcher-form input:focus-visible { outline: 0; border-color: var(--sel-bd); box-shadow: 0 0 0 1px var(--sel-bd); }
 .launcher-form[data-kind="link"] #launcher-f-exe-wrap,
-.launcher-form[data-kind="app"] #launcher-f-url-wrap { display: none; }
+.launcher-form[data-kind="app"] #launcher-f-url-wrap,
+.launcher-form[data-kind="file"] #launcher-f-url-wrap { display: none; }
 .launcher-kinds { display: flex; gap: 6px; }
 .launcher-form[data-mode="edit"] .launcher-kinds button:not([aria-pressed="true"]) { display: none; }
 .launcher-form-note { color: var(--muted); font-size: 11.5px; }
@@ -299,3 +300,5 @@
 .launcher-exe-row { display: flex; gap: 6px; align-items: stretch; }
 .launcher-exe-row input { flex: 1; min-width: 0; }
 .launcher-exe-row button { flex: none; }
+
+.launcher-dock.is-dropping, .launcher-dialog.is-dropping { outline: 2px dashed var(--accent, #3b82f6); outline-offset: -4px; }
