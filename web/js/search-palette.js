@@ -28,7 +28,7 @@ export function mountSearchPalette({ commands, openIssue, openJournal, captureOp
   input.type = "search";
   input.maxLength = 250;
   input.autocomplete = "off";
-  input.placeholder = "페이지 · 할일 · 일지 · 명령 검색";
+  input.placeholder = "페이지 · 할일 · 일지 · 첨부 · 명령 검색";
   input.setAttribute("aria-label", input.placeholder);
   input.setAttribute("role", "combobox");
   input.setAttribute("aria-haspopup", "listbox");
@@ -113,7 +113,9 @@ export function mountSearchPalette({ commands, openIssue, openJournal, captureOp
     render([commandGroup], "검색 중…");
     timer = setTimeout(async () => {
       try {
-        const { pages, tasks, journal = [] } = await api.search(query, { include_journal: true });
+        const { pages, tasks, journal = [], attachments = [] } = await api.search(query, {
+          include_journal: true, include_attachments: true,
+        });
         if (generation !== stamp || !modal.open) return;
         render([
           ["일지", journal.map(entry => ({
@@ -124,6 +126,11 @@ export function mountSearchPalette({ commands, openIssue, openJournal, captureOp
           }))],
           ["할일", tasks.map(task => ({
             ...task, detail: "#" + task.id, run: () => openIssue(task.id),
+          }))],
+          ["첨부", attachments.map(entry => ({
+            title: entry.name, detail: entry.path,
+            snippet: entry.status === "missing" ? "저장본 없음" : entry.status === "linked" ? "등록된 링크" : "",
+            run: () => { location.hash = pageHash(entry.path); },
           }))],
           commandGroup,
         ]);

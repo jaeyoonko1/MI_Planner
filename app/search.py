@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta
 from html.parser import HTMLParser
 from typing import Callable, Iterator
 
-from app import excel_table_search, issue_pages, journal
+from app import excel_table_search, issue_pages, journal, search_attachments
 from app.inline_format import strip_inline
 from app.repositories import tasks
 from app.vault import Vault, VaultError, content_revision
@@ -143,16 +143,23 @@ def _journal_matches(page: dict, query: str) -> Iterator[tuple[tuple[int, int], 
             }
 
 
-def search(vault: Vault, conn: sqlite3.Connection, query: str, limit: int, *, include_journal: bool = False) -> dict:
+def search(
+    vault: Vault, conn: sqlite3.Connection, query: str, limit: int, *,
+    include_journal: bool = False, include_attachments: bool = False,
+) -> dict:
     results: dict[str, list[dict]] = {"pages": [], "tasks": []}
     if include_journal:
         results["journal"] = []
+    if include_attachments:
+        results["attachments"] = []
     query = _key(query)
     if not query:
         return results
 
     page_hits: list[tuple[int, dict]] = []
     journal_hits: list[tuple[tuple[int, int], dict]] = []
+    attachment_hits: list[tuple[tuple[int, str, str], dict]] = []
+    attachment_root = vault.root.resolve() if include_attachments else None
     linked: dict[int, tuple[str, str]] = {}
     for page in _pages(vault.tree()):
         path, title, kind = page["path"], page["title"], page["type"]
@@ -160,6 +167,11 @@ def search(vault: Vault, conn: sqlite3.Connection, query: str, limit: int, *, in
         body = _plain(record["content"] if record else "", kind)
         if include_journal and kind == "journal" and record:
             journal_hits.extend(_journal_matches(record, query))
+        if attachment_root is not None and record:
+            for name, status in search_attachments.page_attachment_names(attachment_root, path):
+                match = _match(name, "", "", query)
+                if match:
+                    attachment_hits.append(((match[0], _key(name), path), {"name": name, "path": path, "status": status}))
         if page["task_id"] is not None:
             linked[page["task_id"]] = (path, body)
         match = _match(title, path, body, query)
@@ -182,6 +194,9 @@ def search(vault: Vault, conn: sqlite3.Connection, query: str, limit: int, *, in
     if include_journal:
         journal_hits.sort(key=lambda hit: hit[0])
         results["journal"] = [item for _, item in journal_hits[:limit]]
+    if include_attachments:
+        attachment_hits.sort(key=lambda hit: hit[0])
+        results["attachments"] = [item for _, item in attachment_hits[:limit]]
     return results
 
 

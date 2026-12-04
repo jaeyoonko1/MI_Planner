@@ -78,6 +78,59 @@ def test_search_journal_returns_distinct_saved_days_and_keeps_legacy_shape(tmp_p
         assert month.read_text(encoding="utf-8") == before
 
 
+def test_search_attachments_uses_managed_page_files_and_registered_names(tmp_path: Path, monkeypatch) -> None:
+    from app.ppt_attach import PptStore
+
+    vault = tmp_path / "vault"
+    with TestClient(create_app(tmp_path / "db.sqlite", vault)) as client:
+        first = _page(client, "첫 노트", "원문 그대로")
+        second = _page(client, "둘째 노트", "독립 원문")
+        archived = _page(client, "삭제 노트")
+        filename = "합성 검사 결과.pptx"
+        for page in (first, second, archived):
+            uploaded = client.post("/api/ppt/upload", params={"path": page, "name": filename}, content=b"ppt-fixture")
+            assert uploaded.status_code == 201, uploaded.text
+        assert client.delete("/api/pages", params={"path": archived}).status_code == 200
+        folder = vault / first / "files"
+        (vault / second / "files" / filename).unlink()
+        (folder / "합성 검사 사진.png").write_bytes(b"image-fixture")
+        (folder / "합성 검사 미등록.pptx").write_bytes(b"unregistered")
+        (folder / "ppt-bad0file.json").write_text("{", encoding="utf-8")
+        (folder / "ppt-50abcdef.json").write_text(json.dumps({
+            "id": "50abcdef", "mode": "link", "name": "합성 검사 \ud800.pptx",
+            "link": "unused-fixture",
+        }), encoding="utf-8")
+        (folder / "ppt-40abcdef.json").write_text(json.dumps({
+            "id": "40abcdef", "mode": "link", "name": "합성 검사 링크.pptx",
+            "link": r"\\fixture.invalid\share\synthetic.pptx",
+        }), encoding="utf-8")
+        (vault / "합성 검사 외부.png").write_bytes(b"outside-page")
+
+        def no_target(*_args):
+            raise AssertionError("Name search must not resolve attachment targets")
+
+        monkeypatch.setattr(PptStore, "target", no_target)
+        files = [vault / first / "index.md", *folder.iterdir(), vault / second / "index.md"]
+        before = {path: path.read_bytes() for path in files}
+
+        def find(q: str, **params) -> dict:
+            response = client.get("/api/search", params={"q": q, "include_attachments": True, **params})
+            assert response.is_success, response.text
+            return response.json()
+
+        assert find(filename)["attachments"] == [
+            {"name": filename, "path": second, "status": "missing"},
+            {"name": filename, "path": first, "status": "available"},
+        ]
+        assert find("합성 검사", limit=2)["attachments"] == find("합성 검사")["attachments"][:2]
+        assert {hit["name"]: hit["status"] for hit in find("합성 검사")["attachments"]} == {
+            filename: "available", "합성 검사 링크.pptx": "linked", "합성 검사 사진.png": "available",
+        }
+        assert set(find(" ", include_journal=True)) == {"pages", "tasks", "journal", "attachments"}
+        assert client.get("/api/search", params={"q": filename}).json() == {"pages": [], "tasks": []}
+        assert {path: path.read_bytes() for path in files} == before
+
+
 def test_backlinks_resolve_title_or_full_path_and_skip_literal_examples(tmp_path: Path) -> None:
     with TestClient(create_app(tmp_path / "db.sqlite", tmp_path / "vault")) as client:
         group = _page(client, "문서")
