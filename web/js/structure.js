@@ -258,7 +258,8 @@ async function renderTree(container, initialView, reloadScreen) {
   branchBar.append(branchLabel, clearBranch);
   bDelete.classList.add("danger");
   const info = el("small", "sinfo");
-  toolbar.append(bExpand, bCollapse, bBranch, el("span", "vr"), bAddIssue, bAdd, bCopy, bMove, bOpen, el("span", "vr"), bDelete, bUndo, el("span", "grow"), live);
+  const selectionRule = el("span", "vr");  // only drawn while the selection-based buttons are
+  toolbar.append(bExpand, bCollapse, bBranch, el("span", "vr"), bAddIssue, bAdd, bCopy, bMove, bOpen, selectionRule, bDelete, bUndo, el("span", "grow"), live);
   bAddIssue.addEventListener("click", () => addIssue());
   bExpand.addEventListener("click", () => { folds().clear(); draw(); });
   bCollapse.addEventListener("click", () => {
@@ -454,7 +455,13 @@ async function renderTree(container, initialView, reloadScreen) {
     const last = history.peekUndo();
     bUndo.disabled = !last || history.busy || patchPending;
     bUndo.title = last ? `${last.label} 되돌리기 · Ctrl+Z` : "되돌릴 변경이 없어요";
-    bBranch.hidden = !issues_();
+    // V-065: with nothing selected only the always-possible actions show; the row actions appear with a selection.
+    // Hidden buttons keep their handlers (menu, keys) and their place in the tab order when shown again.
+    const selection = picked.size > 0 || Boolean(n);
+    for (const button of [bCopy, bMove, bOpen, bDelete]) button.hidden = !selection;
+    selectionRule.hidden = !selection;
+    bBranch.hidden = !issues_() || !selection;
+    bUndo.hidden = !last;
     bBranch.disabled = !n;
     bBranch.setAttribute("aria-pressed", String(Boolean(branch && n === branch.node)));
     branchBar.hidden = !branch;
