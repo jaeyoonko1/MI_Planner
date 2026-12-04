@@ -6,7 +6,7 @@ from datetime import date
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
-from app import db, journal, journal_links
+from app import db, journal, journal_carry, journal_links
 from app.routers import settings
 from app.vault import Vault
 
@@ -19,6 +19,37 @@ class DayContent(BaseModel):
 
 def _vault(request: Request) -> Vault:
     return request.app.state.vault
+
+
+class CarryPick(BaseModel):
+    day: str
+    index: int
+
+
+class CarryBody(BaseModel):
+    date: str
+    items: list[CarryPick]
+
+
+@router.get("/carry")
+def carry_candidates(request: Request, date: str) -> dict:
+    """V-041: unfinished checkbox lines of the days before `date` (read-only)."""
+    items = journal_carry.candidates(_vault(request), date)
+    return {"date": date, "items": items}
+
+
+@router.post("/carry")
+def carry_lines(request: Request, body: CarryBody) -> dict:
+    """V-041: bring the picked lines to `date` (linked issues move, plain lines are copied and held)."""
+    vault = _vault(request)
+    conn = db.connect(request.app.state.db_path)
+    try:
+        with vault.content_lock():
+            res = journal_carry.carry(vault, conn, body.date, [p.model_dump() for p in body.items])
+        res["tasks"] = journal_links.task_map(conn, list(res["days"].values()))
+    finally:
+        conn.close()
+    return res
 
 
 @router.get("/{month}")

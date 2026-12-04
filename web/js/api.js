@@ -31,6 +31,8 @@ export const api = {
   externalRefs: (path) => request("GET", `/api/pages/external-refs${q(path)}`),
   getState: (path) => request("GET", `/api/pages/state${q(path)}`),
   putState: (path, state) => request("PUT", `/api/pages/state${q(path)}`, { state }),
+  carryCandidates: (date) => request("GET", `/api/journal/carry?date=${encodeURIComponent(date)}`),
+  carry: (date, items) => request("POST", "/api/journal/carry", { date, items }),
   journal: (month, signal) => request("GET", `/api/journal/${encodeURIComponent(month)}`, undefined, signal),
   saveDay: (month, dd, content) => request("PUT", `/api/journal/${encodeURIComponent(month)}/${dd}`, { content }),
   journalAuto: (month) => request("GET", `/api/journal/${encodeURIComponent(month)}/auto`),

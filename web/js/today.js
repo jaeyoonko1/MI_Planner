@@ -3,6 +3,7 @@ import { api } from "./api.js";
 import { formatWait, formatThreshold } from "./eval-wait-model.js";
 import { hub } from "./hub.js";
 import { dayTitle, mountDay } from "./dayeditor.js";
+import { mountCarry } from "./carry.js";
 import { navTargets, nextLabel, prevLabel, timeLimited, validDate } from "./day-nav.js";
 import { toast } from "./toast.js";
 import { taskRow } from "./taskrow.js";
@@ -209,6 +210,7 @@ export async function renderToday(container, onViewed) {
         viewDate = date;
         editor = mountDay(body, viewDate, content, dayOptions);
         paintNav();
+        carry.refresh();
       } catch (e) {
         toast(e.timeout ? "불러오지 못했어요, 다시 시도해 주세요" : `일지를 열지 못했어요 · ${e.message}`, { error: true });
         paintNav();
@@ -223,8 +225,11 @@ export async function renderToday(container, onViewed) {
     pick.addEventListener("change", () => goTo(pick.value));
     const foot = el("div", "panel-foot");
     foot.append(el("span", "", "☐ ☑ ★ ! 줄은 할일 목록·주간·월간과 같은 이슈예요"), el("span", "grow"), status);
-    left.append(head, body, foot);
+    const carryHost = el("div");
+    const carry = mountCarry(carryHost, { today: data.date, shown: () => viewDate === data.date });
+    left.append(head, carryHost, body, foot);
     paintNav();
+    carry.refresh();
 
     const right = el("section", "panel");
     const rfoot = el("div", "panel-foot");
