@@ -2,9 +2,9 @@
 
 > 🔒 **이 문서는 비공개 GitHub 저장소 안에서만 볼 수 있습니다.** GitHub Pages에 공개하지 않습니다.
 
-**최종 갱신:** 2026. 12. 04. 17:47 (KST)　·　**원본 FLOW:** 2026-12-04　·　**커밋:** [e433215](https://github.com/jaeyoonko1/MI_Planner/commit/e4332158de643657eb5869335ad7c38590e21d15)
+**최종 갱신:** 2026. 12. 04. 18:17 (KST)　·　**원본 FLOW:** 2026-12-04　·　**커밋:** [61e5512](https://github.com/jaeyoonko1/MI_Planner/commit/61e5512aa3fb1871bac5d71db4043cdb030e4c99)
 
-**최신 작업:** [V-038] Show shared board progress on evaluation cards
+**최신 작업:** [V-041] Make one carry-over a single unit of work
 
 ## 전체 진행률
 
