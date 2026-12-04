@@ -115,9 +115,13 @@ def _exe_syntax(raw: object) -> PureWindowsPath | None:
 
 def read_catalog(path: Path) -> Catalog:
     try:
-        section = load_config(path).get("launcher")
+        return catalog_from_config(load_config(path))
     except (ConfigError, OSError, UnicodeError, RecursionError):
         return Catalog({}, invalid=1)
+
+
+def catalog_from_config(config: dict) -> Catalog:
+    section = config.get("launcher")
     if section is None:
         return Catalog({})
     if not isinstance(section, dict):

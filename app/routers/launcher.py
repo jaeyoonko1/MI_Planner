@@ -85,14 +85,14 @@ async def _program_request(request: Request) -> bool:
 def catalog(request: Request) -> JSONResponse:
     if not _allowed(request):
         return _error("이 컴퓨터의 플래너에서만 바로가기를 볼 수 있어요.", 403)
-    config = _catalog(request)
+    config, version = store.snapshot(_config_path(request))
     items = [
         entry.public(ready=entry.kind == "link" or (
             config.apps_enabled and _target(request, entry.target) is not None
         )) for entry in config.entries.values()
     ]
     return JSONResponse({"items": items, "invalid": config.invalid,
-                         "version": store.version(_config_path(request))}, headers=HEADERS)
+                         "version": version}, headers=HEADERS)
 
 
 @router.post("/apps/{program_id}/ticket")

@@ -276,6 +276,16 @@ def version(path: Path) -> str:
         return "broken"
 
 
+def snapshot(path: Path):
+    """Catalog and version built from one read of the file, so the list can never carry a newer version."""
+    from app.launcher import Catalog, catalog_from_config
+    try:
+        _, data = _read(path)
+    except StoreError:
+        return Catalog({}, invalid=1), "broken"
+    return catalog_from_config(data), _section_version(data)
+
+
 def _try_lock(handle) -> bool:
     try:
         if os.name == "nt":

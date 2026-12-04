@@ -290,3 +290,42 @@ def test_lock_wait_gives_up_with_busy_instead_of_overwriting(tmp_path, monkeypat
         store._unlock(other)
         other.close()
     assert config.read_text("utf-8") == "{}"
+
+
+def test_list_and_version_come_from_one_read(fixture, monkeypatch):
+    """A change landing right after the file is read must not give the old list a newer version."""
+    client, config = fixture
+    key = send(client, "POST", ROOT + "/entries", link("Original")).json()["id"]
+    original = config.read_bytes()
+    changed = json.loads(original)
+    changed["launcher"]["entries"][0]["label"] = "Changed elsewhere"
+    outside = json.dumps(changed).encode("utf-8")
+    real_bytes, real_text = Path.read_bytes, Path.read_text
+    state = {"armed": True}
+
+    def swap(self):
+        if self == config and state["armed"]:
+            state["armed"] = False
+            config.write_bytes(outside)
+
+    def read_bytes(self):
+        data = real_bytes(self)
+        swap(self)
+        return data
+
+    def read_text(self, *args, **kwargs):
+        data = real_text(self, *args, **kwargs)
+        swap(self)
+        return data
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    monkeypatch.setattr(Path, "read_text", read_text)
+    listing = client.get(ROOT, headers=GET).json()
+    monkeypatch.undo()
+    assert listing["items"][0]["label"] == "Original", "the list is the snapshot that was read"
+    stale = client.patch(f"{ROOT}/entries/{key}", headers={**WRITE, "x-mi-launcher-version": listing["version"]},
+                         content=json.dumps({"label": "Overwrite attempt"}))
+    assert stale.status_code == 409 and stale.json()["code"] == "stale"
+    assert json.loads(config.read_bytes())["launcher"]["entries"][0]["label"] == "Changed elsewhere"
+    delete = client.delete(f"{ROOT}/entries/{key}", headers={**WRITE, "x-mi-launcher-version": listing["version"]})
+    assert delete.status_code == 409 and json.loads(config.read_bytes())["launcher"]["entries"]
