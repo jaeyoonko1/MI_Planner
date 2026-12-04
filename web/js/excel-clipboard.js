@@ -52,7 +52,9 @@ function officeCssString(value) {
 }
 
 const lineBreak = '<br style="mso-data-placement:same-cell">';
-const multiline = (text) => text.split(/\r\n?|\n/).map(escapeHtml).join(lineBreak);
+const clipboardLine = (text) => escapeHtml(text).replace(/^ +| {2,}| +$/g, (spaces) =>
+  '<span style="mso-spacerun:yes">' + "&nbsp;".repeat(spaces.length) + "</span>");
+const multiline = (text) => text.split(/\r\n?|\n/).map(clipboardLine).join(lineBreak);
 
 function cellHtml(cell, rowSpan, colSpan) {
   if (!cell) return "<td></td>";
@@ -67,15 +69,22 @@ function cellHtml(cell, rowSpan, colSpan) {
     styles.push("mso-pattern:" + fillPattern.foreground + " " + fillPattern.pattern);
   }
   const isNumber = value?.type === "number" && isExcelNumber(value.raw);
-  if (numberFormat) styles.push("mso-number-format:" + officeCssString(numberFormat));
-  else if (!isNumber && displayText) styles.push('mso-number-format:"\\@"');
+  const isText = value?.type === "text";
+  // An unknown display is a literal for Excel, without asserting that the source supplied x:str.
+  // Formula-like displays also need an explicit literal marker when crossing into Office.
+  const literal = isText || (!isNumber && /^[=+@-]/.test(displayText.trimStart()));
+  if (numberFormat && (isNumber || isText || !displayText)) {
+    styles.push("mso-number-format:" + officeCssString(numberFormat));
+  } else if (!isNumber && (displayText || isText)) {
+    styles.push('mso-number-format:"\\@"');
+  }
   const type = isNumber ? ' x:num="' + escapeHtml(value.raw) + '"'
-    : value?.type === "text" || displayText ? ' x:str="' + escapeHtml(value?.raw ?? displayText) + '"' : "";
+    : literal ? ' x:str="' + escapeHtml(value?.raw ?? displayText) + '"' : "";
   const merge = (rowSpan > 1 ? ' rowspan="' + rowSpan + '"' : "") + (colSpan > 1 ? ' colspan="' + colSpan + '"' : "");
   const runsMatch = richText?.map(line => line.map(run => run.text).join("")).join("\n") === displayText;
   const content = runsMatch
     ? richText.map(line => line.map(run => {
-      let text = '<span' + cssAttribute(cellStyles(run.styles)) + '>' + escapeHtml(run.text) + '</span>';
+      let text = '<span' + cssAttribute(cellStyles(run.styles)) + '>' + clipboardLine(run.text) + '</span>';
       if (run.script === 'sup' || run.script === 'sub') text = '<' + run.script + '>' + text + '</' + run.script + '>';
       if (run.href) text = '<a href="' + escapeHtml(run.href) + '">' + text + '</a>';
       return text;
@@ -102,8 +111,10 @@ export function formatExcelClipboardHtml(table, { r0, r1, c0, c1 }) {
       let cell = table.rows[r].cells[c];
       if (cell?.formula && calculation) {
         const result = calculation.getCell(r, c);
-        cell = { ...cell, displayText: excelCalculatedDisplay(result, cell, table.numberSeparators),
-          value: result.type === 'number' ? { type: 'number', raw: String(result.value) } : null };
+        const displayText = excelCalculatedDisplay(result, cell, table.numberSeparators);
+        cell = { ...cell, displayText,
+          value: result.type === 'number' ? { type: 'number', raw: String(result.value) }
+            : result.type === 'blank' ? null : { type: 'text', raw: displayText } };
       }
       const rowSpan = cell?.rowSpan ?? 1;
       const colSpan = cell?.colSpan ?? 1;

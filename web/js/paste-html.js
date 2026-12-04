@@ -11,7 +11,7 @@
 //     returns the first non-null result. A parser gets `(doc, ctx)` and returns `{ type, ... }` or null.
 // Blocks today: `{ type: "table", ... }` (see `tableBlockFromGrid`).
 
-import { BASE_PX, COLORS, HLS, LINK_HREF, SIZES, markdownUrl } from "./mdconv.js";
+import { BASE_PX, COLORS, HLS, SIZES, markdownUrl } from "./mdconv.js";
 import { EXCEL_HTML_NS, unwrapClipboardHtml } from "./excel-clipboard.js";
 import { cellSource, parseClipboardTable } from "./note-table-model.js";
 import { excelCellMetadata, excelColumnLayout, excelNumberSeparators, excelRowHeights, excelTextStyles, sameExcelTextStyles, isExcelTextLink } from "./paste-excel.js";
@@ -325,7 +325,7 @@ export function collectRuns(node, ctx, rules, out = [], state = { pre: false }) 
   for (const child of node.children || []) {
     if (child.text !== undefined) {
       let text = child.text.replace(/[​﻿]/g, "");
-      if (!state.pre) text = text.replace(/[ \t\r\n\f]+/g, " ");
+      if (!state.pre && !ctx.excelSpaceRun) text = text.replace(/[ \t\r\n\f]+/g, " ");
       else text = text.replace(/\r\n?/g, "\n");
       if (text) {
         if (state.pre && text.includes("\n")) {
@@ -356,7 +356,15 @@ export function collectRuns(node, ctx, rules, out = [], state = { pre: false }) 
     }
     const pre = state.pre || /^pre/.test(css["white-space"] || "") || child.tag === "pre";
     const nextCtx = applyStyle(ctx, child, rules);
-    if (ctx.excelStyles) nextCtx.excelStyles = excelTextStyles(child, css, ctx.excelStyles);
+    if (ctx.excelStyles) {
+      nextCtx.excelStyles = excelTextStyles(child, css, ctx.excelStyles);
+      if (/^yes$/i.test(css["mso-spacerun"] ?? "")) nextCtx.excelSpaceRun = true;
+      if (child.tag === "a") {
+        const rejected = child.attrs.href?.trim() && !isExcelTextLink(nextCtx.href);
+        nextCtx.excelRejectedLink = rejected ? child : undefined;
+        if (rejected) nextCtx.href = "";
+      }
+    }
     if (BLOCK_TAGS.test(child.tag) && out.length && !out[out.length - 1].br) out.push({ br: true });
     collectRuns(child, nextCtx, rules, out, { pre, image: state.image });
     if (BLOCK_TAGS.test(child.tag) && out.length && !out[out.length - 1].br) out.push({ br: true });
@@ -377,15 +385,16 @@ export function runsToLines(runs, stylesMatch = sameStyle) {
     if (isMark(run)) { line.push({ ...run }); continue; }
     let text = run.text.replace(/ /g, " ");
     const prev = line[line.length - 1];
-    if (prev && !isMark(prev) && prev.text.endsWith(" ")) text = text.replace(/^ +/, ""); // a browser collapses "a " + " b"
+    if (prev && !isMark(prev) && !run.excelSpaceRun && prev.text.endsWith(" ")) text = text.replace(/^ +/, ""); // a browser collapses "a " + " b"
     if (!text) continue;
-    if (prev && !isMark(prev) && stylesMatch(prev, run)) prev.text += text;
+    if (prev && !isMark(prev) && prev.excelSpaceRun === run.excelSpaceRun && stylesMatch(prev, run)) prev.text += text;
     else line.push({ ...run, text });
   }
   const textOf = (run) => (isMark(run) ? "x" : run.text);
   for (const line of lines) {
-    if (line.length && !isMark(line[0])) line[0].text = line[0].text.replace(/^ +/, "");
-    if (line.length && !isMark(line[line.length - 1])) line[line.length - 1].text = line[line.length - 1].text.replace(/ +$/, "");
+    if (line.length && !isMark(line[0]) && !line[0].excelSpaceRun) line[0].text = line[0].text.replace(/^ +/, "");
+    const last = line.at(-1);
+    if (last && !isMark(last) && !last.excelSpaceRun) last.text = last.text.replace(/ +$/, "");
     while (line.length && !textOf(line[line.length - 1])) line.pop();
     while (line.length && !textOf(line[0])) line.shift();
   }
@@ -534,6 +543,8 @@ export function tableFromNode(tableNode, rules, limits = PASTE_LIMITS, excel = f
         const excelOverflow = excel ? excelOverflowOf(cellNode) : null;
         const runs = collectRuns(cellNode, ctx, rules, [], { excelOverflow });
         origin.lines = runsToLines(runs);
+        if (excel) origin.rejectedLinks = new Set(runs
+          .filter(run => run.excelRejectedLink && run.text?.trim()).map(run => run.excelRejectedLink)).size;
         if (layoutOnly && layoutColspan > 1 && cellNode.attrs["x:num"] === undefined) {
           origin.displaySpan = layoutColspan;
         }
@@ -589,6 +600,7 @@ export function tableFromNode(tableNode, rules, limits = PASTE_LIMITS, excel = f
     const cells = [];
     const formulas = [];
     const links = [];
+    const rejectedLinks = [];
     for (let r = 0; r < block.rows.length; r++) {
       const sourceRow = keptRows[r];
       for (let c = 0; c < cols; c++) {
@@ -610,10 +622,11 @@ export function tableFromNode(tableNode, rules, limits = PASTE_LIMITS, excel = f
         const targets = new Set();
         for (const line of from.lines) {
           for (const { href } of line) {
-            if (href && LINK_HREF.test(href)) targets.add(href);
+            if (isExcelTextLink(href)) targets.add(href);
           }
         }
         if (targets.size) links.push({ row: r, col: c, targets: [...targets] });
+        if (from.rejectedLinks) rejectedLinks.push({ row: r, col: c, count: from.rejectedLinks });
         cells.push({
           row: r, col: c,
           ...(from.richText ? { richText: from.richText } : {}),
@@ -627,6 +640,7 @@ export function tableFromNode(tableNode, rules, limits = PASTE_LIMITS, excel = f
     block.excel = {
       columnWidths, rowHeights, numberSeparators: excelNumberSeparators(styleOf(tableNode, rules)), cells,
       ...(formulas.length ? { formulas } : {}), ...(links.length ? { links } : {}),
+      ...(rejectedLinks.length ? { rejectedLinks } : {}),
     };
   }
   return block;
@@ -770,13 +784,20 @@ export function pasteNotes(block, { preserveMerges = false } = {}) {
     notes.push(t.rows + "행 × " + t.cols + "열 중 앞 " + t.keptRows + "행 × " + t.keptCols + "열만 붙였어요 (한도 "
       + PASTE_LIMITS.cells.toLocaleString("ko-KR") + "칸)");
   }
-  notes.push(...excelClipboardNotes(block, { richTable: preserveMerges }));
+  notes.push(...excelClipboardNotes(block));
   return notes;
 }
 
-export function excelClipboardNotes(block, { richTable = true } = {}) {
+export function excelClipboardNotes(block) {
   const notes = [];
-  if (block.excel?.formulas?.length) notes.push("Excel 수식은 계산된 값만 붙였어요.");
-  if (richTable && block.excel?.links?.length) notes.push("Excel 링크는 표시 글자만 붙였어요.");
+  const excel = block.excel;
+  if (excel?.formulas?.length) notes.push("Excel 수식은 계산된 값만 붙였어요.");
+  if (excel?.rejectedLinks?.length) {
+    const count = excel.rejectedLinks.reduce((total, link) => total + link.count, 0);
+    notes.push("Excel 링크 " + count + "개는 보안상 표시 글자만 붙였어요.");
+  }
+  if (excel?.cells?.some(cell => cell.value === null && cell.displayText.trim())) {
+    notes.push("Excel 원본 자료형을 확인할 수 없는 셀은 표시값만 붙였어요.");
+  }
   return notes;
 }

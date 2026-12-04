@@ -1,5 +1,12 @@
 # WORKLOG
 
+## 2026-12-05 · V-050 수정 2 혼합 셀 HTML 재복사의 공백 보존
+
+- `web/js/excel-clipboard.js`에서 연속 ASCII 공백과 줄·문자 서식 구간 끝의 ASCII 공백을 Excel `mso-spacerun:yes`로 명시했다. `web/test/run_excel_clipboard.mjs`에서 혼합 셀의 앞뒤·연속 공백이 축약되는 반례를 재현하고, 재복사·안전 링크·자료형·모호한 U+3000 빈값을 검사했다. API·DB·설정·배포 변경은 없다.
+- Python 3.11 pytest 917건(경고 2), Node 실행기 52개(클립보드 전용 10건), FLOW Python 3건·Node 4건을 통과한 기존 후보 증거다. 별도 Orca Chromium 탭의 합성 복사에서 HTML 재붙여넣기·표시 공백·링크·TSV를 확인했다.
+- 수정 1의 실제 Excel·Edge 캡처를 참고했다. 수정 2의 실제 Excel Ctrl+C/V와 물리 IME는 미실행이다. V-050과 부모 V-012는 진행이며 이번 출고에는 V-050 변경만 포함했다.
+- 공개 main 기준의 단일 출고 후보에서 pytest 929건(경고 2), Node 104건(FLOW 4건 포함), FLOW Python 3건을 통과했다. 합성 Edge에서 HTML·TSV 공백 및 링크 재복사를 확인했다.
+
 ## 2026-12-05 · 공개 main 로드맵 안내 정정
 
 - 승인된 공개 `main`을 README·현재 문서·진행표에 반영했다. Markdown 생성기, HTML 아티팩트와 Actions 표시도 맞췄다. 기존 워크플로 경로와 아티팩트 계약을 유지하고 GitHub Pages 게시 없이 진행표를 제공한다.

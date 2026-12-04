@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { formatExcelClipboardHtml, onRangeCopy, unwrapClipboardHtml, writeExcelClipboard } from "../js/excel-clipboard.js";
-import { copyExcelRange, excelTableFromPaste, readExcelTable, serializeExcelTable } from "../js/excel-table-block.js";
+import { copyExcelRange, editExcelCellInput, excelTableFromPaste, readExcelTable, serializeExcelTable } from "../js/excel-table-block.js";
 import { pasteNotes } from "../js/paste-html.js";
 import { planPaste } from "../js/paste-doc.js";
 
@@ -119,7 +120,92 @@ test("keeps formula source and cached value distinct without activating inbound 
   assert.equal(block.excel.cells[1].value.raw, "cache");
   assert.deepEqual(block.excel.links, [{ row: 0, col: 2, targets: ["https://example.invalid/label"] }]);
   assert.match(pasteNotes(block, { preserveMerges: true }).join(" "), /수식.*값/);
-  assert.match(pasteNotes(block, { preserveMerges: true }).join(" "), /링크/);
+  assert.deepEqual(block.excel.rejectedLinks, [{ row: 0, col: 2, count: 1 }]);
+  assert.match(pasteNotes(block, { preserveMerges: true }).join(" "), /링크 1개.*보안/);
+  assert.deepEqual(block.excel.cells[2].richText[0].flatMap(({ href }) => href ? [href] : []), ["https://example.invalid/label"]);
+});
+
+test("keeps ambiguous native Excel spaces and reports missing raw types", () => {
+  const html = readFileSync(new URL("./fixtures/v050-native-blanks.html", import.meta.url), "utf8");
+  const block = parseRange(html);
+  const cells = block.excel.cells;
+  // Captured in one Ctrl+C: styled blank, entered U+3000, entered U+0020, formula returning "".
+  assert.deepEqual([1, 2, 4].map(index => cells[index].displayText), ["　", "　", "　"]);
+  assert.equal(cells[3].displayText, " ");
+  assert.ok([1, 2, 4, 5].every(index => cells[index].value === null));
+  assert.equal(cells[5].displayText, "001");
+  assert.match(pasteNotes(block).join(" "), /자료형.*표시값/);
+  const stored = excelTableFromPaste(block, {
+    id: "spaces", rowIds: ["r"], columnIds: ["a", "b", "c", "d", "e", "f"],
+  });
+  const roundTrip = parseRange(formatExcelClipboardHtml(stored, { r0: 0, r1: 0, c0: 0, c1: 5 }));
+  assert.deepEqual(roundTrip.excel.cells.map(c => c.displayText), cells.map(c => c.displayText));
+  assert.deepEqual(roundTrip.excel.cells.map(c => c.value), cells.map(c => c.value));
+});
+
+test("does not warn about a link that survives in the Excel cell", () => {
+  const block = parseRange('<table xmlns:x="urn:schemas-microsoft-com:office:excel"><tr>'
+    + '<td><a href="https://example.invalid/fixture">합성 링크</a></td><td>001</td></tr></table>');
+  assert.equal(block.excel.cells[0].richText[0][0].href, "https://example.invalid/fixture");
+  assert.doesNotMatch(pasteNotes(block, { preserveMerges: true }).join(" "), /링크/);
+});
+
+test("recopies explicit ASCII spaces in plain and formatted cell text", () => {
+  const href = "https://example.invalid/fixture";
+  const plain = " a  b \nc d";
+  const richText = [[
+    { text: " prefix ", styles: {} },
+    { text: " a  b ", styles: { "font-weight": "bold" }, href },
+    { text: " suffix ", styles: {} },
+  ]];
+  const rich = richText[0].map(run => run.text).join("");
+  const single = { version: 1, id: "spaces", columns: ["a", "b"], rows: [
+    { id: "r", cells: [cell(plain), { ...text(rich), richText }] },
+  ] };
+  const range = { r0: 0, r1: 0, c0: 0, c1: 1 };
+  const data = new Map();
+  assert.equal(onRangeCopy({ clipboardData: { setData: data.set.bind(data) }, table: single, range }), true);
+  const block = parseRange(data.get("text/html"));
+  const [plainCell, richCell] = block.excel.cells;
+  assert.equal(plainCell.displayText, plain);
+  assert.equal(plainCell.value, null);
+  assert.equal(richCell.displayText, rich);
+  assert.deepEqual(richCell.value, { type: "text", raw: rich });
+  const linked = richCell.richText[0].filter(run => run.href === href);
+  assert.equal(linked.map(run => run.text).join(""), " a  b ");
+  assert.ok(linked.every(run => run.styles["font-weight"] === "bold"));
+  assert.doesNotMatch(pasteNotes(block, { preserveMerges: true }).join(" "), /링크/);
+
+  const stored = excelTableFromPaste(block, { id: "recopy", rowIds: ["r"], columnIds: ["a", "b"] });
+  const recopied = parseRange(formatExcelClipboardHtml(stored, range));
+  assert.deepEqual(recopied.excel.cells.map(c => c.displayText), [plain, rich]);
+  assert.deepEqual(recopied.excel.links, [{ row: 0, col: 1, targets: [href] }]);
+});
+
+test("separates unknown display, explicit literal text, typed numbers, and app formula results", () => {
+  const single = { version: 1, id: "types", columns: ["a", "b", "c", "d", "e", "f", "g"], rows: [
+    { id: "r", cells: [
+      cell("001"), cell("=1+1"), text("001"),
+      number("2026-12-04", "46360", "yyyy-mm-dd"), number("0", "0"), cell(""),
+      cell("12,5%", { numberFormat: "0.0%" }),
+    ] },
+  ] };
+  const edited = editExcelCellInput(single, "r", "f", "=SUM(E1,2)");
+  const range = { r0: 0, r1: 0, c0: 0, c1: 6 };
+  const html = formatExcelClipboardHtml(edited, range);
+  assert.doesNotMatch(html, /x:fmla|SUM\(/);
+  assert.match(html, /x:num="46360"/);
+  assert.match(html, /x:num="0"/);
+  assert.match(html, /x:num="2"/);
+  assert.match(html, /x:str="=1\+1"/);
+  const cells = parseRange(html).excel.cells;
+  assert.equal(cells[0].value, null);
+  assert.equal(cells[0].displayText, "001");
+  assert.deepEqual(cells[2].value, { type: "text", raw: "001" });
+  assert.deepEqual(cells[5].value, { type: "number", raw: "2" });
+  assert.equal(cells[6].value, null);
+  assert.equal(cells[6].displayText, "12,5%");
+  assert.equal(copyExcelRange(edited, range).text.split("\t")[5], "2");
 });
 
 test("keeps internal MIME and TSV and lets the caller handle write denial before committing a cut", () => {
