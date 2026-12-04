@@ -183,6 +183,8 @@ export async function renderToday(container, onViewed) {
     async function goTo(date) {
       if (moving || date === viewDate || !validDate(date)) { paintNav(); return; }
       moving = true;
+      // Locked while the other day loads, so nothing typed now can be dropped by the swap.
+      body.inert = true;
       try {
         if (!await hub.flushDays()) {
           toast("저장하지 못한 변경이 있어 날짜를 옮기지 않았어요", { error: true });
@@ -192,6 +194,12 @@ export async function renderToday(container, onViewed) {
         let content = data.journal;
         if (date !== data.date) {
           const month = await api.journal(date.slice(0, 7));
+          // Anything still pending is saved to its own day before the screen is replaced.
+          if (!await hub.flushDays()) {
+            toast("저장하지 못한 변경이 있어 날짜를 옮기지 않았어요", { error: true });
+            paintNav();
+            return;
+          }
           hub.putTasks(month.tasks);
           content = month.days[date] || "";
         }
@@ -205,6 +213,7 @@ export async function renderToday(container, onViewed) {
         toast(`일지를 열지 못했어요 · ${e.message}`, { error: true });
         paintNav();
       } finally {
+        body.inert = false;
         moving = false;
       }
     }
