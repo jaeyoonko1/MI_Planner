@@ -47,6 +47,11 @@ export const isActive = (cell) => Boolean(cell) && !cell.excluded;
 export const isDone = (board, cell) => cell.stage_key === board.lastKey;
 export const isRemaining = (board, cell) => isActive(cell) && !isDone(board, cell);
 
+export function progressTotals(counts, active, lastKey) {
+  const done = counts.get(lastKey) || 0;
+  return { counts, active, done, percent: active ? Math.round(done / active * 100) : 0 };
+}
+
 // Per-stage counts for active cells. Cells whose stage key is unknown count as unassigned.
 export function stageCounts(board, cells = board.cells) {
   const counts = new Map([[UNASSIGNED, 0], ...board.stages.map((stage) => [stage.key, 0])]);
@@ -57,7 +62,7 @@ export function stageCounts(board, cells = board.cells) {
     const key = board.stageIndex.has(cell.stage_key) ? cell.stage_key : UNASSIGNED;
     counts.set(key, counts.get(key) + 1);
   }
-  return { counts, active, done: counts.get(board.lastKey), percent: active ? Math.round((counts.get(board.lastKey) / active) * 100) : 0 };
+  return progressTotals(counts, active, board.lastKey);
 }
 
 export function equipmentProgress(board) {

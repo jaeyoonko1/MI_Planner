@@ -816,3 +816,9 @@ POST   /api/recipe-snapshots/{id}/reparse   POST /api/recipe-sources/{id}/repars
 
 
 V-019 호환 보완: `016_legacy_page_backfill.sql`의 `issue_page_legacy_backfill(issue_id,issue_uid,state)`는 최초 이관 대상과 결과를 보존한다. `state`는 pending/done/conflict이며 삭제된 번호의 재사용으로 대상을 추가하지 않는다. 유일한 살아 있는 옛 페이지는 기본 경로가 없거나 오래되어도 최초 이관에서 식별자를 부여하고 연결한다. 복수 후보·유효 캐시 충돌의 기본 페이지 생성 요청은 409이며 임의 페이지 선택과 추가 생성은 하지 않는다. 기존 N:M API·저장 본문·환경 변수·배포 구성은 유지한다.
+
+
+## V-038 / C-05 평가 목록 진행 요약 (첨가 호환)
+- GET /api/evaluations의 기존 items 각 항목에 progress:{active,done,percent,counts,warned,now}를 추가한다. counts는 단계 key별 칸 수와 __none__(미배정), now는 서버 서울 시간의 조회 시점이다. 기존 항목 필드는 바꾸지 않는다. GET /api/evaluations/{id}/board도 같은 progress를 첨가한다.
+- active는 제외하지 않은 칸, done은 마지막 단계, percent는 기존 보드 Math.round(done/active*100), 0칸은 0이다. 알 수 없는 단계는 미배정이다. warned는 기존 eval_wait.cell_wait에서 warn>0인 칸 수로, 단계 기준과 같은 시각은 초과가 아니며 제외·완료·미정·무기한·일치하는 최신 로그가 없는 칸을 경고로 만들지 않는다.
+- 목록은 메타 집계와 전체 최신 단계 로그/칸을 두 번의 배치 SELECT로 읽는다. 프론트는 평가 수와 관계없이 목록 1회만 요청하고 카드별 보드를 요청하지 않는다. 생성/수정이나 저장 스키마·마이그레이션·설정·환경·배포 계약은 바꾸지 않는다. 목록 조회는 DB와 메타파일을 쓰지 않는다.

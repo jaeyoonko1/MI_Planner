@@ -2,7 +2,19 @@
 .sheet:has(.eval-steps) .sheet-b h3, .sheet:has(.eval-steps) .sheet-b p { margin: 0; }
 .eval-hero .eyebrow { color: var(--violet); }
 .eval-list { display: grid; gap: 8px; }
-.eval-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.eval-row { display: grid; gap: 10px; min-width: 0; text-decoration: none; color: var(--text); }
+.eval-row[href]:hover { border-color: var(--accent); background: var(--panel-2); }
+.eval-row[href]:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.eval-card-head, .eval-card-progress { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.eval-card-head h2 { font: 700 15px var(--font); margin: 0; min-width: 0; overflow-wrap: anywhere; flex: 1; }
+.eval-card-progress { font-size: 12px; }
+.eval-card-late { color: var(--red); font-weight: 600; }
+.eval-card-distribution { display: flex; height: 10px; gap: 2px; border-radius: 99px; overflow: hidden; background: var(--line); }
+.eval-card-distribution i { flex-basis: 0; min-width: 0; }
+.eval-card-legend { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font-size: 12px; }
+.eval-card-legend li { display: inline-flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.eval-card-legend i { width: 8px; height: 8px; flex: none; border-radius: 2px; }
+.eval-card-legend[hidden] { display: none; }
 .eval-row a { color: var(--text); font-weight: 700; text-underline-offset: 4px; }
 .eval-row a:hover { color: var(--cyan); }
 .eval-row p { margin: 4px 0 0; }

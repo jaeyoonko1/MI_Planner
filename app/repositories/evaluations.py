@@ -6,10 +6,10 @@ import json
 import sqlite3
 from collections.abc import Iterator
 from datetime import datetime, timedelta
-from itertools import product
+from itertools import groupby, product
 from typing import Any
 
-from app import eval_wait
+from app import eval_progress, eval_wait
 from app.repositories.eval_templates import get_template
 from app.vault import Vault, VaultError
 
@@ -44,8 +44,53 @@ def get_evaluation(conn: sqlite3.Connection, evaluation_id: int) -> dict[str, An
     return _summary(row)
 
 
-def list_evaluations(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    return [_summary(row) for row in conn.execute(f"{_SUMMARY} ORDER BY e.id DESC")]
+def list_evaluations(conn: sqlite3.Connection, now: datetime | None = None) -> list[dict[str, Any]]:
+    """Two batched SELECTs regardless of card count; no per-evaluation board reads."""
+    own_snapshot = not conn.in_transaction
+    if own_snapshot:
+        conn.execute('BEGIN')
+    try:
+        return _list_evaluations_snapshot(conn, now)
+    finally:
+        if own_snapshot:
+            conn.rollback()  # close only our read snapshot, never a caller's pending writes
+
+
+def _list_evaluations_snapshot(conn: sqlite3.Connection, now: datetime | None) -> list[dict[str, Any]]:
+    now = now or eval_wait.now_seoul()
+    items = [_summary(row) for row in conn.execute("""
+        WITH eq AS (SELECT evaluation_id,count(*) n FROM eval_equipment GROUP BY evaluation_id),
+             lots AS (SELECT evaluation_id,count(*) n FROM eval_lots GROUP BY evaluation_id),
+             wafers AS (SELECT evaluation_id,count(*) n FROM eval_wafers GROUP BY evaluation_id),
+             cells AS (SELECT evaluation_id,sum(excluded=0) active,sum(excluded=1) excluded
+                       FROM eval_cells GROUP BY evaluation_id)
+        SELECT e.id,e.name,e.page_path,e.stages,e.fields,e.status,e.start_date,e.due_date,
+               coalesce(eq.n,0) equipment_count,coalesce(lots.n,0) lot_count,
+               coalesce(wafers.n,0) wafer_count,coalesce(cells.active,0) cell_count,
+               coalesce(cells.excluded,0) excluded_count
+        FROM evaluations e LEFT JOIN eq ON eq.evaluation_id=e.id
+        LEFT JOIN lots ON lots.evaluation_id=e.id LEFT JOIN wafers ON wafers.evaluation_id=e.id
+        LEFT JOIN cells ON cells.evaluation_id=e.id ORDER BY e.id DESC
+    """)]
+    if not items:
+        return items
+    by_id = {item['id']: item for item in items}
+    for item in items:
+        item['progress'] = eval_progress.summarize([], item['stages'], now)
+    rows = conn.execute("""
+        WITH latest AS (
+          SELECT cell_id,at,to_stage,
+                 row_number() OVER (PARTITION BY cell_id ORDER BY at DESC,id DESC) rn
+          FROM eval_stage_log
+        )
+        SELECT c.evaluation_id,c.stage_key,c.excluded,l.at,l.to_stage AS at_stage
+        FROM eval_cells c LEFT JOIN latest l ON l.cell_id=c.id AND l.rn=1
+        WHERE c.excluded=0 ORDER BY c.evaluation_id,c.id
+    """)
+    for evaluation_id, group in groupby(rows, key=lambda row: row['evaluation_id']):
+        item = by_id[evaluation_id]
+        item['progress'] = eval_progress.summarize(group, item['stages'], now)
+    return items
 
 
 def _write_matrix(conn: sqlite3.Connection, evaluation_id: int, data: dict[str, Any]) -> None:
@@ -172,6 +217,7 @@ def get_board(
     for cell, row in zip(cells, rows):
         cell["wait_h"], cell["warn"] = eval_wait.cell_wait(cell, evaluation["stages"], row["at"], row["at_stage"], now)
     return {"evaluation": evaluation, "equipment": equipment, "lots": lots, "cells": cells,
+            "progress": eval_progress.summarize(rows, evaluation['stages'], now),
             "now": now.isoformat(timespec="seconds")}
 
 

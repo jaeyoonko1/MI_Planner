@@ -1,4 +1,5 @@
 import { api } from "./api.js";
+import { evaluationCard } from "./evaluation-card.js";
 import { renderBoard } from "./eval-board.js";
 import { openTemplateEditor } from "./eval-templates.js";
 import { parseEquipment, parseLots } from "./evaluation-input.js";
@@ -262,7 +263,12 @@ export async function renderEvaluations(host, { onAdd, pageHref }) {
   content.append(skeleton(3));
   page.append(hero, content);
   host.replaceChildren(page);
-  const items = await api.evaluations();
+  let items;
+  try { items = await api.evaluations(); }
+  catch (e) {
+    content.replaceChildren(errorState(e.message, () => renderEvaluations(host, { onAdd, pageHref })));
+    return;
+  }
   if (!items.length) {
     content.replaceChildren(emptyState({
       title: "평가가 아직 없어요", desc: "템플릿을 고르고 설비와 웨이퍼를 붙여넣어 시작하세요.", icon: "board",
@@ -270,13 +276,7 @@ export async function renderEvaluations(host, { onAdd, pageHref }) {
     return;
   }
   content.replaceChildren(...items.map((evaluation) => {
-    const card = el("article", "card eval-row");
-    const label = el(evaluation.page_path ? "a" : "b", "", evaluation.name);
-    if (evaluation.page_path) label.href = pageHref(evaluation.page_path);
-    const details = el("div", "");
-    details.append(label, el("p", "muted", evaluationCounts(evaluation)));
-    card.append(details, el("span", "chip", evaluation.page_path ? STATE[evaluation.status] : "연결 페이지 없음"));
-    return card;
+    return evaluationCard(evaluation, pageHref, evaluationCounts(evaluation));
   }));
 }
 

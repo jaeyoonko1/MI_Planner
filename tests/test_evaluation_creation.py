@@ -40,7 +40,9 @@ def test_create_evaluation_snapshot_and_board(env):
     assert entry["page_path"] == parent + "/합성 평가"
     assert entry["cell_count"] == 5
     assert entry["excluded_count"] == 1
-    assert client.get("/api/evaluations").json() == {"items": [entry]}
+    listed = client.get("/api/evaluations").json()['items']
+    assert [{k: v for k, v in item.items() if k != 'progress'} for item in listed] == [entry]
+    assert listed[0]['progress']['active'] == entry['cell_count']
     page = client.get("/api/pages", params={"path": entry["page_path"]}).json()
     assert page["meta"]["type"] == "board"
     assert page["meta"]["eval_id"] == entry["id"]
@@ -75,7 +77,9 @@ def test_create_retry_matches_payload_and_explicit_parent(env):
     assert second.status_code == 200
     assert second.json() == {"created": False, "evaluation": entry}
     assert client.post("/api/evaluations", json={**payload, "name": "다른 평가"}).status_code == 409
-    assert client.get("/api/evaluations").json() == {"items": [entry]}
+    listed = client.get("/api/evaluations").json()['items']
+    assert [{k: v for k, v in item.items() if k != 'progress'} for item in listed] == [entry]
+    assert listed[0]['progress']['active'] == entry['cell_count']
     tree = client.get("/api/pages/tree").json()["tree"]
     assert len(tree[0]["children"]) == 1
 
