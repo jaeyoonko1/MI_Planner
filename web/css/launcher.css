@@ -55,7 +55,7 @@
   pointer-events: auto;
 }
 .launcher-dock-row { display: grid; gap: 4px; min-width: 0; }
-.launcher-dock-label { color: var(--muted); padding-inline: 6px; font-size: 11px; font-weight: 650; }
+.launcher-dock-label { color: var(--muted); padding-inline: 6px; font-size: var(--fs-min); font-weight: 650; }
 .launcher-dock-controls { display: flex; gap: 5px; overflow-x: auto; min-height: 38px; }
 .launcher-dock-item > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .launcher-dock-item,
@@ -114,7 +114,7 @@
   padding: 2px 7px;
   border: 1px solid var(--line-2);
   border-radius: 6px;
-  font: 11px/1.5 var(--mono);
+  font: var(--fs-min)/1.5 var(--mono);
 }
 .launcher-close:hover { color: var(--text); }
 .launcher-search {
@@ -216,7 +216,7 @@
 .launcher-selection small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .launcher-result small,
 .launcher-selection small,
-.launcher-result-marker { color: var(--muted); font-size: 11.5px; }
+.launcher-result-marker { color: var(--muted); font-size: var(--fs-min); }
 .launcher-result-marker:empty { display: none; }
 .launcher-status { margin: 0 var(--launcher-gutter); padding: 8px 0; color: var(--muted); }
 .launcher-status:empty { display: none; }
@@ -263,7 +263,7 @@
 .launcher-form[hidden] { display: none; }
 .launcher-form h3 { font-size: 15px; font-weight: 650; }
 .launcher-form label { display: grid; gap: 4px; color: var(--text-2); font-size: 12.5px; }
-.launcher-form label small { color: var(--muted); font-size: 11.5px; }
+.launcher-form label small { color: var(--muted); font-size: var(--fs-min); }
 .launcher-form input {
   min-width: 0;
   padding: 9px 11px;
@@ -279,7 +279,7 @@
 .launcher-form[data-kind="file"] #launcher-f-url-wrap { display: none; }
 .launcher-kinds { display: flex; gap: 6px; }
 .launcher-form[data-mode="edit"] .launcher-kinds button:not([aria-pressed="true"]) { display: none; }
-.launcher-form-note { color: var(--muted); font-size: 11.5px; }
+.launcher-form-note { color: var(--muted); font-size: var(--fs-min); }
 .launcher-form-note:empty,
 .launcher-form .launcher-status { margin: 0; }
 .launcher-form-note:empty { display: none; }
@@ -296,7 +296,7 @@
 /* V-042: shortcut icons, fixed box so the dock never reflows when an icon arrives */
 .launcher-icon { display: inline-grid; place-items: center; width: 20px; height: 20px; flex: none; border-radius: 5px; overflow: hidden; }
 .launcher-icon img { width: 20px; height: 20px; object-fit: contain; }
-.launcher-initial { --h: 200; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 5px; background: hsl(var(--h) 55% 50% / 0.18); color: hsl(var(--h) 60% 42%); font: 700 11px/1 var(--font); }
+.launcher-initial { --h: 200; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 5px; background: hsl(var(--h) 55% 50% / 0.18); color: hsl(var(--h) 60% 42%); font: 700 var(--fs-min)/1 var(--font); }
 .launcher-exe-row { display: flex; gap: 6px; align-items: stretch; }
 .launcher-exe-row input { flex: 1; min-width: 0; }
 .launcher-exe-row button { flex: none; }

@@ -4,7 +4,7 @@
 .ppt-label { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-2); }
 .ppt-label svg.i { width: 16px; height: 16px; color: var(--blue); }
 .ppt-label b { font-weight: 650; letter-spacing: -.01em; }
-.ppt-count { font-size: 11.5px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.ppt-count { font-size: var(--fs-min); font-variant-numeric: tabular-nums; color: var(--muted); }
 .ppt-count:empty { display: none; }
 .ppt-head .btn.sm, .ppt-acts .btn.sm { gap: 6px; }
 .ppt-head .btn svg.i, .ppt-acts .btn svg.i, .ppt-v-acts .btn svg.i { width: 14px; height: 14px; }
@@ -28,9 +28,9 @@
 .ppt-name { all: unset; box-sizing: border-box; cursor: pointer; font-size: 13.5px; font-weight: 650; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; letter-spacing: -.01em; }
 .ppt-name:hover:not(:disabled) { color: var(--blue); }
 .ppt-name:disabled { cursor: default; color: var(--muted); }
-.ppt-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); }
-.ppt-where { font: 11px/1.4 var(--mono); color: var(--dim); overflow-wrap: anywhere; }
-.ppt-warn { font-size: 11.5px; color: var(--warn-fg); }
+.ppt-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: var(--fs-min); color: var(--muted); }
+.ppt-where { font: var(--fs-min)/1.4 var(--mono); color: var(--dim); overflow-wrap: anywhere; }
+.ppt-warn { font-size: var(--fs-min); color: var(--warn-fg); }
 .ppt-card.missing .ppt-warn { color: var(--red); }
 .ppt-acts { grid-column: 2; display: flex; gap: 2px 4px; flex-wrap: wrap; align-self: end; margin-top: 4px; }
 .ppt-acts .btn.sm { padding: 0 8px !important; }
@@ -38,7 +38,7 @@
 .ppt-acts .btn.hot, .ppt-v-acts .btn.hot { color: var(--warn-fg); border-color: var(--warn-bd); background: var(--warn-bg); }
 .ppt-acts .btn:disabled { opacity: .45; pointer-events: none; }
 
-.ppt-chip { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 600; border: 1px solid var(--line); background: var(--panel-2); color: var(--text-2); white-space: nowrap; }
+.ppt-chip { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font-size: var(--fs-min); font-weight: 600; border: 1px solid var(--line); background: var(--panel-2); color: var(--text-2); white-space: nowrap; }
 .ppt-chip.ok { border-color: var(--sel-bd); background: var(--sel-bg); color: var(--sel-fg); }
 .ppt-chip.warn { border-color: var(--warn-bd); background: var(--warn-bg); color: var(--warn-fg); }
 .ppt-chip.bad { border-color: var(--red-bd, var(--red)); background: var(--red-bg, transparent); color: var(--red); }
@@ -49,7 +49,7 @@
 .ppt-sheet .sheet-b .ppt-modes { display: grid; gap: 8px; }
 .ppt-explain, .ppt-hint { margin: 0; font-size: 12px; line-height: 1.5; color: var(--muted); }
 .ppt-field { display: grid; gap: 6px; min-width: 0; }
-.ppt-k { font-size: 11.5px; font-weight: 650; color: var(--muted); letter-spacing: .02em; }
+.ppt-k { font-size: var(--fs-min); font-weight: 650; color: var(--muted); letter-spacing: .02em; }
 .ppt-link { width: 100%; box-sizing: border-box; font: 13px/1.5 var(--mono); }
 .ppt-msg { min-height: 18px; font-size: 12.5px; line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
 .ppt-msg.ok { color: var(--green); }
@@ -77,9 +77,9 @@ dialog.ppt-viewer::backdrop { background: var(--scrim); }
 .ppt-item.hid { opacity: .55; }
 .ppt-th { display: block; aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; background: var(--panel); border: 1px solid var(--line); }
 .ppt-th img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.ppt-n { position: absolute; left: 6px; bottom: 6px; min-width: 20px; height: 18px; padding: 0 5px; border-radius: 6px; background: rgba(0, 0, 0, .62); color: #fff; font-size: 10.5px; font-weight: 650; display: grid; place-items: center; font-variant-numeric: tabular-nums; }
+.ppt-n { position: absolute; left: 6px; bottom: 6px; min-width: 20px; height: 18px; padding: 0 5px; border-radius: 6px; background: rgba(0, 0, 0, .62); color: #fff; font-size: var(--fs-min); font-weight: 650; display: grid; place-items: center; font-variant-numeric: tabular-nums; }
 .ppt-text { padding: 8px 9px; height: 100%; box-sizing: border-box; overflow: hidden; }
-.ppt-text h3 { margin: 0 0 3px; font-size: 10.5px; line-height: 1.25; color: var(--text); }
+.ppt-text h3 { margin: 0 0 3px; font-size: var(--fs-min); line-height: 1.25; color: var(--text); }
 .ppt-text p { margin: 0; font-size: 8.5px; line-height: 1.35; color: var(--muted); white-space: pre-wrap; }
 
 .ppt-v-main { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; min-height: 0; padding: 18px 22px 14px; gap: 12px; overflow-y: auto; }
@@ -92,7 +92,7 @@ dialog.ppt-viewer::backdrop { background: var(--scrim); }
 .ppt-imgs { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
 .ppt-imgs img { width: 100%; max-height: 300px; object-fit: contain; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-2); }
 .ppt-empty { margin: 0; color: var(--dim); font-size: 13px; }
-.ppt-badge { position: absolute; top: 12px; right: 12px; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 650; background: var(--warn-bg); color: var(--warn-fg); border: 1px solid var(--warn-bd); }
+.ppt-badge { position: absolute; top: 12px; right: 12px; padding: 3px 9px; border-radius: 999px; font-size: var(--fs-min); font-weight: 650; background: var(--warn-bg); color: var(--warn-fg); border: 1px solid var(--warn-bd); }
 .ppt-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--line-2); background: var(--pop-bg); color: var(--text); display: grid; place-items: center; cursor: pointer; opacity: .85; transition: opacity .15s, background .15s; }
 .ppt-nav:hover:not(:disabled) { opacity: 1; background: var(--hover); }
 .ppt-nav:disabled { opacity: .25; cursor: default; }

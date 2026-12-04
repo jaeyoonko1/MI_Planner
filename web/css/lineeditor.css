@@ -46,7 +46,7 @@
 /* V-022: same glyph per level as a note page's nested <ul> (disc, circle, square; deeper levels stay square) */
 .le-dot[data-lv="1"] { background: none; box-sizing: border-box; border: 1.2px solid var(--dim); width: 6px; height: 6px; }
 .le-dot[data-lv="2"] { border-radius: 0; width: 5px; height: 5px; }
-.le-mark { flex: none; width: 17px; height: 17px; padding: 0; border-radius: 5px; border: 1.6px solid var(--check-bd); background: none; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font: 700 11px/1 inherit; transition: transform .1s, background .12s; }
+.le-mark { flex: none; width: 17px; height: 17px; padding: 0; border-radius: 5px; border: 1.6px solid var(--check-bd); background: none; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font: 700 var(--fs-min)/1 inherit; transition: transform .1s, background .12s; }
 .le-mark:hover { transform: scale(1.12); }
 .le-mark svg { width: 12px; height: 12px; fill: none; stroke: #fff; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 .le-mark.mdone { background: var(--le-done); border-color: var(--le-done); }
@@ -80,9 +80,9 @@
 .lf.u .lf-g { text-decoration: underline; text-underline-offset: 2px; }
 .lf.s .lf-g { text-decoration: line-through; }
 .lf.sz .lf-g { font-weight: 600; }
-.lf.sz.sm .lf-g { font-size: 11px; }
+.lf.sz.sm .lf-g { font-size: var(--fs-min); }
 .lf.sz.lg .lf-g { font-size: 16px; }
-.lf-szl { min-width: 22px; text-align: center; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--dim); }
+.lf-szl { min-width: 22px; text-align: center; font-size: var(--fs-min); font-variant-numeric: tabular-nums; color: var(--dim); }
 .lf.sw { min-width: 0; width: calc(var(--lf) - 6px); padding: 0; }
 .lf.sw::before { content: ""; width: 14px; height: 14px; border-radius: 50%; background: var(--c, var(--text)); box-shadow: inset 0 0 0 1px rgba(128, 138, 160, .45); transition: box-shadow .12s, transform .12s; }
 .lf.sw:hover::before { transform: scale(1.12); }
@@ -143,7 +143,7 @@
 .le-keys { display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; padding: 14px 18px; align-items: center; font-size: 13px; }
 .le-keycaps { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; align-items: center; }
 .le-keycaps kbd { font: 12px/1 Consolas, monospace; padding: 4px 7px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; background: var(--bg); }
-.le-always { font-size: 11px; color: var(--le-done); }
+.le-always { font-size: var(--fs-min); color: var(--le-done); }
 .le-diag { margin: 0 18px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 10px; font-size: 13px; outline: none; }
 .le-diag:focus { border-color: var(--accent); background: var(--le-hover); }
 .le-diag-out { margin-top: 4px; color: var(--muted); }

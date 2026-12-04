@@ -2,6 +2,7 @@
    Dark is the base; [data-mode="light"] overrides. data-mode is set by /js/boot.js (system -> light|dark). */
 :root {
   color-scheme: dark;
+  --fs-min: 12px; /* smallest text anywhere (V-063); compact density may drop to 11px */
   --bg: #02040a; --bg-2: #070c18; --panel: #0d1421; --panel-2: #101a2b; --raise: #152137; --hover: #16233a;
   --line: rgba(145, 174, 255, .13); --line-2: rgba(132, 166, 255, .32);
   --text: #edf4ff; --text-2: #c3d0e6; --muted: #9aa9c3; --dim: #75849e;
@@ -72,7 +73,7 @@ h1, h2, h3, h4, p { margin: 0; }
 svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
 svg.s { width: 14px; height: 14px; }
 .sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
-kbd { font: 10.5px/1 var(--mono); border: 1px solid var(--line-2); border-bottom-width: 2px; border-radius: 5px; padding: 3px 5px; color: var(--muted); background: var(--panel-2); }
+kbd { font: var(--fs-min)/1 var(--mono); border: 1px solid var(--line-2); border-bottom-width: 2px; border-radius: 5px; padding: 3px 5px; color: var(--muted); background: var(--panel-2); }
 
 /* ── shell ── */
 .app { display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); height: 100vh; transition: grid-template-columns .3s var(--ease); }
@@ -83,10 +84,10 @@ kbd { font: 10.5px/1 var(--mono); border: 1px solid var(--line-2); border-bottom
 .brand-mark { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: linear-gradient(150deg, var(--sel-bg), transparent); border: 1px solid var(--line-2); color: var(--blue); }
 .brand-mark svg { width: 20px; height: 20px; stroke-width: 1.6; }
 .brand b { display: block; font-size: 16px; font-weight: 720; letter-spacing: -.045em; line-height: 1.15; white-space: nowrap; }
-.brand small { display: block; font-size: 9.5px; letter-spacing: .18em; color: var(--dim); white-space: nowrap; }
+.brand small { display: block; font-size: var(--fs-min); letter-spacing: .18em; color: var(--dim); white-space: nowrap; }
 .brand small#build-id { letter-spacing: .02em; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; max-width: 150px; }
 .rail-scroll { flex: 1; overflow: auto; padding: 0 12px 16px; overscroll-behavior: contain; }
-.rail-label { display: flex; align-items: center; justify-content: space-between; padding: 14px 10px 6px; color: var(--dim); font-size: 10.5px; font-weight: 650; letter-spacing: .12em; }
+.rail-label { display: flex; align-items: center; justify-content: space-between; padding: 14px 10px 6px; color: var(--dim); font-size: var(--fs-min); font-weight: 650; letter-spacing: .12em; }
 .rail-label .ib { width: 24px; height: 24px; }
 
 .ib { width: 34px; height: 34px; display: inline-grid; place-items: center; border: 0; background: none; border-radius: 9px; color: var(--muted); flex: none; cursor: pointer; transition: background .15s, color .15s; }
@@ -135,7 +136,7 @@ kbd { font: 10.5px/1 var(--mono); border: 1px solid var(--line-2); border-bottom
 .tree-list .tree-list { margin-left: 0; }
 .tree-note { padding: 6px 10px; font-size: 12px; color: var(--dim); }
 
-.rail-foot { border-top: 1px solid var(--line); padding: 10px 14px; display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--dim); }
+.rail-foot { border-top: 1px solid var(--line); padding: 10px 14px; display: flex; align-items: center; gap: 8px; font-size: var(--fs-min); color: var(--dim); }
 .rail-foot .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px var(--green); flex: none; }
 .rail-foot span.grow { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
@@ -148,7 +149,7 @@ kbd { font: 10.5px/1 var(--mono); border: 1px solid var(--line-2); border-bottom
 .crumb a:focus-visible, .crumb .cur:focus-visible { outline: 1px solid var(--sel-bd); outline-offset: -1px; }
 .crumb .sep { flex: none; opacity: .5; padding: 0; }
 .crumb .cur { color: var(--text); font-weight: 600; }
-.save { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--dim); padding: 0 4px; white-space: nowrap; opacity: 0; transition: opacity .25s; }
+.save { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-min); color: var(--dim); padding: 0 4px; white-space: nowrap; opacity: 0; transition: opacity .25s; }
 .save.show { opacity: 1; }
 .save i { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
 .save.err { color: var(--red); }

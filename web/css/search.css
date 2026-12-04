@@ -22,7 +22,7 @@
 .search-results:empty { padding: 0; }
 .search-status { padding: 8px 18px; font-size: 13px; color: var(--muted); }
 .search-status:empty { display: none; }
-.search-group-label { padding: 7px 12px 4px; font-size: 10px; font-weight: 650; letter-spacing: .12em; color: var(--dim); }
+.search-group-label { padding: 7px 12px 4px; font-size: var(--fs-min); font-weight: 650; letter-spacing: .12em; color: var(--dim); }
 .search-result, .wiki-suggest button {
   display: flex; width: 100%; align-items: center; gap: 12px; padding: 8px 12px; border: 1px solid transparent;
   border-radius: 9px; background: none; color: var(--text); text-align: left; cursor: pointer; font-size: 13.5px;
@@ -35,7 +35,7 @@
 .search-result b, .search-result small, .wiki-suggest small {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.search-result small, .wiki-suggest small { color: var(--muted); font-size: 11px; }
+.search-result small, .wiki-suggest small { color: var(--muted); font-size: var(--fs-min); }
 .search-detail { max-width: 42%; }
 .wiki-suggest {
   position: fixed; z-index: 70; width: max-content; max-width: min(430px, calc(100vw - 24px));
