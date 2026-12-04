@@ -1,5 +1,6 @@
 import { icon } from "./icons.js";
 import { toast } from "./toast.js";
+import { EDITING, OVERLAY, hoverAllowed as pointerMayOpen } from "./launcher-hover.js";
 import { el } from "./ui.js";
 
 const PIN_KEY = "mi.launcher.pins";
@@ -7,9 +8,6 @@ const PIN_LIMIT = 6;
 const BOTTOM_EDGE = 8;
 const TYPES = { link: "사내 링크", app: "Windows 프로그램" };
 const FILTERS = [["all", "전체"], ["link", "사내 링크"], ["app", "프로그램"]];
-const EDITING = "input, textarea, select, [contenteditable], .srow, .le, .note-wrap, "
-  + ".memo-wrap, [role=grid], [role=treegrid], [role=gridcell]";
-const OVERLAY = "dialog[open], [role=menu], .wiki-suggest:not([hidden])";
 const normalized = value => value.trim().normalize("NFC").toLowerCase();
 const byId = id => document.getElementById("launcher-" + id);
 
@@ -471,9 +469,8 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     surface.addEventListener("pointerup", () => { setTimeout(() => { pointerFocus = null; }, 0); });
     surface.addEventListener("pointercancel", () => { pointerFocus = null; });
   }
-  function hoverAllowed(target) {
-    return !document.hidden && !shortcutComposing && !document.querySelector(OVERLAY)
-      && !target?.closest?.(EDITING) && !document.activeElement?.closest(EDITING);
+  function hoverAllowed() {
+    return pointerMayOpen(document, shortcutComposing);
   }
 
   function updateDockHover() {
@@ -499,7 +496,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
   document.addEventListener("pointermove", event => {
     const inEdge = event.pointerType === "mouse" && !event.buttons
       && event.clientY >= window.innerHeight - BOTTOM_EDGE && event.clientY < window.innerHeight
-      && hoverAllowed(event.target);
+      && hoverAllowed();
     if (edgeInside === inEdge) return;
     edgeInside = inEdge;
     updateDockHover();
@@ -509,7 +506,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     updateDockHover();
   });
   dock.addEventListener("pointerenter", event => {
-    if (event.pointerType === "touch" || event.buttons || !hoverAllowed(event.target)) return;
+    if (event.pointerType === "touch" || event.buttons || !hoverAllowed()) return;
     pointerInside = true;
     updateDockHover();
   });
