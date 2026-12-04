@@ -152,3 +152,70 @@ def test_hold_note_only_appends_to_the_line(client) -> None:
     assert after[0].startswith(before[0]) and after[0][len(before[0]):] == " · 보류 → 12/4"
     assert after[1] == before[1]
     assert after[2].startswith(before[2]) and after[2][len(before[2]):] == " · 보류 → 12/4"
+
+
+# ---- one carry is one unit of work -------------------------------------------------------------
+def vault_bytes(tmp_path: Path) -> dict[str, bytes]:
+    root = tmp_path / "vault"
+    return {str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob("*"))
+            if p.is_file() and not p.name.startswith(".content-write")}
+
+
+def planned(c, task_id: int):
+    return c.get(f"/api/todos/{task_id}").json()["planned_date"]
+
+
+@pytest.mark.parametrize("fail_at", [1, 2, 3])
+def test_any_failed_file_write_restores_every_file_and_the_db(tmp_path: Path, monkeypatch, fail_at: int) -> None:
+    from app.vault import Vault
+    today, prev = "2026-12-01", "2026-11-30"  # originals in November, today in December
+    with TestClient(create_app(tmp_path / "t.db", tmp_path / "vault"), raise_server_exceptions=False) as c:
+        t = c.post("/api/todos", json={"title": "합성 이슈", "planned_date": prev}).json()
+        put(c, prev, body(c, prev) + "\n- [ ] 합성 B\n  - 하위")
+        put(c, today, "- [ ] 오늘 줄")
+        before_files, before_planned = vault_bytes(tmp_path), planned(c, t["id"])
+        real, calls = Vault.write, {"n": 0, "on": True}
+
+        def flaky(self, path, text, *a, **k):
+            if calls["on"]:
+                calls["n"] += 1
+                if calls["n"] == fail_at:
+                    raise OSError("synthetic write failure")
+            return real(self, path, text, *a, **k)
+
+        monkeypatch.setattr(Vault, "write", flaky)
+        items = [{"day": prev, "index": 0}, {"day": prev, "index": 1}]
+        r = c.post("/api/journal/carry", json={"date": today, "items": items})
+        assert r.status_code >= 400
+        assert vault_bytes(tmp_path) == before_files  # every file is back to its original bytes
+        assert planned(c, t["id"]) == before_planned == prev  # and the DB too
+        assert len(cands(c, today)) == 2  # both lines are still offered
+        calls["on"] = False
+        res = carry(c, items, today)  # retry works
+        assert len(res["carried"]) == 2 and planned(c, t["id"]) == today
+        assert body(c, today).count("합성 B") == 1 and "합성 이슈" in body(c, today)
+
+
+def test_db_failure_leaves_files_and_db_untouched(tmp_path: Path, monkeypatch) -> None:
+    from app.repositories import tasks as repo
+    today, prev = "2026-12-01", "2026-11-30"
+    with TestClient(create_app(tmp_path / "t.db", tmp_path / "vault"), raise_server_exceptions=False) as c:
+        ids = [c.post("/api/todos", json={"title": f"합성 이슈 {n}", "planned_date": prev}).json()["id"] for n in (1, 2)]
+        put(c, today, "- [ ] 오늘 줄")
+        before_files = vault_bytes(tmp_path)
+        real, calls = repo._prepare, {"n": 0, "on": True}
+
+        def flaky(conn, data, current):
+            if calls["on"] and current is not None:
+                calls["n"] += 1
+                if calls["n"] == 2:
+                    raise repo.TaskError("synthetic db failure")
+            return real(conn, data, current)
+
+        monkeypatch.setattr(repo, "_prepare", flaky)
+        items = [{"day": prev, "index": 0}, {"day": prev, "index": 1}]
+        assert c.post("/api/journal/carry", json={"date": today, "items": items}).status_code >= 400
+        assert vault_bytes(tmp_path) == before_files
+        assert [planned(c, i) for i in ids] == [prev, prev]  # the first issue's move was rolled back too
+        calls["on"] = False
+        assert len(carry(c, items, today)["carried"]) == 2 and [planned(c, i) for i in ids] == [today, today]

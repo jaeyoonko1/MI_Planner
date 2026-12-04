@@ -166,20 +166,25 @@ def validate_update(conn: sqlite3.Connection, task_id: int, data: dict[str, Any]
         _check_parent(conn, task_id, clean["parent_task_id"])
 
 
+def update_in_transaction(conn: sqlite3.Connection, task_id: int, data: dict[str, Any]) -> dict[str, Any]:
+    """`update` without its own transaction: the caller has begun one and commits or rolls it back."""
+    current = get(conn, task_id)
+    clean = _prepare(conn, data, current)
+    if "parent_task_id" in clean:
+        _check_parent(conn, task_id, clean["parent_task_id"])
+    if clean:  # always non-empty: props is rewritten
+        sets = ", ".join(f"{k} = ?" for k in clean)
+        conn.execute(
+            f"UPDATE tasks SET {sets}, updated_at = ? WHERE id = ?",
+            [*clean.values(), _now(), task_id],
+        )
+    return get(conn, task_id)
+
+
 def update(conn: sqlite3.Connection, task_id: int, data: dict[str, Any]) -> dict[str, Any]:
     with conn:
         conn.execute("BEGIN IMMEDIATE")
-        current = get(conn, task_id)
-        clean = _prepare(conn, data, current)
-        if "parent_task_id" in clean:
-            _check_parent(conn, task_id, clean["parent_task_id"])
-        if clean:  # always non-empty: props is rewritten
-            sets = ", ".join(f"{k} = ?" for k in clean)
-            conn.execute(
-                f"UPDATE tasks SET {sets}, updated_at = ? WHERE id = ?",
-                [*clean.values(), _now(), task_id],
-            )
-        return get(conn, task_id)
+        return update_in_transaction(conn, task_id, data)
 
 
 def delete(conn: sqlite3.Connection, task_id: int) -> None:
