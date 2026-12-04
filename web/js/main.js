@@ -2,6 +2,8 @@ import { api } from "./api.js";
 import { chipGroup } from "./chips.js";
 import { renderTree, SYSTEM_ROOTS } from "./tree.js";
 import { loadJournal, renderJournal } from "./journal.js";
+import { renderExcerptSource } from "./journal-excerpts.js";
+import { journalSourceLink } from "./journal-excerpt-links.js";
 import { renderHtmlPage } from "./htmlpage.js";
 import { closeNote, flushNote, renderNote } from "./note.js";
 import { renderTodos } from "./todos.js";
@@ -406,6 +408,12 @@ async function renderRoute(source) {
   showScreen(name);
   setCrumb(screen === "today" ? ["오늘"] : screen === "todos" ? ["할일"] : screen === "evaluations" ? ["평가 현황판"] : plans ? ["MI 정보", "Plan · Step"] : rcp ? ["MI 정보", "RCP 관리"] : doi ? ["MI 정보", "DOI 라이브러리"] : struct ? ["구조", ...(struct[1] ? [struct[1] === "rules" ? "페이지 위치 규칙" : "분류 관리"] : [])] : week ? ["주간 일지"] : path ? pageCrumbs(path) : ["홈"]);
   const fail = (e) => view.replaceChildren(errorState(e.message, route));
+  const excerptSource = journalSourceLink.exec(hash);
+  if (excerptSource) {
+    showScreen("month");
+    setCrumb(["일지", excerptSource[1]]);
+    return renderExcerptSource(view, excerptSource[1], excerptSource[2], excerptSource[3]).catch(fail);
+  }
   if (screen === "today") {
     return renderToday(view, () => visit({ kind: "today" })).catch(fail);
   }

@@ -14,6 +14,7 @@ import { editorKeys } from "./lineeditor.js";
 import { paragraphDepth, plainLine, runNoteLineAction } from "./note-lines.js";
 import { mountNoteColumns } from "./note-columns.js";
 import { bindWikiEditor } from "./wikilinks.js";
+import { excerptFileUrl, journalSourceLink } from "./journal-excerpt-links.js";
 import { hub } from "./hub.js";
 import { toast } from "./toast.js";
 import { mountPptPanel } from "./ppt.js";
@@ -89,7 +90,7 @@ export function mountEditor(cfg) {
   ed.setAttribute("aria-multiline", "true");
   ed.setAttribute("aria-label", cfg.label || "본문");
   if (cfg.placeholder) ed.dataset.ph = cfg.placeholder;
-  loadInto(ed, cfg.content || "", cfg.fileUrl);
+  loadInto(ed, cfg.content || "", cfg.fileUrl, cfg.journalExcerpt);
   document.execCommand("defaultParagraphSeparator", false, "div");
   document.execCommand("styleWithCSS", false, true);
   const cleanups = [];
@@ -313,7 +314,7 @@ export function mountEditor(cfg) {
     timer = null;
     const gone = new Set(lost.filter(({ owners }) => !owners).map(({ items }) => JSON.stringify(items)));
     for (const { owners } of lost) owners?.forEach((key) => folded.delete(key));
-    loadInto(ed, goodMd ?? last, cfg.fileUrl);
+    loadInto(ed, goodMd ?? last, cfg.fileUrl, cfg.journalExcerpt);
     noteTables.refresh();
     markEmpty();
     applyFolds();
@@ -654,6 +655,11 @@ export function mountEditor(cfg) {
   ed.addEventListener("click", (e) => {
     const t = e.target;
     const link = t.closest?.("a[data-md]");
+    if (link && journalSourceLink.test(link.getAttribute("href") || "")) {
+      e.preventDefault();
+      location.hash = link.getAttribute("href");
+      return;
+    }
     if (link && (e.ctrlKey || e.metaKey) && LINK_HREF.test(link.getAttribute("href") || "")) { // links are text: Ctrl+click opens
       e.preventDefault();
       window.open(link.href, "_blank", "noopener,noreferrer");
@@ -745,6 +751,12 @@ export function mountEditor(cfg) {
   ed.addEventListener("keydown", (e) => {
     enterFromItem = null;
     if (e.isComposing || e.keyCode === 229) return;
+    const sourceHref = e.target.closest?.("a[data-md]")?.getAttribute("href") || "";
+    if (e.key === "Enter" && journalSourceLink.test(sourceHref)) {
+      e.preventDefault();
+      location.hash = sourceHref;
+      return;
+    }
     if (e.key === "Escape" && !ib.hidden) { hideBar(true); return; }
     const stamp = cfg.dateTimeShortcuts && e.target === ed && !composing && dateTimeAction(e, editorKeys.on);
     if (stamp) {
@@ -821,7 +833,7 @@ export function mountEditor(cfg) {
     getMd: () => htmlToMd(ed),
     // Replace the text from outside (another view saved). The caller decides when it is safe (not typing).
     setMd(md) {
-      loadInto(ed, md || "", cfg.fileUrl);
+      loadInto(ed, md || "", cfg.fileUrl, cfg.journalExcerpt);
       noteTables.refresh();
       last = htmlToMd(ed);
       hideBar(true);
@@ -853,7 +865,8 @@ export function renderNote(host, page) {
   const path = page.path;
   const taskId = page.meta?.task_id ?? null;
   const qs = encodeURIComponent(path);
-  const fileUrl = (rel) => `/api/pages/file?path=${qs}&name=${encodeURIComponent(rel.replace(/^files\//, ""))}`;
+  const fileUrl = (rel) => excerptFileUrl(rel)
+    || `/api/pages/file?path=${qs}&name=${encodeURIComponent(rel.replace(/^files\//, ""))}`;
   const ctl = mountNoteColumns(mountEditor, {
     content: page.content || "",
     dateTimeShortcuts: true,
@@ -869,6 +882,7 @@ export function renderNote(host, page) {
     layout: page.meta?.note_layout,
     saveLayout: (layout) => req("PUT", `/api/pages/layout?path=${qs}`, layout),
     fileUrl,
+    journalExcerpt: Boolean(page.meta.journal_excerpt_id),
     // an issue page and the issue memo are one text: fold alike in both places
     foldScope: taskId != null ? `t:${taskId}` : `p:${path}`,
     upload: async (file, name) => (await req("POST", `/api/pages/files?path=${qs}&name=${encodeURIComponent(name)}`, file, true)).file,

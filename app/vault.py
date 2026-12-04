@@ -11,9 +11,11 @@ from contextlib import ExitStack, contextmanager
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import RLock
 from typing import Any
 
+from app.journal_paths import JOURNAL_ROOT, is_month_path, journal_parts
 from app.vault_content import content_write_lock, replace_content
 
 logger = logging.getLogger(__name__)
@@ -104,6 +106,18 @@ class Vault:
         ]
         return sorted(kids, key=lambda d: (self._read_meta(d).get("order", 0), d.name))
 
+    def _check_journal_destination(self, dest: Path, page_type: str, source: Path | None = None) -> None:
+        try:
+            relative = dest.resolve().relative_to(self.root.resolve())
+        except ValueError:
+            raise VaultError("잘못된 경로입니다.") from None
+        parts = journal_parts(relative)
+        if is_month_path(parts) and page_type != "journal":
+            raise VaultError("월간 일지 예약 경로예요. 다른 제목이나 위치를 선택하세요.", 409)
+        if source is not None and parts and parts[0] == JOURNAL_ROOT and len(parts) < 3:
+            for child in self._children(source):
+                self._check_journal_destination(dest / child.name, self._read_meta(child).get("type", "note"), child)
+
     # ---- operations ----------------------------------------------------
     def tree(self, parent: Path | None = None) -> list[dict[str, Any]]:
         parent = parent or self.root
@@ -131,21 +145,36 @@ class Vault:
         return True
 
     def create(self, parent: str, title: str, page_type: str = "note",
-               folder_name: str | None = None, extra_meta: dict[str, Any] | None = None) -> dict[str, Any]:
+               folder_name: str | None = None, extra_meta: dict[str, Any] | None = None,
+               *, content: str | None = None) -> dict[str, Any]:
         """Create a page. folder_name pins the folder (used for stable journal paths);
-        extra_meta adds keys (e.g. task_id for an issue page) to the very first _page.json write."""
+        extra_meta adds keys (e.g. task_id for an issue page) to the very first _page.json write.
+        When initial content is supplied, publish the completed folder in one rename."""
         if page_type not in PAGE_TYPES:
             raise VaultError("알 수 없는 페이지 종류입니다.")
         with self.content_lock():
             parent_dir = self._dir(parent)
-            folder = self._unique_dir(parent_dir, _safe_name(folder_name or title))
+            requested = parent_dir / _safe_name(folder_name or title)
+            folder = self._unique_dir(parent_dir, requested.name)
+            self._check_journal_destination(folder, page_type)
+            if (folder != requested and folder_name is not None and page_type == "journal"
+                    and is_month_path(journal_parts(requested.relative_to(self.root)))):
+                raise VaultError("월간 일지 경로를 사용할 수 없어요.", 409)
+            siblings = [self._read_meta(d).get("order", 0) for d in self._children(parent_dir)]
+            # A replacement at the same path must have a different creation time for recent visits.
+            now = datetime.now().astimezone().isoformat(timespec="microseconds")
+            meta = {"type": page_type, "title": title.strip(), "order": max(siblings, default=-1) + 1,
+                    "created": now, **(extra_meta or {})}
+            if content is not None:
+                with TemporaryDirectory(prefix=".page-", dir=parent_dir) as temporary:
+                    staged = Path(temporary)
+                    (staged / _content_file(page_type)).write_bytes(content.encode("utf-8"))
+                    self._write_meta(staged, meta)
+                    staged.rename(folder)
+                return {"path": self._rel(folder), "meta": meta, "content": content}
+
             folder.mkdir()
             try:
-                siblings = [self._read_meta(d).get("order", 0) for d in self._children(parent_dir) if d != folder]
-                # A replacement at the same path must have a different creation time for recent visits.
-                now = datetime.now().astimezone().isoformat(timespec="microseconds")
-                meta = {"type": page_type, "title": title.strip(), "order": max(siblings, default=-1) + 1,
-                        "created": now, **(extra_meta or {})}
                 self._write_meta(folder, meta)
                 (folder / _content_file(page_type)).write_text("", encoding="utf-8")
                 return self.read(self._rel(folder))
@@ -378,12 +407,14 @@ class Vault:
             if target_parent == page.parent and name != page.name and name.casefold() == page.name.casefold():
                 # Only the case differs: on a case-insensitive disk the new name "exists" (it is this page), so the page goes
                 # through a temporary name instead of getting a " (2)" suffix.
+                dest = page.parent / name
+                self._check_journal_destination(dest, meta.get("type", "note"), page)
                 temp = self._unique_dir(page.parent, f".rename-{uuid.uuid4().hex[:8]}")
                 shutil.move(str(page), str(temp))
-                dest = page.parent / name
                 shutil.move(str(temp), str(dest))
             elif target_parent != page.parent or name != page.name:
                 dest = self._unique_dir(target_parent, name)
+                self._check_journal_destination(dest, meta.get("type", "note"), page)
                 shutil.move(str(page), str(dest))
             self._write_meta(dest, meta)
             return self.read(self._rel(dest))
@@ -418,6 +449,7 @@ class Vault:
             except VaultError:
                 parent = self.root
             dest = self._unique_dir(parent, parts[-1])
+            self._check_journal_destination(dest, self._read_meta(src).get("type", "note"), src)
             shutil.move(str(src), str(dest))
             return self._rel(dest)
 

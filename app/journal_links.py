@@ -100,7 +100,7 @@ class _Docs:
         for year in self.vault.tree(self.vault.root / journal.JOURNAL_ROOT):
             for node in year["children"]:
                 leaf = node["path"].rsplit("/", 1)[-1]
-                if re.fullmatch(r"\d{4}-\d{2}", leaf):
+                if node["type"] == "journal" and re.fullmatch(r"\d{4}-\d{2}", leaf):
                     out.append(leaf)
         return sorted(out)
 
@@ -108,11 +108,9 @@ class _Docs:
         if month in self._loaded:
             return
         self._loaded.add(month)
-        path = journal.month_path(month)
-        if self.vault.exists(path):
-            _, days = journal.parse(self.vault.read(path)["content"])
-            for d, body in days.items():
-                self._days[d] = body.split("\n") if body else []
+        _, days = journal.parse(journal.read_saved_month_body(self.vault, month))
+        for d, body in days.items():
+            self._days[d] = body.split("\n") if body else []
 
     def lines(self, day: str) -> list[str]:
         self._load_month(day[:7])

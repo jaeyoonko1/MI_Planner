@@ -45,6 +45,9 @@ export const api = {
   },
   saveDay: (month, dd, content) => request("PUT", `/api/journal/${encodeURIComponent(month)}/${dd}`, { content }),
   journalAuto: (month) => request("GET", `/api/journal/${encodeURIComponent(month)}/auto`),
+  excerptDay: (day) => request("GET", `/api/journal/excerpts/day/${encodeURIComponent(day)}`),
+  excerptSource: (day, id, index) => request("GET", `/api/journal/excerpts/source/${day}/${id}/${index}`),
+  createExcerptNote: (data) => request("POST", "/api/journal/excerpts", data, AbortSignal.timeout(15000)),
   settings: () => request("GET", "/api/settings").then((d) => d.settings),
   putSetting: (key, value) => request("PUT", `/api/settings/${key}`, { value }).then((d) => d.settings),
   todos: (params = {}) => {

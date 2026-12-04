@@ -12,11 +12,10 @@ import re
 from datetime import date
 
 from app.inline_format import strip_inline
+from app.journal_paths import JOURNAL_ROOT, MONTH
 from app.vault import Vault, VaultError, content_revision
 
-JOURNAL_ROOT = "일지"
 _DAY_HEADING = re.compile(r"^## (\d{4}-\d{2}-\d{2})\s*$")
-_MONTH = re.compile(r"^(\d{4})-(\d{2})$")
 
 
 # ---- pure text functions ---------------------------------------------------
@@ -63,8 +62,8 @@ def set_day(text: str, day: str, body: str) -> str:
 
 # ---- vault-backed operations ----------------------------------------------
 def _split_month(month: str) -> tuple[int, int]:
-    m = _MONTH.match(month)
-    if not m or not 1 <= int(m.group(2)) <= 12:
+    m = MONTH.fullmatch(month)
+    if not m or not 1 <= int(m.group(1)) or not 1 <= int(m.group(2)) <= 12:
         raise VaultError("월 형식은 YYYY-MM 이어야 합니다.")
     return int(m.group(1)), int(m.group(2))
 
@@ -78,13 +77,28 @@ def ensure_month(vault: Vault, month: str) -> str:
     """Create 일지/<year>/<yyyy-mm> (and parents) if missing; return its path."""
     year, mm = _split_month(month)
     root, year_path, path = JOURNAL_ROOT, f"{JOURNAL_ROOT}/{year}", month_path(month)
-    if not vault.exists(root):
-        vault.create("", JOURNAL_ROOT, "note")
-    if not vault.exists(year_path):
-        vault.create(root, str(year), "note")
-    if not vault.exists(path):
-        vault.create(year_path, f"{year}년 {mm}월", "journal", folder_name=month)
+    with vault.content_lock():
+        if not vault.exists(root):
+            vault.create("", JOURNAL_ROOT, "note")
+        if not vault.exists(year_path):
+            vault.create(root, str(year), "note")
+        if vault.exists(path):
+            _read_month_page(vault, path)
+        else:
+            vault.create(year_path, f"{year}년 {mm}월", "journal", folder_name=month)
     return path
+
+
+def _read_month_page(vault: Vault, path: str) -> dict:
+    page = vault.read(path)
+    if page["meta"].get("type") != "journal":
+        raise VaultError("월간 일지 경로에 일반 페이지가 있어요. 해당 페이지의 위치를 바꿔 주세요.", 409)
+    return page
+
+
+def read_saved_month_body(vault: Vault, month: str) -> str:
+    path = month_path(month)
+    return _read_month_page(vault, path)["content"] if vault.exists(path) else ""
 
 
 def get_month(vault: Vault, month: str) -> dict:

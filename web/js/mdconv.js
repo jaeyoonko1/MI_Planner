@@ -24,6 +24,7 @@ import { calculateExcelTable, excelCalculatedDisplay } from './excel-formula.js'
 import { STEP } from "./lineeditor-core.js";
 import { noteSizeInPoints } from "./note-format-core.js";
 import { cellText, parseNoteTable } from "./note-table-model.js";
+import { journalSourceLink } from "./journal-excerpt-links.js";
 
 export const SIZES = [11, 13, 15, 18, 22, 28]; // px presets (6 steps)
 export const BASE_PX = 15;
@@ -38,7 +39,7 @@ export function markNoteLink(link) {
   return link;
 }
 
-const LINK_MD = /\[([^\[\]\n]+)\]\(((?:https?:|mailto:|onenote:|ftp:)[^\s()<>"]*)\)/gi;
+const LINK_MD = /\[([^\[\]\n]+)\]\(((?:https?:|mailto:|onenote:|ftp:|#\/journal-source\/)[^\s()<>"]*)\)/gi;
 
 /** Link target written into `[text](url)`: nothing that could end the link or be read as markup. */
 export function markdownUrl(href) {
@@ -74,7 +75,12 @@ export function inlineToHtml(text, fileUrl) {
   });
   s = s.replace(/`([^`]+)`/g, (_, c) => put(`<code>${esc(c)}</code>`));
   s = s.replace(WIKI_TOKEN, (token) => put(esc(token)));
-  s = s.replace(LINK_MD, (_, label, url) => put(`<a href="${escAttr(url)}" data-md="1" title="${LINK_TITLE}">`) + label + put("</a>"));
+  s = s.replace(LINK_MD, (whole, label, url) => {
+    const source = journalSourceLink.test(url);
+    if (!source && !LINK_HREF.test(url)) return whole;
+    const attrs = source ? 'tabindex="0" title="일지 원문 보기"' : `title="${LINK_TITLE}"`;
+    return put(`<a href="${escAttr(url)}" data-md="1" ${attrs}>`) + label + put("</a>");
+  });
   s = s.replace(/<(\/?)u>/gi, (_, c) => put(`<${c}u>`));
   // the journal writes a bare <mark> (default yellow); older notes wrote <mark style="background:#rrggbb">.
   // data-s remembers the styled spelling of the default colour so it is written back the way it was read.
@@ -340,7 +346,7 @@ function rawHtml(b, at) {
   return `<div class="raw"${at}${excelId} data-raw="1" data-k="${b.kind}" contenteditable="false" title="앱이 편집하지 않는 블록이에요. 파일에는 원문 그대로 남아요.">${inner}</div>`;
 }
 
-export function mdToHtml(md, fileUrl = (f) => f) {
+export function mdToHtml(md, fileUrl = (f) => f, journalExcerpt = false) {
   const seg = segment(md);
   const inl = (t) => inlineToHtml(t, fileUrl);
   const out = seg.blocks.map((b, k) => {
@@ -359,7 +365,11 @@ export function mdToHtml(md, fileUrl = (f) => f) {
     }
     if (b.kind === "list") {
       const tree = listTree(b.src);
-      return listHtml(tree, inl, tree[0].type).replace(/^<(ul|ol)>/, `<$1${at}>`);
+      const marker = journalExcerpt && /^([ \t]*)(?:(\d+)[.)]|[-*+])/.exec(b.src);
+      const depth = marker ? Math.floor(marker[1].replace(/\t/g, "  ").length / STEP) : 0;
+      const indent = depth ? ` style="margin-inline-start:${22 * Math.min(depth, 10)}px"` : "";
+      const number = marker && marker[2] && /^\d{1,9}$/.test(marker[2]) ? ` start="${marker[2]}"` : "";
+      return listHtml(tree, inl, tree[0].type).replace(/^<(ul|ol)>/, `<$1${at}${indent}${number}>`);
     }
     return rawHtml(b, at);
   });
@@ -367,8 +377,8 @@ export function mdToHtml(md, fileUrl = (f) => f) {
 }
 
 /** Fills `root` from markdown and records, per block, what it serializes to now (the "untouched" test on save). */
-export function loadInto(root, md, fileUrl) {
-  root.innerHTML = mdToHtml(md, fileUrl);
+export function loadInto(root, md, fileUrl, journalExcerpt = false) {
+  root.innerHTML = mdToHtml(md, fileUrl, journalExcerpt);
   refreshExcelTableViews(root);
   root.dataset.eol = md.match(/\r\n|\r|\n/)?.[0] || "\n";
   for (const n of root.children) {
@@ -462,7 +472,7 @@ function inl(node, linkLabel = false) {
       continue;
     }
     const href = t === "a" ? n.getAttribute("href") || "" : "";
-    if (t === "a" && !LINK_HREF.test(href)) {
+    if (t === "a" && !LINK_HREF.test(href) && !journalSourceLink.test(href)) {
       s += inl(n, linkLabel);
       continue;
     }

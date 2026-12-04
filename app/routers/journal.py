@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import calendar
-from datetime import date
+from datetime import date as Date
+from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from app import db, journal, journal_carry, journal_links
+from app import db, journal, journal_carry, journal_excerpts, journal_links, top_trees
 from app.routers import settings
-from app.vault import Vault
+from app.vault import Vault, VaultError, content_revision
 
 router = APIRouter(prefix="/api/journal")
 
@@ -29,6 +31,59 @@ class CarryPick(BaseModel):
 class CarryBody(BaseModel):
     date: str
     items: list[CarryPick]
+
+
+class ExcerptPick(BaseModel):
+    date: Date
+    startLine: Annotated[int, Field(strict=True, ge=0)]
+    endLine: Annotated[int, Field(strict=True, gt=0)]
+    dayRevision: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+
+class ExcerptNote(BaseModel):
+    requestId: UUID
+    parent: Annotated[str, Field(max_length=2048)] = ""
+    title: Annotated[str, Field(max_length=top_trees.MAX_NAME)]
+    picks: Annotated[list[ExcerptPick], Field(min_length=1, max_length=200)]
+
+
+@router.get("/excerpts/day/{day}")
+def excerpt_day(request: Request, day: Date) -> dict:
+    """Read saved text without creating a journal page for an empty date."""
+    content = journal_excerpts.read_day(_vault(request), day)
+    return {"content": content, "dayRevision": content_revision(content)}
+
+
+@router.get("/excerpts/source/{day}/{request_id}/{index}")
+def excerpt_source(request: Request, day: Date, request_id: UUID, index: int) -> dict:
+    return journal_excerpts.resolve_source(_vault(request), day, str(request_id), index)
+
+
+@router.post("/excerpts")
+def create_excerpt_note(request: Request, body: ExcerptNote) -> dict:
+    vault = _vault(request)
+
+    def check_destination(parent: str, title: str) -> None:
+        if parent:
+            pending = vault.tree()
+            while pending:
+                node = pending.pop()
+                if node["path"] == parent:
+                    # Apply the same Windows-safe naming rules without imposing root-name uniqueness.
+                    top_trees.check_name(vault, title, enforce_unique=False)
+                    return
+                pending.extend(node["children"])
+            raise VaultError("페이지를 만들 위치를 다시 선택하세요.", 400)
+        conn = db.connect(request.app.state.db_path)
+        try:
+            top_trees.check_name(vault, title, names=top_trees.display_names(conn))
+        finally:
+            conn.close()
+
+    return journal_excerpts.create_note(
+        vault, str(body.requestId), body.parent, body.title,
+        [pick.model_dump() for pick in body.picks], check_destination,
+    )
 
 
 @router.get("/carry")
@@ -100,12 +155,13 @@ def put_day(request: Request, month: str, dd: int, body: DayContent) -> dict:
     year, mm = journal._split_month(month)
     if not 1 <= dd <= calendar.monthrange(year, mm)[1]:
         raise journal.VaultError("해당 월에 없는 날짜입니다.")
-    day = date(year, mm, dd).isoformat()
-    old = journal.get_month(vault, month)["days"].get(day, "")
+    day = Date(year, mm, dd).isoformat()
     conn = db.connect(request.app.state.db_path)
     try:
-        content, changed, others = journal_links.sync_day(vault, conn, day, old, body.content.strip(chr(10)))
-        data = journal.put_day(vault, month, dd, content)
+        with vault.content_lock():
+            old = journal.get_month(vault, month)["days"].get(day, "")
+            content, changed, others = journal_links.sync_day(vault, conn, day, old, body.content.strip(chr(10)))
+            data = journal.put_day(vault, month, dd, content)
         data["tasks"] = journal_links.task_map(conn, list(data["days"].values()))
     finally:
         conn.close()

@@ -41,7 +41,7 @@ def display_names(conn: sqlite3.Connection) -> dict[str, str]:
 
 
 def check_name(vault: Vault, name: str, *, exclude: str | None = None, names: dict[str, str] | None = None,
-               skip_display: str | None = None) -> str:
+               skip_display: str | None = None, enforce_unique: bool = True) -> str:
     """The cleaned tree name, or a VaultError saying why it cannot be used (empty, forbidden character, taken)."""
     clean = name.strip()
     if not clean:
@@ -55,6 +55,8 @@ def check_name(vault: Vault, name: str, *, exclude: str | None = None, names: di
         raise VaultError("예약된 이름이라 사용할 수 없어요.")
     if len(clean) > MAX_NAME:
         raise VaultError(f"이름은 {MAX_NAME}자 이하로 입력하세요.")
+    if not enforce_unique:
+        return clean
     taken: dict[str, str] = {}
     for node in vault.tree():
         if node["path"] != exclude:

@@ -4,6 +4,7 @@ import { api } from "./api.js";
 import { formatWait, formatThreshold } from "./eval-wait-model.js";
 import { hub } from "./hub.js";
 import { dayTitle, mountDay } from "./dayeditor.js";
+import { excerptButton } from "./journal-excerpts.js";
 import { mountCarry } from "./carry.js";
 import { navTargets, nextLabel, prevLabel, timeLimited, validDate } from "./day-nav.js";
 import { toast } from "./toast.js";
@@ -233,7 +234,8 @@ export async function renderToday(container, onViewed) {
     todayBtn.addEventListener("click", () => goTo(data.date));
     pick.addEventListener("change", () => goTo(pick.value));
     const foot = el("div", "panel-foot");
-    foot.append(el("span", "", "☐ ☑ ★ ! 줄은 할일 목록·주간·월간과 같은 이슈예요"), el("span", "grow"), status);
+    foot.append(excerptButton(() => viewDate, true),
+      el("span", "", "☐ ☑ ★ ! 줄은 할일 목록·주간·월간과 같은 이슈예요"), el("span", "grow"), status);
     const carryHost = el("div");
     const carry = mountCarry(carryHost, { today: data.date, shown: () => viewDate === data.date });
     left.append(head, carryHost, body, foot);

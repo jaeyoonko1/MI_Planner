@@ -3,6 +3,7 @@
 import { api } from "./api.js";
 import { hub } from "./hub.js";
 import { enableDayDrops, mountDay } from "./dayeditor.js";
+import { excerptButton } from "./journal-excerpts.js";
 import { taskRow } from "./taskrow.js";
 import { firstFilledTab } from "./tabpick.js";
 import { addDays, debounce, el, emptyState, errorState, fmtMD, mondayOf, parseISO, skeleton, store, svg, todayISO, WD } from "./ui.js";
@@ -78,7 +79,7 @@ export async function renderWeek(container, start, onNavigate, onViewed) {
   const lhead = el("div", "panel-head");
   const lh = el("h2");
   lh.append(svg("cal"), "요일별 기록");
-  lhead.append(lh, wk);
+  lhead.append(lh, excerptButton(() => days.includes(today) ? today : monday, true), wk);
   left.append(lhead, dayHost);
 
   const tabs = el("div", "tabs");

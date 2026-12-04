@@ -3,6 +3,7 @@
 import { api } from "./api.js";
 import { hub } from "./hub.js";
 import { enableDayDrops, mountDay } from "./dayeditor.js";
+import { excerptButton } from "./journal-excerpts.js";
 import { editorKeys } from "./lineeditor.js";
 import { monthPreview } from "./month-preview.js";
 import { markSource, matchesRevision } from "./page-references.js";
@@ -101,6 +102,7 @@ export async function renderJournal(container, month, onNavigate, onViewed, sour
     const tools = el("div", "hero-actions");
     tools.append(
       step("이전 달", -1, "이전 달"), step("이번 달", 0, "이번 달"), step("다음 달", 1, "다음 달"),
+      excerptButton(() => today.startsWith(month) ? today : `${month}-01`),
     );
     const opts = el("div", "chips hero-chips");
     opts.append(

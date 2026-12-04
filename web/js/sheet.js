@@ -4,7 +4,7 @@ import { el, svg } from "./ui.js";
 let seq = 0;
 
 // Returns { dlg, body, foot, close, setTitle }. Closing (Esc, backdrop, X, close()) always discards unapplied drafts.
-export function openSheet({ title, sub, wide = false, onClose }) {
+export function openSheet({ title, sub, wide = false, onClose, canClose = () => true }) {
   const opener = document.activeElement;
   const dlg = el("dialog", "sheet" + (wide ? " wide" : ""));
   const id = `sheet-${++seq}`;
@@ -20,13 +20,14 @@ export function openSheet({ title, sub, wide = false, onClose }) {
   x.type = "button";
   x.setAttribute("aria-label", "닫기");
   x.append(svg("x"));
-  x.addEventListener("click", () => dlg.close());
+  x.addEventListener("click", () => { if (canClose()) dlg.close(); });
   head.append(titles, x);
   const body = el("div", "sheet-b");
   const foot = el("footer", "sheet-f");
   inner.append(head, body, foot);
   dlg.append(inner);
-  dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
+  dlg.addEventListener("click", (e) => { if (e.target === dlg && canClose()) dlg.close(); });
+  dlg.addEventListener("cancel", (e) => { if (!canClose()) e.preventDefault(); });
   dlg.addEventListener("close", () => {
     dlg.remove();
     if (opener && document.contains(opener)) opener.focus();
