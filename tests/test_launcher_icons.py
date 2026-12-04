@@ -1,8 +1,9 @@
 """V-042: shortcut icons (program icon / link favicon, cached, never from the browser) and the native file dialog."""
 import json
+import socket
 import sys
 import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import time
 from pathlib import Path
 
 import pytest
@@ -88,40 +89,157 @@ def test_real_exe_icon_is_extracted_locally():
     assert data and data.startswith(b"\x89PNG") and launcher_icons.exe_icon_png(Path(r"C:\Windows\nonexistent.exe")) is None
 
 
-class _Site(BaseHTTPRequestHandler):
-    def do_GET(self):  # noqa: N802
-        route = {"/favicon.ico": (200, PNG, "image/png"), "/big/favicon.ico": (200, b"\x89PNG\r\n\x1a\n" + b"0" * 70000, "image/png")}
-        if self.path == "/favicon.ico" and self.server.mode == "redirect":
-            self.send_response(302)
-            self.send_header("Location", "http://127.0.0.1:1/favicon.ico")
-            self.end_headers()
-            return
-        status, body, kind = (200, b"<html>no</html>", "text/html") if self.server.mode == "html" else route.get(self.path, (404, b"", "text/plain"))
-        if self.server.mode == "big":
-            status, body, kind = route["/big/favicon.ico"]
-        self.send_response(status)
-        self.send_header("Content-Type", kind)
-        self.end_headers()
-        self.wfile.write(body)
+class _Site:
+    """A tiny raw HTTP server on loopback; the code under test is pointed at it through a fake resolver."""
 
-    def log_message(self, *args):
-        pass
+    def __init__(self, mode="png"):
+        self.mode, self.requests, self.sock = mode, [], socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(5)
+        self.port = self.sock.getsockname()[1]
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        while True:
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                return
+            threading.Thread(target=self.handle, args=(conn,), daemon=True).start()
+
+    def handle(self, conn):
+        try:
+            data = b""
+            while b"\r\n\r\n" not in data:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    return
+                data += chunk
+            self.requests.append(data.decode("latin-1"))
+            if self.mode == "redirect":
+                conn.sendall(b"HTTP/1.0 302 Found\r\nLocation: http://127.0.0.1:1/favicon.ico\r\n\r\n")
+            elif self.mode == "html":
+                conn.sendall(b"HTTP/1.0 200 OK\r\nContent-Type: text/html\r\n\r\n<html>no</html>")
+            elif self.mode == "big":
+                conn.sendall(b"HTTP/1.0 200 OK\r\n\r\n" + b"\x89PNG\r\n\x1a\n" + b"0" * 70000)
+            elif self.mode == "slow":  # a byte every 0.3 s: each read is quick, the whole answer never ends
+                conn.sendall(b"HTTP/1.0 200 OK\r\n\r\n")
+                for byte in PNG * 50:
+                    conn.sendall(bytes([byte]))
+                    time.sleep(0.3)
+            else:
+                conn.sendall(b"HTTP/1.0 200 OK\r\nContent-Type: image/png\r\n\r\n" + PNG)
+        except OSError:
+            pass
+        finally:
+            conn.close()
+
+    def close(self):
+        self.sock.close()
+
+
+@pytest.fixture
+def site(monkeypatch):
+    """Resolver says the host is an office address (10.9.8.7); the connection is redirected to the local server."""
+    made, seen = [], {"resolved": [], "connected": []}
+
+    def make(mode="png", answers=("10.9.8.7",)):
+        server = _Site(mode)
+        made.append(server)
+        replies = iter([list(answers)])
+
+        def resolve(host, port):
+            seen["resolved"].append(host)
+            return next(replies, ["127.0.0.1"])  # any second lookup would "rebind" to loopback
+
+        def open_(address, port, timeout):
+            seen["connected"].append(address)
+            return socket.create_connection(("127.0.0.1", server.port), timeout=timeout)
+
+        monkeypatch.setattr(launcher_icons, "_resolve", resolve)
+        monkeypatch.setattr(launcher_icons, "_open", open_)
+        return server, seen
+
+    yield make
+    for server in made:
+        server.close()
 
 
 @pytest.mark.parametrize("mode,ok", [("png", True), ("redirect", False), ("html", False), ("big", False)])
-def test_favicon_fetch_is_limited_to_a_small_real_image_without_redirects(mode, ok):
-    server = HTTPServer(("127.0.0.1", 0), _Site)
-    server.mode = mode
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        data = launcher_icons.fetch_favicon(f"http://127.0.0.1:{server.server_port}/some/page")
-    finally:
-        server.shutdown()
+def test_favicon_fetch_is_limited_to_a_small_real_image_without_redirects(site, mode, ok):
+    server, _ = site(mode)
+    data = launcher_icons.fetch_favicon("http://portal.example.invalid:8080/some/page")
     assert (data == PNG) is ok and (data is None) is (not ok)
+    assert len(server.requests) == 1  # a redirect is never followed
 
 
 def test_favicon_ignores_non_http_schemes():
     assert launcher_icons.fetch_favicon("file:///C:/x") is None and launcher_icons.fetch_favicon("javascript:alert(1)") is None
+
+
+@pytest.mark.parametrize("address", ["127.0.0.1", "127.9.9.9", "::1", "169.254.169.254", "fe80::1", "0.0.0.0", "::",
+                                     "224.0.0.1", "ff02::1", "255.255.255.255", "::ffff:127.0.0.1",
+                                     "::ffff:169.254.169.254", "::ffff:0.0.0.0", "0.1.2.3"])
+def test_blocked_ranges(address):
+    assert launcher_icons.blocked(address) is True
+
+
+@pytest.mark.parametrize("address", ["10.1.2.3", "172.16.5.4", "172.31.255.1", "192.168.0.10", "203.0.113.9", "2001:db8::1"])
+def test_office_private_ranges_are_allowed(address):
+    assert launcher_icons.blocked(address) is False
+
+
+@pytest.mark.parametrize("answers", [("127.0.0.1",), ("::1",), ("169.254.169.254",), ("::ffff:127.0.0.1",),
+                                     ("10.9.8.7", "127.0.0.1")])  # one bad address among good ones still rejects
+def test_hosts_that_resolve_into_a_blocked_range_are_refused(site, answers):
+    server, seen = site("png", answers)
+    assert launcher_icons.fetch_favicon("http://portal.example.invalid/x") is None
+    assert seen["connected"] == [] and server.requests == []
+
+
+def test_dns_is_resolved_once_and_the_checked_ip_is_used(site):
+    server, seen = site("png")  # a second lookup would return loopback
+    assert launcher_icons.fetch_favicon("http://portal.example.invalid:8080/x") == PNG
+    assert seen["resolved"] == ["portal.example.invalid"] and seen["connected"] == ["10.9.8.7"]
+    assert server.requests[0].startswith("GET /favicon.ico HTTP/1.0") and "Host: portal.example.invalid:8080" in server.requests[0]
+
+
+def test_whole_exchange_has_a_deadline(site):
+    site("slow")
+    started = time.monotonic()
+    assert launcher_icons.fetch_favicon("http://portal.example.invalid/x", total=1.0) is None
+    assert time.monotonic() - started < 2.0  # each read was quick; the total time is what is limited
+
+
+def test_a_hung_name_lookup_is_cut_off_too(monkeypatch):
+    monkeypatch.setattr(launcher_icons, "_resolve", lambda host, port: time.sleep(5) or ["10.9.8.7"])
+    started = time.monotonic()
+    assert launcher_icons.fetch_favicon("http://portal.example.invalid/x", total=0.5) is None
+    assert time.monotonic() - started < 1.5
+
+
+def test_https_connects_to_the_pinned_ip_with_the_original_host_name(monkeypatch):
+    import ssl as ssl_module
+
+    seen = {}
+
+    class Context:
+        def wrap_socket(self, sock, server_hostname=None):
+            seen["sni"] = server_hostname
+            raise ssl_module.SSLError("stop here")
+
+    monkeypatch.setattr(launcher_icons, "_resolve", lambda host, port: ["10.9.8.7"])
+    monkeypatch.setattr(launcher_icons, "_open", lambda address, port, timeout: seen.update(address=address, port=port) or socket.socket())
+    monkeypatch.setattr(launcher_icons.ssl, "create_default_context", lambda: Context())
+    assert launcher_icons.fetch_favicon("https://portal.example.invalid:9443/x") is None
+    assert seen == {"address": "10.9.8.7", "port": 9443, "sni": "portal.example.invalid"}
+
+
+def test_failures_are_cached_and_not_retried_for_a_while(tmp_path):
+    calls = []
+    for _ in range(3):
+        assert launcher_icons.link_icon(tmp_path, "https://retry-check.example.invalid/x", lambda url: calls.append(url)) is None
+    assert len(calls) == 1
 
 
 # ---- native file dialog -----------------------------------------------------------------------

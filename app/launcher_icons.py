@@ -7,17 +7,20 @@ any failure returns None and the screen shows an initial instead.
 from __future__ import annotations
 
 import hashlib
+import ipaddress
+import socket
+import ssl
 import struct
 import sys
+import threading
 import time
-import urllib.error
-import urllib.request
 import zlib
 from pathlib import Path
 from urllib.parse import urlsplit
 
 ICON_DIR = Path(__file__).resolve().parent.parent / "data" / "launcher-icons"
 MAX_FAVICON = 65536
+MAX_HEADERS = 16384
 FAVICON_TIMEOUT = 3.0
 RETRY_AFTER = 600.0
 _MAGIC = ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\x00\x00\x01\x00", "image/x-icon"),
@@ -121,24 +124,80 @@ def _extract(path: str) -> bytes | None:
         user32.DestroyIcon(large)
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):  # an approved origin must not hand us to another host
+def blocked(address: str) -> bool:
+    """Addresses a favicon request must never reach: this host, link-local, unspecified, multicast, broadcast
+    (also when hidden in an IPv4-mapped IPv6 address). Private office ranges (10/8, 172.16/12, 192.168/16) are allowed."""
+    try:
+        ip = ipaddress.ip_address(address.split("%")[0])
+    except ValueError:
+        return True
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return (ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast
+            or ip == ipaddress.IPv4Address("255.255.255.255") or ip in ipaddress.ip_network("0.0.0.0/8"))
+
+
+def _resolve(host: str, port: int) -> list[str]:
+    return [info[4][0] for info in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)]
+
+
+def _open(address: str, port: int, timeout: float) -> socket.socket:
+    return socket.create_connection((address, port), timeout=timeout)
+
+
+def _fetch(parts, deadline: float) -> bytes | None:
+    """One request, one DNS answer: the host is resolved once, checked, and the connection goes to that exact IP.
+    Host header, TLS server name and certificate check keep using the original host name. No redirects."""
+    host, port = parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)
+    left = lambda: max(0.0, deadline - time.monotonic())  # noqa: E731
+    addresses = _resolve(host, port)
+    if not addresses or any(blocked(a) for a in addresses):
         return None
+    raw = _open(addresses[0], port, max(0.05, left()))
+    try:
+        sock = raw
+        if parts.scheme == "https":
+            sock = ssl.create_default_context().wrap_socket(raw, server_hostname=host)
+        sock.settimeout(max(0.05, left()))
+        request = f"GET /favicon.ico HTTP/1.0\r\nHost: {parts.netloc}\r\nAccept: image/*\r\nConnection: close\r\n\r\n"
+        sock.sendall(request.encode("ascii"))
+        buffer = b""
+        while len(buffer) <= MAX_HEADERS + MAX_FAVICON:
+            if left() <= 0:
+                return None  # the whole exchange, not each read, has the time limit
+            sock.settimeout(left())
+            chunk = sock.recv(8192)
+            if not chunk:
+                break
+            buffer += chunk
+        head, _, body = buffer.partition(b"\r\n\r\n")
+        status = head.split(b"\r\n", 1)[0].split()
+        if len(status) < 2 or status[1] != b"200" or len(head) > MAX_HEADERS:
+            return None
+        return body if 0 < len(body) <= MAX_FAVICON and sniff(body) else None
+    finally:
+        raw.close()
 
 
-def fetch_favicon(url: str) -> bytes | None:
-    """`<origin>/favicon.ico` of a registered link, small images only, no redirects, no proxy."""
+def fetch_favicon(url: str, total: float = FAVICON_TIMEOUT) -> bytes | None:
+    """`<origin>/favicon.ico` of a registered link: small images only, never redirected, never to this host or a
+    link-local address, within `total` seconds for the whole exchange (name lookup included)."""
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         return None
-    target = f"{parts.scheme}://{parts.netloc}/favicon.ico"
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
-    try:
-        with opener.open(urllib.request.Request(target, headers={"Accept": "image/*"}), timeout=FAVICON_TIMEOUT) as res:
-            data = res.read(MAX_FAVICON + 1)
-    except (OSError, ValueError, urllib.error.URLError):
-        return None
-    return data if 0 < len(data) <= MAX_FAVICON and sniff(data) else None
+    deadline = time.monotonic() + total
+    box: list[bytes | None] = []
+
+    def work() -> None:
+        try:
+            box.append(_fetch(parts, deadline))
+        except Exception:  # noqa: BLE001 - any failure means "no icon"
+            box.append(None)
+
+    worker = threading.Thread(target=work, daemon=True)
+    worker.start()
+    worker.join(total)  # a name lookup cannot be interrupted, so it runs on a thread we stop waiting for
+    return box[0] if box else None
 
 
 def _stamp(path: Path) -> str:
