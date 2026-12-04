@@ -2,9 +2,9 @@
 
 > 🔒 **이 문서는 비공개 GitHub 저장소 안에서만 볼 수 있습니다.** GitHub Pages에 공개하지 않습니다.
 
-**최종 갱신:** 2026. 12. 03. 23:05 (KST)　·　**원본 FLOW:** 2026-12-03　·　**커밋:** [d7f42cd](https://github.com/jaeyoonko1/MI_Planner/commit/d7f42cd99412b9bdb5a1b6550a64575ce9f064cb)
+**최종 갱신:** 2026. 12. 04. 13:46 (KST)　·　**원본 FLOW:** 2026-12-03　·　**커밋:** [3cf4c73](https://github.com/jaeyoonko1/MI_Planner/commit/3cf4c73a392f4ae1c10bd5e2bfdc591c7b111f60)
 
-**최신 작업:** [docs] Synchronize VOC release status with shipped main
+**최신 작업:** [deploy] Add update.bat for fast-forward updates on installed folders
 
 ## 전체 진행률
 
