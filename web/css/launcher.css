@@ -102,6 +102,7 @@
   padding: 17px var(--launcher-gutter) 11px;
 }
 .launcher-header h2 { font-size: 20px; font-weight: 690; letter-spacing: -.04em; }
+.launcher-header .launcher-add { margin-left: auto; margin-right: 10px; }
 .launcher-close {
   background: transparent;
   border: 0;
@@ -251,6 +252,37 @@
 }
 .launcher-actions .launcher-primary:hover:not(:disabled) { filter: brightness(1.12); }
 .launcher-actions button:disabled { opacity: .55; cursor: default; }
+
+.launcher-dialog[data-mode="form"] .launcher-search,
+.launcher-dialog[data-mode="form"] .launcher-track,
+.launcher-dialog[data-mode="form"] .launcher-filters,
+.launcher-dialog[data-mode="form"] .launcher-result-zone,
+.launcher-dialog[data-mode="form"] .launcher-detail,
+.launcher-dialog[data-mode="form"] .launcher-add { display: none; }
+.launcher-form { display: grid; gap: 11px; padding: 6px var(--launcher-gutter) 16px; }
+.launcher-form[hidden] { display: none; }
+.launcher-form h3 { font-size: 15px; font-weight: 650; }
+.launcher-form label { display: grid; gap: 4px; color: var(--text-2); font-size: 12.5px; }
+.launcher-form label small { color: var(--muted); font-size: 11.5px; }
+.launcher-form input {
+  min-width: 0;
+  padding: 9px 11px;
+  color: var(--text);
+  background: var(--bg-2);
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+  font-size: 14px;
+}
+.launcher-form input:focus-visible { outline: 0; border-color: var(--sel-bd); box-shadow: 0 0 0 1px var(--sel-bd); }
+.launcher-form[data-kind="link"] #launcher-f-exe-wrap,
+.launcher-form[data-kind="app"] #launcher-f-url-wrap { display: none; }
+.launcher-kinds { display: flex; gap: 6px; }
+.launcher-form[data-mode="edit"] .launcher-kinds button:not([aria-pressed="true"]) { display: none; }
+.launcher-form-note { color: var(--muted); font-size: 11.5px; }
+.launcher-form-note:empty,
+.launcher-form .launcher-status { margin: 0; }
+.launcher-form-note:empty { display: none; }
+.launcher-form .launcher-actions { justify-content: flex-end; }
 
 @media (max-width: 760px) {
   #launcher-trigger > span { display: none; }

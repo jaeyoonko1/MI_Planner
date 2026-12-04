@@ -1,4 +1,5 @@
 """Loopback-only shortcut catalog and registered application activation."""
+import json
 import re
 from pathlib import Path
 
@@ -7,6 +8,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from app.config import DEFAULT_CONFIG_PATH
+from app import launcher_store as store
 from app.launcher import (
     Catalog,
     Entry,
@@ -132,3 +134,74 @@ async def launch(request: Request, program_id: str) -> JSONResponse:
     if len(tokens) != 1 or not TICKET.fullmatch(tokens[0]):
         return _error("실행 요청이 만료됐어요. 다시 선택해 주세요.", 403)
     return await run_in_threadpool(_launch, request, program_id, tokens[0])
+
+
+async def _write_body(request: Request, *, empty: bool = False) -> object | JSONResponse:
+    """Mutation guard: direct loopback, same origin, JSON body of bounded size (none for DELETE)."""
+    if not _allowed(request, mutation=True) or request.scope.get("query_string"):
+        return _error("바로가기 설정 요청이 허용되지 않아요.", 403)
+    types = request.headers.getlist("content-type")
+    if types not in ((["application/json"], []) if empty else (["application/json"],)):
+        return _error("바로가기 설정 요청이 허용되지 않아요.", 403)
+    body = b""
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > store.MAX_BODY:
+            return _error("요청이 너무 커요.", 413)
+        body += chunk
+    if empty:
+        return {} if body in (b"", b"{}") else _error("요청 내용이 올바르지 않아요.", 422)
+    try:
+        return json.loads(body.decode("utf-8"))
+    except (ValueError, UnicodeError, RecursionError):
+        return _error("요청 내용이 올바르지 않아요.", 422)
+
+
+def _store_error(exc: store.StoreError) -> JSONResponse:
+    content = {"error": str(exc)}
+    if exc.code:
+        content["code"] = exc.code
+    return JSONResponse(content, status_code=exc.status, headers=HEADERS)
+
+
+def _config_path(request: Request) -> Path:
+    return getattr(request.app.state, "launcher_config", DEFAULT_CONFIG_PATH)
+
+
+def _exe_check(request: Request):
+    return lambda raw: _target(request, raw)
+
+
+@router.post("/entries")
+async def add_entry(request: Request) -> JSONResponse:
+    body = await _write_body(request)
+    if isinstance(body, JSONResponse):
+        return body
+    try:
+        entry_id = await run_in_threadpool(store.add_entry, _config_path(request), body, _exe_check(request))
+    except store.StoreError as exc:
+        return _store_error(exc)
+    return JSONResponse({"id": entry_id}, status_code=201, headers=HEADERS)
+
+
+@router.patch("/entries/{entry_id}")
+async def update_entry(request: Request, entry_id: str) -> JSONResponse:
+    body = await _write_body(request)
+    if isinstance(body, JSONResponse):
+        return body
+    try:
+        await run_in_threadpool(store.update_entry, _config_path(request), entry_id, body, _exe_check(request))
+    except store.StoreError as exc:
+        return _store_error(exc)
+    return JSONResponse({"id": entry_id}, headers=HEADERS)
+
+
+@router.delete("/entries/{entry_id}")
+async def delete_entry(request: Request, entry_id: str) -> JSONResponse:
+    body = await _write_body(request, empty=True)
+    if isinstance(body, JSONResponse):
+        return body
+    try:
+        await run_in_threadpool(store.delete_entry, _config_path(request), entry_id)
+    except store.StoreError as exc:
+        return _store_error(exc)
+    return JSONResponse({"deleted": True}, headers=HEADERS)

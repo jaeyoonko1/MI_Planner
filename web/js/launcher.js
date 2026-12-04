@@ -1,6 +1,7 @@
 import { icon } from "./icons.js";
 import { toast } from "./toast.js";
 import { EDITING, OVERLAY, hoverAllowed as pointerMayOpen } from "./launcher-hover.js";
+import { formBody, formProblem } from "./launcher-edit-model.js";
 import { el } from "./ui.js";
 
 const PIN_KEY = "mi.launcher.pins";
@@ -30,6 +31,23 @@ async function request(path = "", { ticket, signal } = {}) {
   const response = await fetch("/api/launcher" + path, options);
   const data = await response.json().catch(() => null);
   if (!response.ok || !data) throw new Error(data?.error || "바로가기 요청을 처리하지 못했어요.");
+  return data;
+}
+
+async function write(method, path, body) {
+  const headers = { "X-MI-Launcher": "1" };
+  const options = { method, headers, mode: "same-origin", cache: "no-store", redirect: "error" };
+  if (body) {
+    headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(body);
+  }
+  const response = await fetch("/api/launcher/entries" + path, options);
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    const error = new Error(data?.error || "바로가기를 저장하지 못했어요.");
+    error.code = data?.code;
+    throw error;
+  }
   return data;
 }
 
@@ -98,6 +116,10 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
   const detail = byId("detail"), message = byId("status"), scan = byId("scan");
   const pin = byId("pin"), earlier = byId("earlier"), later = byId("later");
   const launch = byId("open"), retry = byId("retry"), undo = byId("undo");
+  const add = byId("add"), edit = byId("edit"), remove = byId("remove");
+  const form = byId("form"), formStatus = byId("form-status"), formNote = byId("form-note");
+  const fields = { label: byId("f-label"), aliases: byId("f-aliases"), url: byId("f-url"), exe: byId("f-exe") };
+  const formSave = byId("f-save"), formEnable = byId("f-enable");
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
 
   let pins = readPins(), undoPins, items = [], results = [], rows = [], selected = -1;
@@ -106,6 +128,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
   let composing = false, shortcutComposing = false, hoverTimer, dockTimer, scanTimer, scanning;
   let previous, pointerFocus, pointerInside = false, edgeInside = false, session = 0;
   let recent = [], recentLoading = false, drawingDock = false;
+  let formState, removeTimer, removeArmed = false;
 
   function announce(text, error = false, owner) {
     statusOwner = owner;
@@ -118,7 +141,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     if (catalogState === "failed") announce("바로가기를 불러오지 못했어요.", true);
     else if (catalogState === "loading") announce("바로가기를 불러오는 중…");
     else if (invalid) announce("일부 등록을 읽을 수 없어요. 이 PC의 설정을 확인해 주세요.", true);
-    else if (!items.length) announce("등록된 바로가기가 없어요. 이 PC의 로컬 설정에서 등록하세요.");
+    else if (!items.length) announce("등록된 바로가기가 없어요. 위의 바로가기 추가로 등록하세요.");
     else if (!rows.length) announce("일치하는 바로가기가 없어요.");
     else announce("");
   }
@@ -268,6 +291,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     } else {
       input.removeAttribute("aria-activedescendant");
     }
+    disarmRemove();
     const detailFocused = detail.contains(document.activeElement);
     detail.hidden = !item;
     if (!item && detailFocused) input.focus({ preventScroll: true });
@@ -449,6 +473,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     undo.hidden = true;
     retry.hidden = true;
     session++;
+    hideForm(false);
     dialog.showModal();
     input.focus({ preventScroll: true });
     loadCatalog();
@@ -462,6 +487,136 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     undo.hidden = false;
     drawResults(true);
   }
+
+  function disarmRemove() {
+    clearTimeout(removeTimer);
+    removeArmed = false;
+    remove.textContent = "삭제";
+  }
+
+  function setFormKind(kind) {
+    form.dataset.kind = kind;
+    for (const button of byId("kinds").children) button.setAttribute("aria-pressed", String(button.dataset.kind === kind));
+    formState.kind = kind;
+  }
+
+  function showForm(mode, item) {
+    formState = { mode, id: item?.id, kind: item?.kind || "link", enableApps: false };
+    form.dataset.mode = mode;
+    byId("form-title").textContent = mode === "add" ? "바로가기 추가" : "바로가기 수정";
+    fields.label.value = item?.label || "";
+    fields.aliases.value = item?.aliases?.join(", ") || "";
+    fields.url.value = item?.kind === "link" ? item.url.href : "";
+    fields.exe.value = "";
+    fields.exe.placeholder = mode === "edit" ? "바꿀 때만 입력 (현재 경로는 표시하지 않아요)" : "";
+    formNote.textContent = mode === "add"
+      ? "주소를 저장하면 그 주소의 도메인이 허용 목록에 자동으로 들어가요."
+      : "";
+    formStatus.textContent = "";
+    formStatus.classList.remove("is-error");
+    formEnable.hidden = true;
+    formSave.disabled = false;
+    setFormKind(formState.kind);
+    form.hidden = false;
+    dialog.dataset.mode = "form";
+    fields.label.focus({ preventScroll: true });
+  }
+
+  function hideForm(focus) {
+    formState = undefined;
+    if (form.hidden) return;
+    form.hidden = true;
+    delete dialog.dataset.mode;
+    if (focus && dialog.open) input.focus({ preventScroll: true });
+  }
+
+  function formError(text) {
+    formStatus.textContent = text;
+    formStatus.classList.add("is-error");
+  }
+
+  async function reloadAndSelect(id) {
+    await loadCatalog();
+    const at = results.findIndex(item => item.id === id);
+    if (at >= 0) select(at, true);
+  }
+
+  async function saveForm(enableApps = false) {
+    if (!formState || formSave.disabled) return;
+    const values = { ...formState, enableApps, label: fields.label.value, aliases: fields.aliases.value,
+      url: fields.url.value, exe: fields.exe.value };
+    const problem = formProblem(values);
+    if (problem) {
+      formError(problem);
+      return;
+    }
+    const state = formState;
+    formSave.disabled = true;
+    formEnable.disabled = true;
+    try {
+      const body = formBody(values);
+      const saved = state.mode === "add" ? await write("POST", "", body)
+        : await write("PATCH", "/" + encodeURIComponent(state.id), body);
+      hideForm(false);
+      await reloadAndSelect(saved.id);
+      announce(state.mode === "add" ? "바로가기를 추가했어요." : "바로가기를 수정했어요.");
+      input.focus({ preventScroll: true });
+    } catch (error) {
+      if (formState !== state) return;
+      if (error.code === "apps_disabled") {
+        formEnable.hidden = false;
+        formError("프로그램 실행이 꺼져 있어요. 이 PC에서 프로그램 실행을 켜고 저장할까요?");
+        formEnable.focus({ preventScroll: true });
+      } else {
+        formError(error instanceof TypeError ? "저장 요청에 연결하지 못했어요." : error.message);
+      }
+    } finally {
+      formSave.disabled = false;
+      formEnable.disabled = false;
+    }
+  }
+
+  async function removeSelected() {
+    const item = results[selected];
+    if (!item) return;
+    if (!removeArmed) {
+      removeArmed = true;
+      remove.textContent = "정말 삭제";
+      announce("한 번 더 누르면 “" + item.label + "”을(를) 삭제해요.");
+      removeTimer = setTimeout(() => { disarmRemove(); announceCatalog(); }, 4000);
+      return;
+    }
+    disarmRemove();
+    remove.disabled = true;
+    try {
+      await write("DELETE", "/" + encodeURIComponent(item.id));
+      if (pins.includes(item.id)) syncPins(pins.filter(id => id !== item.id));
+      await loadCatalog();
+      announce("바로가기를 삭제했어요.");
+      input.focus({ preventScroll: true });
+    } catch (error) {
+      announce(error instanceof TypeError ? "삭제 요청에 연결하지 못했어요." : error.message, true);
+    } finally {
+      remove.disabled = false;
+    }
+  }
+
+  add.addEventListener("click", () => showForm("add"));
+  edit.addEventListener("click", () => {
+    const item = results[selected];
+    if (item) showForm("edit", item);
+  });
+  remove.addEventListener("click", removeSelected);
+  byId("kinds").addEventListener("click", event => {
+    const button = event.target.closest("button[data-kind]");
+    if (button && formState?.mode === "add") setFormKind(button.dataset.kind);
+  });
+  byId("f-cancel").addEventListener("click", () => hideForm(true));
+  formEnable.addEventListener("click", () => saveForm(true));
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    saveForm();
+  });
 
   top.addEventListener("click", () => open());
   for (const surface of [dock, top]) {
@@ -552,13 +707,15 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
   dialog.addEventListener("keydown", event => {
     if (event.key !== "Escape" || composing || event.isComposing || event.keyCode === 229) return;
     event.preventDefault();
-    dialog.close();
+    if (!form.hidden) hideForm(true);
+    else dialog.close();
   });
   dialog.addEventListener("cancel", event => {
-    if (composing) event.preventDefault();
+    if (composing || !form.hidden) event.preventDefault();
   });
   dialog.addEventListener("close", () => {
     if (dialog.open) return;
+    hideForm(false);
     clearTimeout(scanTimer);
     scanning?.cancel();
     if (dock.dataset.open !== "true") invalidateView();
