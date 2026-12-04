@@ -451,8 +451,9 @@
 
 /* Reduced transparency, or no backdrop-filter: the same surfaces, opaque. */
 @media (prefers-reduced-transparency: reduce) {
-  .launcher-dialog, .launcher-dock-row, .launcher-handle, .launcher-tip { background: var(--pop-bg); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .launcher-dialog, .launcher-dock-row, .launcher-handle { background: var(--pop-bg); -webkit-backdrop-filter: none; backdrop-filter: none; }
   .launcher-dialog::backdrop { backdrop-filter: none; }
+  .launcher-tip { background: #0b1020; } /* stays dark: its lettering is white in both modes */
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .launcher-dialog, .launcher-dock-row, .launcher-handle { background: var(--pop-bg); }
