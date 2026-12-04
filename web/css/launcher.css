@@ -295,7 +295,7 @@
 /* V-042: shortcut icons, fixed box so the dock never reflows when an icon arrives */
 .launcher-icon { display: inline-grid; place-items: center; width: 20px; height: 20px; flex: none; border-radius: 5px; overflow: hidden; }
 .launcher-icon img { width: 20px; height: 20px; object-fit: contain; }
-.launcher-initial { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 5px; background: var(--sel-bg, var(--hover)); color: var(--cyan); font: 700 11px/1 var(--font); }
+.launcher-initial { --h: 200; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 5px; background: hsl(var(--h) 55% 50% / 0.18); color: hsl(var(--h) 60% 42%); font: 700 11px/1 var(--font); }
 .launcher-exe-row { display: flex; gap: 6px; align-items: stretch; }
 .launcher-exe-row input { flex: 1; min-width: 0; }
 .launcher-exe-row button { flex: none; }

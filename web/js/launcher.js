@@ -54,6 +54,11 @@ async function write(method, path, body, version) {
 // Shortcut icons: fetched once through the guarded API, kept as object URLs; an initial stands in until then or on failure.
 const iconUrls = new Map();
 const iconLoads = new Map();
+const hueOf = text => {
+  let hash = 2166136261;
+  for (const ch of text) hash = Math.imul(hash ^ ch.codePointAt(0), 16777619) >>> 0;
+  return hash % 360;
+};
 const initialOf = label => Array.from(label.trim())[0]?.toUpperCase() || "?";
 
 async function loadIcon(id) {
@@ -93,10 +98,17 @@ function shortcutIcon(item) {
     image.src = url;
     box.replaceChildren(image);
   };
+  const initial = el("span", "launcher-initial", initialOf(item.label));
+  // Links are always an initial with a colour fixed by the name: the server never fetches anything from the network.
+  initial.style.setProperty("--h", String(hueOf(item.id + item.label)));
+  if (item.kind !== "app") {
+    box.append(initial);
+    return box;
+  }
   const known = iconUrls.get(item.id);
   if (known) show(known);
   else {
-    box.append(el("span", "launcher-initial", initialOf(item.label)));
+    box.append(initial);
     if (known === undefined) loadIcon(item.id).then(show);
   }
   return box;

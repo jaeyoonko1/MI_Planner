@@ -227,13 +227,11 @@ def _icon(request: Request, entry_id: str) -> Response:
     if entry is None:
         return _error("등록된 바로가기를 찾을 수 없어요.", 404)
     cache = getattr(request.app.state, "launcher_icons", launcher_icons.ICON_DIR)
-    if entry.kind == "app":
-        target = _target(request, entry.target) if catalog.apps_enabled else None
-        found = launcher_icons.program_icon(cache, target, getattr(request.app.state, "launcher_exe_icon",
-                                                                     launcher_icons.exe_icon_png)) if target else None
-    else:
-        found = launcher_icons.link_icon(cache, entry.target, getattr(request.app.state, "launcher_favicon",
-                                                                      launcher_icons.fetch_favicon))
+    if entry.kind != "app":
+        return _error("링크 아이콘은 화면에서 이니셜로 그려요.", 404)
+    target = _target(request, entry.target) if catalog.apps_enabled else None
+    found = launcher_icons.program_icon(cache, target, getattr(request.app.state, "launcher_exe_icon",
+                                                               launcher_icons.exe_icon_png)) if target else None
     if found is None:
         return _error("아이콘이 없어요.", 404)
     return Response(found[0], media_type=found[1], headers=ICON_HEADERS)
