@@ -2,9 +2,9 @@
 
 > 🔒 **이 문서는 비공개 GitHub 저장소 안에서만 볼 수 있습니다.** GitHub Pages에 공개하지 않습니다.
 
-**최종 갱신:** 2026. 12. 04. 23:56 (KST)　·　**원본 FLOW:** 2026-12-04　·　**커밋:** [f8b1373](https://github.com/jaeyoonko1/MI_Planner/commit/f8b1373133973fbfd9e8979a76cf22dd94bfd766)
+**최종 갱신:** 2026. 12. 05. 24:05 (KST)　·　**원본 FLOW:** 2026-12-04　·　**커밋:** [1dfe898](https://github.com/jaeyoonko1/MI_Planner/commit/1dfe898c0e5df175e79c4b8ea9394a68026f3daf)
 
-**최신 작업:** [V-051] Connect character selection formatting to the note editor
+**최신 작업:** [V-051] 일반키 입력 시작 회귀 수정
 
 ## 전체 진행률
 
