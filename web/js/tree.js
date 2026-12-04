@@ -43,7 +43,8 @@ const repaint = () => document.dispatchEvent(new CustomEvent("tree-changed"));
 // opts: { activePath, revealActive, rootTitles: {systemTree: displayName}, onAdd(parentPath), onCreateRoot(title), onMove(path, parentPath, index),
 //         onRename(path, title), onRenameDisplay(path, title), onTrash(node) }
 export function renderTree(container, nodes, opts) {
-  opts.family = familyOf(nodes);
+  // Neighbours for move up/down and drops are the rows that are drawn: with the system trees hidden they are not neighbours.
+  opts.family = familyOf(visibleRoots(nodes, SYSTEM_ROOTS, opts.hideSystem));
   if (opts.revealActive && opts.activePath) {
     let ancestor = opts.activePath;
     let changed = false;
