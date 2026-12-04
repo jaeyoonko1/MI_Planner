@@ -2,9 +2,9 @@
 
 > 공개 GitHub 저장소의 `main`에서 읽는 개발 진행표입니다. HTML은 Actions 아티팩트로 제공하며 GitHub Pages에는 게시하지 않습니다. 실제 업무 데이터와 로컬 설정은 포함하지 않습니다.
 
-**최종 갱신:** 2026. 12. 05. 01:24 (KST)　·　**원본 FLOW:** 2026-12-05　·　**커밋:** [58f7941](https://github.com/jaeyoonko1/MI_Planner/commit/58f7941937a30435f27a0ac66aedda9a8bb68653)
+**최종 갱신:** 2026. 12. 05. 03:43 (KST)　·　**원본 FLOW:** 2026-12-05　·　**커밋:** [d8c70f6](https://github.com/jaeyoonko1/MI_Planner/commit/d8c70f61f820bae9c53fbe10d444db69cc838638)
 
-**최신 작업:** [docs] 공개 main과 로드맵 안내 정정
+**최신 작업:** [V-050] Preserve Excel clipboard types links and spaces
 
 ## 전체 진행률
 
