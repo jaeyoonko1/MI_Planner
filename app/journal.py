@@ -118,10 +118,15 @@ def read_saved_month_body(vault: Vault, month: str) -> str:
     return _read_month_page(vault, path)["content"] if vault.exists(path) else ""
 
 
-def get_month(vault: Vault, month: str) -> dict:
+def get_month(vault: Vault, month: str, *, include_identity: bool = False) -> dict:
     with vault.content_lock():
         path = ensure_month(vault, month)
-        return _snapshot(vault, vault.read(path), month)
+        page = _read_month_page(vault, path)
+        result = _snapshot(vault, page, month)
+        if include_identity:
+            meta = page["meta"]
+            result["identity"] = {"path": path, "page_uid": meta.get("page_uid"), "created": meta.get("created")}
+        return result
 
 
 def saved_snapshot(vault: Vault, month: str) -> dict | None:

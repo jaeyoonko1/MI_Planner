@@ -121,8 +121,8 @@ def _with_tasks(request: Request, data: dict) -> dict:
 
 
 @router.get("/{month}")
-def get_month(request: Request, month: str) -> dict:
-    return _with_tasks(request, journal.get_month(_vault(request), month))
+def get_month(request: Request, month: str, include_identity: bool = False) -> dict:
+    return _with_tasks(request, journal.get_month(_vault(request), month, include_identity=include_identity))
 
 
 @router.get("/{month}/existing")

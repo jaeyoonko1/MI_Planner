@@ -52,7 +52,8 @@ export const api = {
   putState: (path, state) => request("PUT", `/api/pages/state${q(path)}`, { state }),
   carryCandidates: (date) => request("GET", `/api/journal/carry?date=${encodeURIComponent(date)}`),
   carry: (date, items) => request("POST", "/api/journal/carry", { date, items }),
-  journal: (month, signal) => request("GET", `/api/journal/${encodeURIComponent(month)}`, undefined, signal),
+  journal: (month, signal, includeIdentity = false) => request("GET",
+    `/api/journal/${encodeURIComponent(month)}${includeIdentity ? "?include_identity=true" : ""}`, undefined, signal),
   existingJournal: (month, source) => {
     const params = new URLSearchParams(source.page_uid ? { page_uid: source.page_uid } : { created: source.created });
     return request("GET", `/api/journal/${encodeURIComponent(month)}/existing?${params}`);

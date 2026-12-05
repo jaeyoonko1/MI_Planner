@@ -213,6 +213,7 @@ vault/
 - `PUT /api/journal/{yyyy-mm}/{dd}`는 읽은 날짜의 `{content, expected_revision}`을 받는다. 잠금 안에서 월을 생성하지 않고 대조한다. 저장 성공 시 해당 날짜 본문과 다음 리비전을 반환한다. 불일치는 409, 리비전이 없는 구버전 요청은 428이며 가능한 경우 `latest: {date, content, exists, revision}`을 함께 반환한다. 월이 삭제된 상태의 리비전은 `null`이다. 거절된 요청은 날짜나 연결 이슈를 쓰지 않는다.
 - 날짜 PUT 도중 앱 프로세스가 종료되면 다음 시작 시 월 본문과 리비전을 복구한다. SQLite 커밋 전 종료라면 PUT 직전으로 복구하고 같은 리비전의 요청을 다시 받을 수 있다. 이미 커밋됐거나 복구 후 다른 편집이 저장된 경우 이전 리비전의 재시도는 409로 현재 원문을 돌려준다. 복구 기록으로 설명할 수 없는 파일 변경은 보존하고 복구 확인을 요청한다.
 - 월간 일지 전체 본문을 교체하는 일반 페이지 PUT은 428을 반환한다. 체크박스 승격과 밀린 줄 가져오기는 줄 번호를 읽은 날짜의 `expected_revision`을 사용한다. 가져오기에서 오래된 선택은 건너뛴다.
+- 월 조회에 `include_identity=true`를 주면 날짜 본문과 같은 원본의 `identity: {path, page_uid, created}`를 추가한다. 오늘 화면의 날짜별 스크롤을 원본별로 복원하는 데 사용한다.
 - 참조 이동은 `GET /api/journal/{yyyy-mm}/existing?page_uid=…`로 해당 월을 읽는다. UID가 없는 기존 월에는 `created`를 대조한다. 월이 사라졌거나 식별자가 달라지면 404를 반환한다. 성공 응답에는 기존 월의 날짜별 본문·이슈·메타·본문 리비전이 포함된다. 이 경로에서는 월 페이지를 생성하거나 UID를 부여하지 않는다.
 
 ### 4.2.1 줄 편집 — 원노트식 빠른 입력 (D-21, 신규)
@@ -326,7 +327,7 @@ vault/
   - `GET /api/settings` → `{settings}`, `PUT /api/settings/{key}` `{value}` (허용 키: `journal_auto_show` on/off 기본 on, `theme` system|light|dark 기본 system, `density` compact|normal|cozy 기본 normal, `memo_folds` JSON 객체 문자열 기본 `{}`(메모·노트 제목 접힘 상태, P2B-10), `mos_mapping` JSON 객체 문자열 기본 빈 문자열(상태 시스템 붙여넣기 열 매핑, P4-08; 형식이 틀리면 400). theme·density는 그 외 값이면 400). 정적 파일(비 `/api`)은 `Cache-Control: no-cache`로 서빙.
   - `GET /api/journal/{yyyy-mm}/auto` → `{month, enabled, days: {"YYYY-MM-DD": [{id,title,status,priority,due_date}]}}` (납기가 그날이고 done 아닌 할일, 읽기 전용·파일에 쓰지 않음).
   - `POST /api/todos/from-line` `{date, line_index}` → 201 `{task, month, path, days}`. 체크박스 줄의 날짜를 할일의 `planned_date`에 기록하고 줄 끝에 ` → 할일 #id`를 붙인다. 이미 연결한 줄은 거부한다. 할일과 본문은 같은 저장 잠금 아래 처리하고 실패하면 양쪽 변경을 되돌린다.
-  - `GET /api/dashboard/today` → `{date, month, journal, planned, due_soon(3일), overdue, evaluations, evaluations_stalled}` + (P2B-05) `planned_all`(오늘 계획, 완료 포함), `marked`(★·! 미완료), `requesters`, `tasks`(오늘 일지가 연결한 할일 `{id: task}`).
+  - `GET /api/dashboard/today` → `{date, month, journal, planned, due_soon(3일), overdue, evaluations, evaluations_stalled}` + (P2B-05) `planned_all`(오늘 계획, 완료 포함), `marked`(★·! 미완료), `requesters`, `tasks`(오늘 일지가 연결한 할일 `{id: task}`). `journal_identity`는 오늘 본문과 같은 월 원본의 경로, UID, 생성 시각이다.
 - **밀린 단계 (P4-08)**: 오늘 화면 맨 위 패널. `evaluations`는 진행 중(`status='active'`) 평가에서 P4-06 규칙으로 경고(1)·심각(2)인 칸을 심각 먼저·오래 기다린 순으로 상위 8개(`cell_id, evaluation_id, evaluation_name, page_path, equipment, lot_no, wafer_no, stage_key, stage_label, wait_h, warn, warn_hours, at`), `evaluations_stalled`는 `{total, levels:{"1","2"}, limit}`. 행을 누르면 `#/page/<board 경로>?cell=<id>`로 이동해 현황판이 보기를 설비별로 바꾸고(저장 안 함) 그 칸을 선택·스크롤한다. `전체/심각만` 토글 칩, 1100px 이하는 상위 5개 + `나머지 N칸 보기`.
 - **일지 줄 ↔ 할일 동기화 (P2B-05, `app/journal_links.py`)**: 연결된 줄은 끝이 ` → 할일 #<id>`다. 오늘·주간·월간·할일 목록·상세 패널은 같은 ID를 읽는다.
   - 할일 → 일지: `POST/PATCH/DELETE /api/todos`가 제목·완료·표시(`mark`)·`planned_date` 변화를 해당 줄에 반영한다. 응답에 `journal_days: {날짜: 본문}`(바뀐 날). `planned_date`를 새 날짜로 바꾸면 줄(들여쓴 하위 줄 포함)이 그날 칸 끝으로 이동하고, 줄이 없으면 새로 만든다. `planned_date`를 비우면 하위 줄 없는 줄은 삭제, 하위 줄이 있으면 텍스트만 남기고 연결을 끊는다. 할일 삭제는 줄의 연결만 끊고, 페이지 없는 이슈의 `vault/.issue-files/<id>`는 `.trash/`로 옮긴다. 납기(`due_date`)는 건드리지 않는다.

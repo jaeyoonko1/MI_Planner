@@ -26,6 +26,7 @@ import { errorState, todayISO } from "./ui.js";
 import { flash, initShell, setCrumb } from "./shell.js";
 import { mountSearchPalette } from "./search-palette.js";
 import { mountWorkspaceSplit } from "./workspace-split.js";
+import { documentScrollKey, trackDocumentScroll } from "./document-scroll.js";
 import { captureLauncherFocus, mountLauncher } from "./launcher.js";
 import { mayTakeFocus, saveLastView, startTarget, treeHas } from "./last-view.js";
 import { createRecentViews } from "./launcher-recent.js";
@@ -260,6 +261,13 @@ let settledHash = location.hash;
 let transitionAttempt = 0;
 let leaveConfirmation = null;
 let dismissTransitionToast = null;
+let primaryScroll = null;
+
+function showDocumentScroll(view, identity, day) {
+  if (!view.isConnected) return;
+  primaryScroll?.stop();
+  primaryScroll = trackDocumentScroll(view, documentScrollKey("primary", identity, day));
+}
 
 function replaceHash(hash) {
   if (hash !== location.hash) history.replaceState(history.state, "", hash || location.pathname + location.search);
@@ -312,6 +320,8 @@ async function transition(targetHash, render, prepare) {
     if (!await prepare(isCurrent) || !isCurrent()) return;
     if (targetHash !== location.hash) history.pushState(history.state, "", targetHash);
   }
+  primaryScroll?.stop();
+  primaryScroll = null;
   closeNote();
   replaceHash(targetHash);
   settledHash = targetHash;
@@ -432,7 +442,8 @@ async function renderRoute(source) {
     return renderExcerptSource(view, excerptSource[1], excerptSource[2], excerptSource[3]).catch(fail);
   }
   if (screen === "today") {
-    return renderToday(view, () => visit({ kind: "today" })).catch(fail);
+    return renderToday(view, () => visit({ kind: "today" }),
+      (identity, day) => showDocumentScroll(view, identity, day)).catch(fail);
   }
   if (screen === "evaluations") {
     return renderEvaluations(viewEl, { onAdd: () => showEvaluationWizard(), pageHref: toHash }).catch(fail);
@@ -489,6 +500,7 @@ async function renderRoute(source) {
     showPage(page, visit, source);
     mountReferences(view, page, (kind, entry, active) => openReference(page, kind, entry, active));
     mountPublishPolicy(view, page);
+    if (page.meta.type === "note" && !source) showDocumentScroll(view, { ...page.meta, path: page.path });
   } catch (err) {
     view.replaceChildren(el("p", "error", err.message));
   }
@@ -694,7 +706,8 @@ window.addEventListener("hashchange", (event) => {
 // placement keeps the first Korean composition intact. Other screens are restored without moving the focus.
 // It happens once, after the screen finished rendering, and never while another control holds the focus.
 function focusEditorOnStart(shown) {
-  if (location.hash !== "#/today" || typeof shown?.edit !== "function" || !mayTakeFocus(document)) return;
+  if (location.hash !== "#/today" || primaryScroll?.hasPosition || typeof shown?.edit !== "function"
+      || !mayTakeFocus(document)) return;
   shown.edit();
 }
 

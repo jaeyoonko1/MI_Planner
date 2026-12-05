@@ -95,7 +95,7 @@ function stalledPanel(data, filter, onFilter) {
   return section;
 }
 
-export async function renderToday(container, onViewed) {
+export async function renderToday(container, onViewed, onDocument) {
   let tab = "due";
   let stallFilter = "all";
   const stallHost = el("div", "stall-host");
@@ -202,7 +202,7 @@ export async function renderToday(container, onViewed) {
           paintNav();
           return;
         }
-        const month = await timeLimited((signal) => api.journal(date.slice(0, 7), signal));
+        const month = await timeLimited((signal) => api.journal(date.slice(0, 7), signal, Boolean(onDocument)));
         if (!await timeLimited(() => hub.flushDays())) {
           toast("저장하지 못한 변경이 있어 날짜를 옮기지 않았어요", { error: true });
           paintNav();
@@ -210,6 +210,7 @@ export async function renderToday(container, onViewed) {
         }
         hub.putTasks(month.tasks);
         if (!container.isConnected) return;
+        onDocument?.(null);
         hub.clearDays();
         body.replaceChildren();
         viewDate = date;
@@ -218,6 +219,7 @@ export async function renderToday(container, onViewed) {
         });
         paintNav();
         carry.refresh();
+        onDocument?.(month.identity, date);
       } catch (e) {
         toast(e.timeout ? "불러오지 못했어요, 다시 시도해 주세요" : `일지를 열지 못했어요 · ${e.message}`, { error: true });
         paintNav();
@@ -265,7 +267,7 @@ export async function renderToday(container, onViewed) {
       hub.putTasks([...d.planned_all, ...d.marked, ...d.overdue, ...d.due_soon]);
       data = d;
     } catch (e) {
-      if (first) { container.replaceChildren(errorState(e.message, () => renderToday(container, onViewed))); throw e; }
+      if (first) { container.replaceChildren(errorState(e.message, () => renderToday(container, onViewed, onDocument))); throw e; }
       return;
     }
     if (first) {
@@ -281,6 +283,9 @@ export async function renderToday(container, onViewed) {
   const reload = debounce(() => load(false), 60);
   hub.on((info) => { if (info.kind === "task" || info.kind === "day") reload(); });
   try { await load(true); } catch { return null; }
-  if (container.isConnected) onViewed?.();
+  if (container.isConnected) {
+    onDocument?.(data.journal_identity, data.date);
+    onViewed?.();
+  }
   return editor;
 }

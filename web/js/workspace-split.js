@@ -1,4 +1,5 @@
 import { api } from "./api.js";
+import { documentScrollKey, trackDocumentScroll } from "./document-scroll.js";
 import { excerptFileUrl } from "./journal-excerpt-links.js";
 import { mdToHtml } from "./mdconv.js";
 import { sameSource } from "./page-references.js";
@@ -54,7 +55,7 @@ export function mountWorkspaceSplit(host, searchTrigger) {
   aside.append(header, body);
   host.append(aside);
 
-  let tabs = [], active, viewRequest = 0, openRequest = 0, opener;
+  let tabs = [], active, viewRequest = 0, openRequest = 0, opener, documentScroll;
 
   function persist() {
     try {
@@ -113,6 +114,8 @@ export function mountWorkspaceSplit(host, searchTrigger) {
 
   async function show(focus = false, loaded) {
     const stamp = ++viewRequest;
+    documentScroll?.stop();
+    documentScroll = null;
     const tab = tabs.find(entry => entry.path === active);
     host.classList.toggle("has-workspace-split", Boolean(tab));
     aside.hidden = !tab;
@@ -155,6 +158,7 @@ export function mountWorkspaceSplit(host, searchTrigger) {
         article.append(el("p", "workspace-split-status", "본문이 비어 있어요."));
       }
       body.replaceChildren(actions, article);
+      documentScroll = trackDocumentScroll(body, documentScrollKey("split", tab));
     } catch (error) {
       if (stamp !== viewRequest) return;
       if (error.status === 404) {

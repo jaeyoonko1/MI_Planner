@@ -19,7 +19,7 @@ def today(request: Request) -> dict:
     day = date.today()
     month = f"{day.year:04d}-{day.month:02d}"
     vault = request.app.state.vault
-    current = journal.get_month(vault, month)
+    current = journal.get_month(vault, month, include_identity=True)
     journal_body = current["days"].get(day.isoformat(), "")
     conn = db.connect(request.app.state.db_path)
     try:
@@ -39,6 +39,7 @@ def today(request: Request) -> dict:
         "journal": journal_body,
         "revision": current["revisions"][day.isoformat()],
         "draft_source": journal.draft_source(vault, request.app.state.db_path),
+        "journal_identity": current["identity"],
         "planned": [t for t in planned if t["status"] != "done"],
         "due_soon": due_soon,
         "overdue": overdue,

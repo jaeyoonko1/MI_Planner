@@ -65,6 +65,14 @@ def test_dashboard_today(client) -> None:
     client.post("/api/todos", json={"title": "지난 납기", "due_date": iso(-1)})
     client.post("/api/todos", json={"title": "먼 납기", "due_date": iso(30)})
     d = client.get("/api/dashboard/today").json()
+    month_url = f"/api/journal/{day[:7]}"
+    dated = client.get(month_url, params={"include_identity": True}).json()
+    assert d["journal_identity"] == dated["identity"]
+    meta = client.get("/api/pages", params={"path": dated["path"]}).json()["meta"]
+    assert d["journal_identity"]["path"] == dated["path"]
+    assert d["journal_identity"]["created"] == meta["created"]
+    assert client.get(month_url, params={"include_identity": True}).json()["identity"]["page_uid"] == meta["page_uid"]
+    assert "identity" not in client.get(month_url).json()
     # a task planned for today also gets a linked line in today's journal (P2B-05)
     first, second = d["journal"].split(chr(10))
     assert first == "- [ ] 오늘 할 것" and second.startswith("- [ ] 오늘 하기로 → 할일 #")
