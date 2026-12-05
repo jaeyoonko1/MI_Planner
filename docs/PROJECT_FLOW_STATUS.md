@@ -2,9 +2,9 @@
 
 > 공개 GitHub 저장소의 `main`에서 읽는 개발 진행표입니다. HTML은 Actions 아티팩트로 제공하며 GitHub Pages에는 게시하지 않습니다. 실제 업무 데이터와 로컬 설정은 포함하지 않습니다.
 
-**최종 갱신:** 2026. 12. 05. 09:52 (KST)　·　**원본 FLOW:** 2026-12-05　·　**커밋:** [3f49db7](https://github.com/jaeyoonko1/MI_Planner/commit/3f49db73bd4dfc4bcb9157dfe81e6a82ec5d636e)
+**최종 갱신:** 2026. 12. 05. 09:59 (KST)　·　**원본 FLOW:** 2026-12-05　·　**커밋:** [830011a](https://github.com/jaeyoonko1/MI_Planner/commit/830011a6b432a4057168176cfdf49acd9f9b5c73)
 
-**최신 작업:** feat: add draft-safe palette commands
+**최신 작업:** fix: guard journal edits by day revision
 
 ## 전체 진행률
 
