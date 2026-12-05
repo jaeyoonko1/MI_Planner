@@ -1,5 +1,19 @@
 # WORKLOG
 
+## 2026-12-05 · 부서 배포 · Confluence 병합 독립 리뷰 수정
+
+- 한 일. 고정 검증 후보의 병합에서 기존 노트의 게시 모드·목적지·주기를 보존했다. 새로 만든 노트는 게시 기본값을 끈다. 본문 저장 전에 준비 기록을 남기고, 중단 뒤 같은 요청에서는 표시된 원문 구간을 확인해 기존 본문을 다시 쓰지 않고 메타 저장을 마친다.
+- 바뀐 파일. `app/confluence_import_save.py`, `web/js/confluence-import.js`, `tests/test_confluence_import_save.py`와 제품 문서. 전용 저장 모듈과 가져오기 화면을 수정했다. 기존 라우터·공용 셸 연결과 API·DB·설정·배포 계약을 사용한다.
+- 검증. Python 3.11 표적 pytest 14건, 전체 pytest 968건(기존 경고 1건), Ruff, JavaScript 구문 및 diff 검사 통과. 합성 프로세스를 본문 쓰기 직후 종료하고 재시작한 뒤 동일 요청으로 완료했다. 중간 편집을 한 경우와 하지 않은 경우에 원문 구간 중복 방지 및 게시 정책 보존을 확인했다. 임시 vault의 Chromium에서 기존 노트 병합·재열기와 원문 링크를 확인했다.
+- 다음 단계. 실제 사내 연결과 모델은 이번 수정 범위에서 미실행이다. 병합 저장 결과는 대상 경로를 반환하며 개별 하위 경로를 추가하는 일은 후속 범위다. [저장과 재시도](CONFLUENCE-IMPORT.md#저장과-재시도)
+
+## 2026-12-05 · 부서 배포 · Confluence 트리 저장과 노트 병합
+
+- 한 일. 직전 읽기 전용 후보 위에 선택한 계층을 새 트리로 저장하거나 사용자가 고른 기존 노트에 병합하는 동작과 재열기를 구현했다. 기존 노트의 본문 바이트와 하위 노트를 보존하고, 새 노트와 병합 대상의 게시를 끈다.
+- 바뀐 파일. `app/confluence_import.py`, `app/confluence_import_save.py`, `app/routers/confluence_import.py`, `web/js/confluence-import.js`, `web/css/confluence-import.css`, `tests/test_confluence_import_save.py`와 제품 문서. 기존 Vault 생성·쓰기·롤백을 사용한다. API에 `/save`가 추가되며 DB 스키마, 환경 설정, 배포, CI 변경은 없다.
+- 검증. Python 3.11 표적 pytest 11건과 전체 965건(기존 경고 1건), Ruff, JavaScript 구문 및 diff 검사 통과. 합성 MCP의 실제 앱 진입에서 새 트리·병합 미리보기, 대상 선택, 저장·재열기, 가지 제외, 중복 재시도, 기존 메모·원문 링크 표시를 검증했다. pytest는 로컬 저장 실패 후 rollback·재시도와 오래된 출처 및 바뀐 대상 차단도 확인했다.
+- 다음 단계. LLM 요약과 위치 추천, 변경 버전 재가져오기, 실제 읽기 어댑터가 남았다. 사내 원문·MCP·LLM과 병합 본문·메타 사이의 프로세스 강제 종료 복구는 미실행이다. [연결과 저장 계약](CONFLUENCE-IMPORT.md)
+
 ## 2026-12-05 · 부서 배포 · Confluence 게시 설정 첫 후보
 
 - 노트의 게시 여부·목적지 별칭·주기를 로컬에서 저장한다. 전용 Python 라우터·정책 모듈과 페이지 UI를 추가하고 공용 파일 연결 지점은 통합 담당에게 전달한다. API·로컬 설정 계약을 SPEC과 [통합 가이드](CONFLUENCE-PUBLISH.md)에 기록했다. DB 스키마와 배포 구성 변경은 없다.

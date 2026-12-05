@@ -119,6 +119,8 @@ vault/
 
 - `POST /api/confluence-import/preview`는 JSON `{"url":"…"}`와 `X-MI-Confluence-Preview: 1`을 받는다. 서버에 승인된 링크 전체와 일치할 때 해당 루트 ID로 읽기 어댑터를 호출한다.
 - 응답의 `root`와 각 하위 노드는 `source`, `children`, `issues`를 포함한다. `source`는 `id`, `title`, `url`, `version`을 제공하며 가지 문제는 `unavailable`, `invalid_child`, `limit`로 알려 준다. 연결 없음은 503, 미승인 링크는 403, 루트 조회 실패는 502를 응답한다.
+- `POST /api/confluence-import/save`는 같은 헤더와 `url`, `mode: "tree" | "merge"`, `pages: [{id, version, parent_id}]`를 받는다. 병합에는 `target: {path, page_uid, revision}`이 필요하다. 응답은 `{path, created}`다. 이미 완료한 동일 요청에는 `created: false`를 반환한다. 신규 저장 전에 출처·계층·대상 리비전이 바뀌면 409를 반환한다.
+- 병합 저장 중단 후 같은 요청을 보내면 원문 구간을 확인해 저장을 완료할 수 있다. 원문 구간 표시가 남아 있으면 저장 사이에 편집된 현재 본문을 보존한다. 병합 응답은 대상 경로를 제공하며 기존 대상의 게시 정책을 보존한다.
 - 미리보기 등록과 후속 저장 계획은 [Confluence 가져오기](CONFLUENCE-IMPORT.md)를 따른다.
 
 **노트 편집 (note 타입)**

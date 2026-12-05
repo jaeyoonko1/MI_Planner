@@ -12,7 +12,8 @@
   font-weight: 650;
 }
 
-.cf-source input {
+.cf-source input,
+.cf-location-search {
   width: 100%;
   min-width: 0;
   height: 36px;
@@ -57,6 +58,17 @@
 .cf-branch-meta { display: flex; gap: 10px; white-space: nowrap; color: var(--muted); font-size: 12px; }
 .cf-branch-meta a { color: var(--blue); text-decoration: underline; }
 .cf-branch-issue { margin: 0 10px 8px 31px; color: var(--text-2); font-size: 12px; }
+
+.cf-import-sheet [hidden] { display: none !important; }
+.cf-placement { margin-block-start: 14px; padding-block-start: 12px; border-block-start: 1px solid var(--line); }
+.cf-modes { display: flex; flex-wrap: wrap; gap: 6px; }
+.cf-plan { margin: 8px 0 0; color: var(--text-2); }
+.cf-plan:empty { display: none; }
+.cf-locations { margin-block-start: 8px; }
+.cf-location-list { display: grid; gap: 4px; max-height: 145px; overflow: auto; }
+.cf-location-search { margin-block-end: 6px; }
+.cf-location-list button { justify-content: start; text-align: start; white-space: normal; height: auto; min-height: 28px; }
+.cf-placement button[aria-pressed="true"] { border-color: var(--blue); background: var(--sel-bg); }
 
 @media (max-width: 500px) {
   .cf-source { grid-template-columns: minmax(0, 1fr); }

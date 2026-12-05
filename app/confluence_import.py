@@ -88,11 +88,16 @@ class ConfluencePreview:
                 or any(not PAGE_ID.fullmatch(value) for value in self.approved_roots.values())):
             raise ValueError("Approved roots must name a single HTTPS origin and explicit page IDs.")
 
-    def preview(self, url: str) -> PreviewNode:
+    def approved_root_id(self, url: str) -> str:
         root_id = self.approved_roots.get(url)
-        origin = _origin(url)
-        if root_id is None or origin is None:
+        if root_id is None:
             raise PreviewError("승인된 Confluence 루트 링크를 입력하세요.", 403)
+        return root_id
+
+    def preview(self, url: str) -> PreviewNode:
+        root_id = self.approved_root_id(url)
+        origin = _origin(url)
+        assert origin is not None  # Checked when the approved roots were registered.
         try:
             root = self.reader.read_page(root_id)
         except ReadError:

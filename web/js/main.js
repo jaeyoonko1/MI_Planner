@@ -34,7 +34,15 @@ import { pageHash as toHash, setWikiPages } from "./wikilinks.js";
 import { mountReferences, revealPageQuote, sameSource, verifyReference } from "./page-references.js";
 
 const treeEl = document.getElementById("tree");
-mountConfluenceImport(document.getElementById("btn-confluence-import"));
+mountConfluenceImport(document.getElementById("btn-confluence-import"), {
+  beforeSave: flushNote,
+  openPage: (path) => {
+    document.dispatchEvent(new Event("tree-reload"));
+    const hash = toHash(path);
+    if (hash === location.hash) return route();
+    location.hash = hash;
+  },
+});
 
 // Build identifier (V-034): server reads git once at start; failure keeps the static label.
 fetch("/api/health").then((r) => r.json()).then((h) => {
