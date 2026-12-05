@@ -421,6 +421,8 @@ export function mountLineEditor(host, opts) {
   function changed() {
     normalized = null;
     opts.onDraft?.(value);
+    // Toolbar and clipboard edits update the draft without a native input event.
+    view.dispatchEvent(new Event("journal-draft-changed"));
     clearTimeout(timer);
     timer = setTimeout(flush, 700);
   }

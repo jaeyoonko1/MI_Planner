@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { hoverAllowed } from "../js/launcher-hover.js";
+import { allowHoverUntilEditing, hoverAllowed } from "../js/launcher-hover.js";
 
 const el = (selectors, parent) => ({
   matches: s => selectors.includes(s),
@@ -19,6 +19,17 @@ for (const sel of ["input", "textarea", "select", "[contenteditable]", ".le", ".
 assert.equal(hoverAllowed(doc({ overlay: true })), false, "open dialog or menu blocks");
 assert.equal(hoverAllowed(doc({ hidden: true })), false, "hidden page blocks");
 assert.equal(hoverAllowed(doc(), true), false, "IME composition blocks");
+
+for (const event of ["pointerdown", "keydown", "beforeinput", "compositionstart", "focusout", "journal-draft-changed"]) {
+  const editor = Object.assign(new EventTarget(), el(["[contenteditable]"]));
+  const page = doc({ active: editor });
+  allowHoverUntilEditing(editor);
+  assert.equal(hoverAllowed(page), true, "automatic idle journal focus allows bottom reveal");
+  assert.equal(hoverAllowed(doc({ active: editor, overlay: true })), false, "startup focus keeps the overlay guard");
+  assert.equal(hoverAllowed(page, true), false, "startup focus keeps the composition guard");
+  editor.dispatchEvent(new Event(event));
+  assert.equal(hoverAllowed(page), false, event + " ends the startup exception");
+}
 const source = readFileSync(new URL("../js/launcher.js", import.meta.url), "utf8");
 assert(!/hoverAllowed\(event\.target\)/.test(source), "the element under a still pointer must not block the bottom edge");
 assert(source.includes("./launcher-hover.js"), "launcher uses the shared hover rule");

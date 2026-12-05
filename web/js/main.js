@@ -28,6 +28,7 @@ import { mountSearchPalette } from "./search-palette.js";
 import { mountWorkspaceSplit } from "./workspace-split.js";
 import { documentScrollKey, trackDocumentScroll } from "./document-scroll.js";
 import { captureLauncherFocus, mountLauncher } from "./launcher.js";
+import { allowHoverUntilEditing } from "./launcher-hover.js";
 import { mayTakeFocus, saveLastView, startTarget, treeHas } from "./last-view.js";
 import { createRecentViews } from "./launcher-recent.js";
 import { mountAiRequest } from "./ai-request.js";
@@ -709,6 +710,7 @@ function focusEditorOnStart(shown) {
   if (location.hash !== "#/today" || primaryScroll?.hasPosition || typeof shown?.edit !== "function"
       || !mayTakeFocus(document)) return;
   shown.edit();
+  if (document.activeElement?.isContentEditable) allowHoverUntilEditing(document.activeElement);
 }
 
 refreshTree().then(() => {
