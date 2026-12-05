@@ -7,8 +7,10 @@ import { el, WD, parseISO } from "./ui.js";
 import { mountLineEditor } from "./lineeditor.js";
 import { openInspector } from "./inspector.js";
 import { button, openSheet } from "./sheet.js";
+import { journalFileUrl } from "./journal-excerpt-links.js";
 
 const PROMOTABLE = /^\s*[-*]\s+\[[ xX*!]\]\s?(.*)$/;
+const IMAGE_LINE = /^!\[([^\]]*)\]\((files\/[^/\\\s)]+)\)$/;
 
 export function dayTitle(date) {
   const d = parseISO(date);
@@ -144,6 +146,7 @@ export function mountDay(host, date, content, opts = {}) {
     }
   }
 
+  let upload;
   ctl = mountLineEditor(host, {
     value: draft?.text ?? content ?? "",
     onDraft: remember,
@@ -172,11 +175,23 @@ export function mountDay(host, date, content, opts = {}) {
     placeholder: opts.placeholder ?? "",
     toolbar: !!opts.toolbar,
     expand: { title: dayTitle(date) },
+    settleDraft: () => upload,
     foldKey: date,
     taskInfo: (id) => hub.task(id),
     onOpenTask: (id) => openInspector(id),
     linkGrip: true,
     lineExtra: promoteButton,
+    lineAttachment(text) {
+      const match = IMAGE_LINE.exec(text.trim());
+      if (!match) return null;
+      const preview = el("div", "le-image-preview");
+      const img = el("img");
+      img.src = journalFileUrl(date.slice(0, 7), match[2]);
+      img.alt = match[1] || "일지 첨부 이미지";
+      img.loading = "lazy";
+      preview.append(img);
+      return preview;
+    },
     onState: (k, msg) => {
       if (k === "error") flash(false, msg);
       else if (k === "saved") flash(true, "저장됨");
@@ -190,6 +205,35 @@ export function mountDay(host, date, content, opts = {}) {
     opts.onSnapshot?.(text, token);
     if (ctl.getValue() !== text) ctl.setValue(text);
   };
+  if (opts.attachImage) {
+    const pick = el("input");
+    pick.type = "file";
+    pick.accept = ".png,.jpg,.jpeg,.gif,.webp,.bmp";
+    pick.hidden = true;
+    const add = button("이미지 추가", "sm quiet", () => pick.click());
+    const flush = ctl.flush;
+    const isBusy = ctl.isBusy;
+    ctl.flush = async () => {
+      await upload;
+      return flush();
+    };
+    ctl.isBusy = () => Boolean(upload) || isBusy();
+    pick.addEventListener("change", () => {
+      const file = pick.files[0];
+      pick.value = "";
+      if (!pick.isConnected || !file || upload) return;
+      if (conflict) {
+        toast("충돌 확인에서 일지 초안을 먼저 정리하세요.", { error: true });
+        return;
+      }
+      add.disabled = true;
+      upload = hub.writeDay(date, () => api.uploadDayImage(date, file, revision)).then(({ file: ref }) => {
+        if (pick.isConnected) return ctl.appendDraftLine(`![](${ref})`);
+      }).catch(error => toast(`이미지를 추가하지 못했어요 · ${error.message}`, { error: true }))
+        .finally(() => { upload = null; add.disabled = false; });
+    });
+    host.append(add, pick);
+  }
   hub.registerDay(date, ctl);
   return ctl;
 }

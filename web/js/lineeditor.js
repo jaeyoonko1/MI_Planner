@@ -145,8 +145,10 @@ export function mountLineEditor(host, opts) {
   let chain = Promise.resolve();
   const ctl = {};
   let closeSheet = null;
+  let expanded = null;
   const cleanups = [];
   let composition = null;
+  let afterComposition = null;
   let suggest = null; // `[[` page / issue suggestions (V-023)
   let fmt = null; // inline formatting chips of the full bar or of the strip under a day cell
   const emit = (kind, msg) => { if (!closeSheet) opts.onState?.(kind, msg); };
@@ -225,6 +227,14 @@ export function mountLineEditor(host, opts) {
   ctl.replaceDraft = (text) => {
     const before = stateOf() ?? { v: value, s: 0, e: 0 };
     commit({ ...before, v: text, s: 0, e: 0 }, before);
+  };
+  ctl.appendDraftLine = async (line) => {
+    if (composition) await new Promise(resolve => { afterComposition = resolve; });
+    // Keep the attachment with the editor that owns the latest draft.
+    if (expanded) return expanded.appendDraftLine(line);
+    const before = stateOf() ?? { v: value, s: 0, e: 0 };
+    const separator = value && !value.endsWith("\n") ? "\n" : "";
+    commit({ ...before, v: value + separator + line }, before);
   };
   ctl.expand = () => { if (opts.expand) openSheet(stateOf()?.s ?? value.length); };
   ctl.openSource = (line, mark) => { if (opts.expand) openSheet(0, { line, mark }); };
@@ -321,6 +331,11 @@ export function mountLineEditor(host, opts) {
       }
       const extra = opts.lineExtra?.(raw, i);
       if (extra) row.append(extra);
+      const attachment = opts.lineAttachment?.(p.text);
+      if (attachment) {
+        row.classList.add("le-attachment-row");
+        row.append(attachment);
+      }
       for (const child of row.children) if (child !== t) child.contentEditable = "false";
       rows.push(row);
       if (isFolded) i += kids[i];
@@ -525,6 +540,8 @@ export function mountLineEditor(host, opts) {
     if (!composition) return;
     const { st, row, acrossRows, blocked } = composition;
     composition = null;
+    afterComposition?.();
+    afterComposition = null;
     if (blocked) { paintView(st); return; }
     const bounds = lineOffsets(+row.dataset.idx);
     const raw = splitLine(value.slice(bounds.a, bounds.b));
@@ -904,9 +921,12 @@ export function mountLineEditor(host, opts) {
       blocked: opts.blocked,
       parked: opts.parked,
       recovery: opts.recovery,
+      lineAttachment: opts.lineAttachment,
     });
+    expanded = big;
     let closing;
     const done = () => closing ??= (async () => {
+      await opts.settleDraft?.();
       if (!await big.flush()) return false;
       if (!await flush()) {
         setSheetStatus("error", "일지를 저장하지 못했어요. 다시 닫으면 저장을 재시도해요.");
@@ -914,6 +934,7 @@ export function mountLineEditor(host, opts) {
       }
       if (big.isBusy()) return false;
       closeSheet = null;
+      expanded = null;
       if (initialSavePending || saved !== startSaved) emit("saved", "저장됨");
       dlg.close();
       return true;

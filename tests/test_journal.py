@@ -29,6 +29,31 @@ def test_parse_and_render_roundtrip() -> None:
     assert journal.parse(out) == (pre, days)
 
 
+def test_day_image_stages_managed_bytes_before_revision_guarded_body_save(client) -> None:
+    day = "2026-11-24"
+    url = "/api/journal/2026-11/24"
+    pixels = b"\x89PNG\r\n\x1a\n" + b"0" * 16
+    revision = day_revision(client, day)
+    params = {"name": "합성.png", "expected_revision": revision}
+    assert client.post(url + "/images", params=params, content=b"").status_code == 400
+    uploaded = client.post(url + "/images", params=params, content=pixels)
+    assert uploaded.status_code == 200, uploaded.text
+    name = uploaded.json()["file"].split("/")[1]
+    assert day_revision(client, day) == revision
+
+    content = f"기록\n![](files/{name})"
+    saved = client.put(url, json={"content": content, "expected_revision": revision})
+    assert saved.json()["content"] == content
+    assert client.get("/api/journal/2026-11").json()["days"][day] == content
+    fetched = client.get("/api/pages/file", params={"path": "일지/2026/2026-11", "name": name})
+    assert fetched.content == pixels
+    assert client.post(url + "/images", params=params, content=pixels).status_code == 409
+    assert client.put(url, json={"content": "오래된 초안", "expected_revision": revision}).status_code == 409
+    assert client.get("/api/journal/2026-11").json()["days"][day] == content
+    folder = client.app.state.vault.root / "일지" / "2026" / "2026-11" / "files"
+    assert [p.name for p in folder.iterdir()] == [name]
+
+
 def test_non_date_headings_and_fences_stay_in_body() -> None:
     text = "intro\n\n## 2026-11-03\n## 메모\n```\n## 2026-11-09\n```\nend\n"
     pre, days = journal.parse(text)

@@ -7,10 +7,11 @@ from uuid import UUID
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from app import db, journal, journal_carry, journal_excerpts, journal_links, journal_recovery, top_trees
 from app.routers import settings
-from app.vault import Vault, VaultError, content_revision
+from app.vault import MAX_UPLOAD_BYTES, Vault, VaultError, content_revision
 
 router = APIRouter(prefix="/api/journal")
 
@@ -149,6 +150,29 @@ def get_auto(request: Request, month: str) -> dict:
         finally:
             conn.close()
     return {"month": month, "enabled": enabled, "days": days}
+
+
+@router.post("/{month}/{dd}/images")
+async def upload_day_image(
+    request: Request, month: str, dd: int, name: str, expected_revision: str | None = None,
+) -> dict:
+    year, mm = journal._split_month(month)
+    if not 1 <= dd <= calendar.monthrange(year, mm)[1]:
+        raise VaultError("해당 월에 없는 날짜입니다.")
+    day = Date(year, mm, dd).isoformat()
+    vault = _vault(request)
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > MAX_UPLOAD_BYTES:
+            raise VaultError("이미지가 너무 큽니다 (최대 20MB).")
+        data.extend(chunk)
+
+    def store() -> dict:
+        with vault.content_lock():
+            journal.require_day_revision(vault, day, expected_revision)
+            return {"file": vault.save_file(journal.month_path(month), name, bytes(data))}
+
+    return await run_in_threadpool(store)
 
 
 @router.put("/{month}/{dd}")

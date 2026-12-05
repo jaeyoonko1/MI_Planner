@@ -159,6 +159,7 @@ export async function renderToday(container, onViewed, onDocument) {
     let moving = false;
     const dayOptions = {
       toolbar: true,
+      attachImage: true,
       placeholder: "오늘 할 일을 불렛으로 쭉 쓰세요 — Tab으로 구조화, Ctrl+1로 ☐ ☑ ★ !",
       onState: (k, msg) => { status.dataset.k = k; status.textContent = msg; },
     };

@@ -60,6 +60,11 @@ export const api = {
   },
   saveDay: (month, dd, content, expected_revision) =>
     request("PUT", `/api/journal/${encodeURIComponent(month)}/${dd}`, { content, expected_revision }),
+  uploadDayImage: (date, file, expected_revision) => {
+    const params = new URLSearchParams({ name: file.name });
+    if (expected_revision) params.set("expected_revision", expected_revision);
+    return rawUpload("POST", `/api/journal/${date.slice(0, 7)}/${Number(date.slice(8))}/images?${params}`, file);
+  },
   journalAuto: (month) => request("GET", `/api/journal/${encodeURIComponent(month)}/auto`),
   excerptDay: (day) => request("GET", `/api/journal/excerpts/day/${encodeURIComponent(day)}`),
   excerptSource: (day, id, index) => request("GET", `/api/journal/excerpts/source/${day}/${id}/${index}`),
