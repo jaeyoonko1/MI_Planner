@@ -43,7 +43,7 @@ export function mountCarry(host, { today, shown }) {
         toast("저장하지 못한 변경이 있어 가져오지 않았어요", { error: true });
         return;
       }
-      const res = await api.carry(today, picks.map(({ day, index }) => ({ day, index })));
+      const res = await api.carry(today, picks.map(({ day, index, expected_revision }) => ({ day, index, expected_revision })));
       hub.putTasks(res.tasks);
       hub.applyDays(res.days);
       hub.emit({ kind: "day", date: today });

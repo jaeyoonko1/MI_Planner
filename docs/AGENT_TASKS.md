@@ -26,6 +26,8 @@
 
 ## 앱 CLI
 
+- `task add`의 계획일과 `task set`·`task done`의 일지 연결 변경은 vault 잠금 안에서 날짜별 원문과 리비전에 반영한다.
+
 기본 명령은 `python -m app.cli [--db data/mi_planner.db] [--vault vault] <명령>`이다. 출력은 JSON이고 오류는 `{"error": "..."}`와 종료 코드 1을 반환한다.
 
 - 할일은 `task list [--open --overdue --due-within N --status todo --eval-id N --q 글자]`, `task show ID`, `task add "제목" [--priority 1..3 --due YYYY-MM-DD --planned … --requester … --eval-id N --note … --level 이름]`, `task set ID --status doing --due none [--level 이름]`, `task done ID`.

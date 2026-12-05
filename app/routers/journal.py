@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import calendar
+from contextlib import ExitStack
 from datetime import date as Date
 from typing import Annotated
 from uuid import UUID
@@ -17,6 +18,7 @@ router = APIRouter(prefix="/api/journal")
 
 class DayContent(BaseModel):
     content: str
+    expected_revision: str | None = None
 
 
 def _vault(request: Request) -> Vault:
@@ -26,6 +28,7 @@ def _vault(request: Request) -> Vault:
 class CarryPick(BaseModel):
     day: str
     index: int
+    expected_revision: str | None = None
 
 
 class CarryBody(BaseModel):
@@ -89,7 +92,8 @@ def create_excerpt_note(request: Request, body: ExcerptNote) -> dict:
 @router.get("/carry")
 def carry_candidates(request: Request, date: str) -> dict:
     """V-041: unfinished checkbox lines of the days before `date` (read-only)."""
-    items = journal_carry.candidates(_vault(request), date)
+    with _vault(request).content_lock():
+        items = journal_carry.candidates(_vault(request), date)
     return {"date": date, "items": items}
 
 
@@ -111,6 +115,7 @@ def _with_tasks(request: Request, data: dict) -> dict:
     conn = db.connect(request.app.state.db_path)
     try:
         data["tasks"] = journal_links.task_map(conn, list(data["days"].values()))
+        data["draft_source"] = journal.draft_source(_vault(request), request.app.state.db_path)
     finally:
         conn.close()
     return data
@@ -158,11 +163,17 @@ def put_day(request: Request, month: str, dd: int, body: DayContent) -> dict:
     day = Date(year, mm, dd).isoformat()
     conn = db.connect(request.app.state.db_path)
     try:
-        with vault.content_lock():
-            old = journal.get_month(vault, month)["days"].get(day, "")
-            content, changed, others = journal_links.sync_day(vault, conn, day, old, body.content.strip(chr(10)))
-            data = journal.put_day(vault, month, dd, content)
-        data["tasks"] = journal_links.task_map(conn, list(data["days"].values()))
+        with vault.content_lock(), ExitStack() as rollback:
+            old = journal.require_day_revision(vault, day, body.expected_revision)
+            with conn:
+                conn.execute("BEGIN IMMEDIATE")
+                content, changed, others = journal_links.sync_day(
+                    vault, conn, day, old, "\n".join(body.content.splitlines()).strip("\n"), rollback=rollback,
+                )
+                data = journal.put_day(vault, month, dd, content, rollback=rollback)
+                data["tasks"] = journal_links.task_map(conn, list(data["days"].values()))
+                data["draft_source"] = journal.draft_source(vault, request.app.state.db_path)
+            rollback.pop_all()
     finally:
         conn.close()
-    return {**data, "content": content, "changed": [t["id"] for t in changed], "other_days": others}
+    return {**data, "content": data["days"].get(day, ""), "changed": [t["id"] for t in changed], "other_days": others}

@@ -1,6 +1,7 @@
 """Optional issue pages and page placement (P2B-09). Mounted under /api/todos before the generic task routes."""
 from __future__ import annotations
 
+from contextlib import ExitStack
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
@@ -81,10 +82,12 @@ def create_with_page(request: Request, body: dict[str, Any], conn=Depends(get_co
     """'할일 페이지 추가': the issue and its page in one step (all or nothing)."""
     data = {k: v for k, v in body.items() if k != "override" and v is not None}
     vault = _vault(request)
-    with vault.content_lock():
+    with vault.content_lock(), ExitStack() as rollback:
         res = placement.create_with_page(conn, vault, data, _override(body))
         task = res["task"]
-        return {**res, "task": {**task, "journal_days": journal_links.after_task_change(vault, None, task)}}
+        days = journal_links.after_task_change(vault, None, task, rollback=rollback)
+        rollback.pop_all()
+        return {**res, "task": {**task, "journal_days": days}}
 
 
 @router.post("/{task_id}/page")

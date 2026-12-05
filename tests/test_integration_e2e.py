@@ -8,6 +8,8 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from journal_api import promote_line, put_day
+
 from app import db
 from app.main import create_app
 
@@ -31,10 +33,10 @@ def test_full_flow_survives_restart(tmp_path: Path) -> None:
     vault = tmp_path / "vault"
     with _open(tmp_path) as c:
         # 1. a journal line typed by hand
-        r = c.put(f"/api/journal/{MONTH}/{DD}", json={"content": "- [ ] EQ-A01 점검 LOT-TEST-001\n- 자유 기록"})
+        r = put_day(c, f"/api/journal/{MONTH}/{DD}", json={"content": "- [ ] EQ-A01 점검 LOT-TEST-001\n- 자유 기록"})
         assert r.status_code == 200, r.text
         # 2. promote the checkbox line to an issue (same ID in journal and list)
-        r = c.post("/api/todos/from-line", json={"date": TODAY, "line_index": 0})
+        r = promote_line(c, {"date": TODAY, "line_index": 0})
         assert r.status_code == 201, r.text
         tid = r.json()["task"]["id"]
         assert f"→ 할일 #{tid}" in c.get(f"/api/journal/{MONTH}").json()["days"][TODAY]

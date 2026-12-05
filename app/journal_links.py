@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from contextlib import ExitStack
 from typing import Any
 
 from app import journal
@@ -132,17 +133,19 @@ class _Docs:
                     hits.append((day, i))
         return hits
 
-    def flush(self) -> dict[str, str]:
+    def flush(self, rollback: ExitStack | None = None) -> dict[str, str]:
         """Write dirty days; returns {day: body} of what changed."""
         out: dict[str, str] = {}
         for month in sorted({d[:7] for d in self._dirty}):
-            path = journal.ensure_month(self.vault, month)
+            path = journal.ensure_month(self.vault, month, rollback=rollback)
             text = self.vault.read(path)["content"]
+            changes = {}
             for day in sorted(d for d in self._dirty if d[:7] == month):
                 body = "\n".join(self._days[day]).strip("\n")
                 text = journal.set_day(text, day, body)
-                out[day] = body
-            self.vault.write(path, text)
+                changes[day] = body
+            journal.write_month(self.vault, path, text, changes, rollback=rollback)
+            out.update(changes)
         self._dirty.clear()
         return out
 
@@ -164,7 +167,8 @@ def _append_block(docs: _Docs, day: str, block: list[str]) -> None:
     docs.put(day, lines + block)
 
 
-def after_task_change(vault: Vault, before: dict | None, after: dict | None) -> dict[str, str]:
+def after_task_change(vault: Vault, before: dict | None, after: dict | None, *,
+                      rollback: ExitStack | None = None) -> dict[str, str]:
     """Reflect a task create/update/delete into the journal. Returns {day: new body}."""
     docs = _Docs(vault)
     if after is None:
@@ -173,7 +177,7 @@ def after_task_change(vault: Vault, before: dict | None, after: dict | None) -> 
             lines = list(docs.lines(day))
             lines[idx] = unlink(lines[idx])
             docs.put(day, lines)
-        return docs.flush()
+        return docs.flush(rollback)
     watched = ("title", "status", "mark", "planned_date")
     if before is not None and all(before.get(k) == after.get(k) for k in watched):
         return {}
@@ -183,11 +187,11 @@ def after_task_change(vault: Vault, before: dict | None, after: dict | None) -> 
     if not found:
         if planned:
             _append_block(docs, planned, [build_line("", sym, after["title"], tid)])
-        return docs.flush()
+        return docs.flush(rollback)
     if not planned:
         for day, idx in reversed(found):
             _drop_or_unlink(docs, day, idx)
-        return docs.flush()
+        return docs.flush(rollback)
     primary = next((h for h in found if h[0] == planned), found[0])
     for day, idx in reversed([h for h in found if h != primary]):
         _drop_or_unlink(docs, day, idx)
@@ -201,15 +205,15 @@ def after_task_change(vault: Vault, before: dict | None, after: dict | None) -> 
     else:  # move the line with its children; the moved parent starts at depth 0
         end = block_end(lines, idx)
         cut = len(p["ind"])
-        block = [fresh[cut:]] + [l[cut:] if l[:cut].strip() == "" else l.lstrip() for l in lines[idx + 1:end]]
+        block = [fresh[cut:]] + [line[cut:] if not line[:cut].strip() else line.lstrip() for line in lines[idx + 1:end]]
         del lines[idx:end]
         docs.put(day, lines)
         _append_block(docs, planned, block)
-    return docs.flush()
+    return docs.flush(rollback)
 
 
 def sync_day(
-    vault: Vault, conn: sqlite3.Connection, day: str, old_body: str, new_body: str
+    vault: Vault, conn: sqlite3.Connection, day: str, old_body: str, new_body: str, *, rollback: ExitStack
 ) -> tuple[str, list[dict], dict[str, str]]:
     """A day's text was saved: push linked-line edits to the tasks.
 
@@ -256,7 +260,7 @@ def sync_day(
             patch["planned_date"] = day
             moved_here.append(tid)
         if patch:
-            updated[tid] = repo.update(conn, tid, patch)
+            updated[tid] = repo.update_in_transaction(conn, tid, patch)
         cur = updated.get(tid, task)
         shown = p["title"] if title and not fresh_link else escape_title(cur["title"])
         out.append(build_line(p["ind"], symbol(cur["status"], cur["mark"]), shown, tid, p["bullet"]))
@@ -267,14 +271,14 @@ def sync_day(
         except repo.TaskError:
             continue
         if task["planned_date"] == day:
-            updated[tid] = repo.update(conn, tid, {"planned_date": None})
+            updated[tid] = repo.update_in_transaction(conn, tid, {"planned_date": None})
     others: dict[str, str] = {}
     if moved_here:
         docs = _Docs(vault)
         for tid in moved_here:
             for d, idx in reversed([h for h in docs.find(tid) if h[0] != day]):
                 _drop_or_unlink(docs, d, idx)
-        others = docs.flush()
+        others = docs.flush(rollback)
     return "\n".join(out), list(updated.values()), others
 
 

@@ -12,6 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.vault import DEFAULT_VAULT_PATH, Vault, VaultError  # noqa: E402
+from app import journal  # noqa: E402
 
 # (title, type, body, children)
 SAMPLE = [
@@ -40,21 +41,24 @@ SAMPLE = [
 
 def seed(vault: Vault, items=SAMPLE, parent: str = "") -> int:
     """Create missing pages; return how many were created."""
-    created = 0
-    existing = {n["title"]: n["path"] for n in _children(vault, parent)}
-    for title, page_type, body, children in items:
-        if title in existing:
-            path = existing[title]
-        else:
-            try:
-                path = vault.create(parent, title, page_type)["path"]
-            except VaultError:
-                continue
-            created += 1
-            if body:
-                vault.write(path, body)
-        created += seed(vault, children, path)
-    return created
+    with vault.content_lock():
+        created = 0
+        existing = {n["title"]: n["path"] for n in _children(vault, parent)}
+        for title, page_type, body, children in items:
+            if title in existing:
+                path = existing[title]
+            else:
+                try:
+                    path = vault.create(parent, title, page_type)["path"]
+                except VaultError:
+                    continue
+                created += 1
+                if body and page_type == "journal":
+                    journal.write_month(vault, path, body, journal.parse(body)[1])
+                elif body:
+                    vault.write(path, body)
+            created += seed(vault, children, path)
+        return created
 
 
 def _children(vault: Vault, parent: str) -> list[dict]:

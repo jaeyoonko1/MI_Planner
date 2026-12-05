@@ -12,7 +12,7 @@ from contextlib import ExitStack
 from datetime import date, timedelta
 from typing import Any
 
-from app import journal_links
+from app import journal, journal_links
 from app.repositories import tasks as repo
 from app.vault import Vault, VaultError
 
@@ -45,6 +45,7 @@ def candidates(vault: Vault, today: str) -> list[dict[str, Any]]:
     seen_ids = {p["id"] for p in here if p and p["id"] is not None}
     seen_titles = {journal_links.clean_title(p["title"]).casefold() for p in here if p and p["sym"] != "x"}
     items: list[dict[str, Any]] = []
+    months: dict[str, dict | None] = {}
     for back in range(1, LOOKBACK_DAYS + 1):
         day = (end - timedelta(days=back)).isoformat()
         for index, raw in enumerate(docs.lines(day)):
@@ -54,23 +55,14 @@ def candidates(vault: Vault, today: str) -> list[dict[str, Any]]:
             title = journal_links.clean_title(p["title"])
             if p["id"] is None and title.casefold() in seen_titles:
                 continue
-            items.append({"day": day, "index": index, "title": title, "id": p["id"], "sym": p["sym"]})
+            month = day[:7]
+            if month not in months:
+                months[month] = journal.saved_snapshot(vault, month)
+            items.append({"day": day, "index": index, "title": title, "id": p["id"], "sym": p["sym"],
+                          "expected_revision": months[month]["revisions"][day]})
             if len(items) >= LIMIT:
                 return items
     return items
-
-
-class _Recorded:
-    """The vault with every write recorded for undo: a failed carry restores each file it touched."""
-
-    def __init__(self, vault: Vault, rollback: ExitStack) -> None:
-        self._vault, self._rollback = vault, rollback
-
-    def __getattr__(self, name: str):
-        return getattr(self._vault, name)
-
-    def write(self, rel: str, content: str, *args: Any, **kwargs: Any):
-        return self._vault.write(rel, content, *args, rollback=self._rollback, **kwargs)
 
 
 def carry(vault: Vault, conn: sqlite3.Connection, today: str, picks: list[dict[str, Any]]) -> dict[str, Any]:
@@ -94,11 +86,17 @@ def carry(vault: Vault, conn: sqlite3.Connection, today: str, picks: list[dict[s
         if not earliest <= when < end or not isinstance(key[1], int):
             skipped.append({**pick, "reason": "가져올 수 없는 날짜"})
             continue
-        wanted.append({"day": key[0], "index": key[1]})
+        wanted.append({"day": when.isoformat(), "index": key[1], "expected_revision": pick.get("expected_revision")})
     read = journal_links._Docs(vault)
     plain: list[tuple[dict[str, Any], dict[str, Any]]] = []
     linked: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]] = []
     for pick in wanted:
+        expected = pick.pop("expected_revision")
+        try:
+            journal.require_day_revision(vault, pick["day"], expected)
+        except journal.DayConflict as e:
+            skipped.append({**pick, "reason": str(e) if e.status == 428 else "줄이 바뀌었어요"})
+            continue
         lines = read.lines(pick["day"])
         p = _open(lines[pick["index"]]) if 0 <= pick["index"] < len(lines) else None
         if p is None:
@@ -108,7 +106,7 @@ def carry(vault: Vault, conn: sqlite3.Connection, today: str, picks: list[dict[s
         else:
             try:
                 task = repo.get(conn, p["id"])
-            except Exception as e:
+            except repo.TaskError as e:
                 skipped.append({**pick, "reason": f"옮기지 못했어요 · {e}"})
                 continue
             if task.get("planned_date") == today:
@@ -120,13 +118,12 @@ def carry(vault: Vault, conn: sqlite3.Connection, today: str, picks: list[dict[s
 
     days: dict[str, str] = {}
     with ExitStack() as rollback:
-        recorded = _Recorded(vault, rollback)
         try:
             conn.execute("BEGIN IMMEDIATE")  # one DB transaction for every issue change
             moved = [(pick, p, before, repo.update_in_transaction(conn, p["id"], {"planned_date": today}))
                      for pick, p, before in linked]
             if plain:
-                docs = journal_links._Docs(recorded)
+                docs = journal_links._Docs(vault)
                 note = f" · 보류 → {end.month}/{end.day}"
                 today_lines = list(docs.lines(today))
                 titles = {journal_links.clean_title(q["title"]).casefold()
@@ -146,9 +143,9 @@ def carry(vault: Vault, conn: sqlite3.Connection, today: str, picks: list[dict[s
                     docs.put(today, today_lines)
                     for day, lines in marks.items():
                         docs.put(day, lines)
-                    days.update(docs.flush())
+                    days.update(docs.flush(rollback))
             for pick, p, before, after in moved:
-                days.update(journal_links.after_task_change(recorded, before, after))
+                days.update(journal_links.after_task_change(vault, before, after, rollback=rollback))
                 carried.append({**pick, "title": journal_links.clean_title(p["title"]), "id": p["id"], "moved": True})
             conn.commit()
         except BaseException:

@@ -199,13 +199,17 @@ export function mountLineEditor(host, opts) {
     normalized = null;
     paintView();
   }
-  ctl.isBusy = () => pending > 0 || hasDraft() || !!composition || !!closeSheet;
+  ctl.isBusy = () => pending > 0 || !!composition || !!closeSheet
+    || (!opts.parked?.() && (hasDraft() || !!opts.blocked?.()));
 
   async function flush() {
     clearTimeout(timer);
     if (composition) return false;
+    if (opts.blocked?.()) return !!opts.parked?.() && !pending;
     await persist(value);
-    return !composition && !pending && !hasDraft();
+    const clean = !composition && !pending && !hasDraft() && !opts.blocked?.();
+    if (clean) opts.onClean?.(value);
+    return clean;
   }
   ctl.flush = () => closeSheet ? closeSheet() : flush();
   ctl.getValue = () => value;
@@ -218,6 +222,10 @@ export function mountLineEditor(host, opts) {
     paintView(st && { ...st, v: t, s: Math.min(st.s, t.length), e: Math.min(st.e, t.length) });
   };
   ctl.isEditing = () => editing;
+  ctl.replaceDraft = (text) => {
+    const before = stateOf() ?? { v: value, s: 0, e: 0 };
+    commit({ ...before, v: text, s: 0, e: 0 }, before);
+  };
   ctl.expand = () => { if (opts.expand) openSheet(stateOf()?.s ?? value.length); };
   ctl.openSource = (line, mark) => { if (opts.expand) openSheet(0, { line, mark }); };
   let revealedLine = opts.revealedLine ?? -1;
@@ -397,6 +405,7 @@ export function mountLineEditor(host, opts) {
 
   function changed() {
     normalized = null;
+    opts.onDraft?.(value);
     clearTimeout(timer);
     timer = setTimeout(flush, 700);
   }
@@ -890,6 +899,11 @@ export function mountLineEditor(host, opts) {
       taskInfo: opts.taskInfo,
       onOpenTask: opts.onOpenTask,
       onState: setSheetStatus,
+      onDraft: opts.onDraft,
+      onClean: opts.onClean,
+      blocked: opts.blocked,
+      parked: opts.parked,
+      recovery: opts.recovery,
     });
     let closing;
     const done = () => closing ??= (async () => {
@@ -918,5 +932,6 @@ export function mountLineEditor(host, opts) {
   }
 
   paintView();
+  if (opts.recovery) host.append(opts.recovery(ctl));
   return ctl;
 }

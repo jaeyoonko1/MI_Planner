@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from journal_api import put_day
+
 from app.main import create_app
 
 
@@ -104,7 +106,7 @@ def test_rename_impact_counts_path_links_and_rules_without_rewriting(client: Tes
     leaf = make(client, "계획", parent=tree)
     make(client, "메모", body="[[연구 개발/계획]] · [[계획]] · [[연구 개발]] · `[[연구 개발/계획]]`")
     month = client.get("/api/journal/2026-11").json()["path"]
-    client.put("/api/journal/2026-11/30", json={"content": "- 참고 [[연구 개발/계획]]"})
+    put_day(client, "/api/journal/2026-11/30", json={"content": "- 참고 [[연구 개발/계획]]"})
     client.put("/api/settings/page_rules", json={"value": "[]"})
     body_before = client.get("/api/pages", params={"path": "메모"}).json()["content"]
     impact = client.get("/api/pages/rename-impact", params={"path": tree, "title": "R&D"}).json()

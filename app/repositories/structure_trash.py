@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import ExitStack
 from datetime import datetime
 from typing import Any, Callable
 
@@ -230,8 +231,10 @@ def _delete(conn: sqlite3.Connection, vault: Vault, data: Any) -> dict[str, Any]
     undo: list[Callable[[], None]] = []
     try:
         plan = _Plan(conn, vault, data)
-        res = _apply_delete(conn, vault, plan, undo)
-        conn.commit()
+        with ExitStack() as journal_undo:
+            res = _apply_delete(conn, vault, plan, undo, journal_undo)
+            conn.commit()
+            journal_undo.pop_all()
         return res
     except BaseException:
         conn.rollback()
@@ -243,7 +246,8 @@ def _delete(conn: sqlite3.Connection, vault: Vault, data: Any) -> dict[str, Any]
         raise
 
 
-def _apply_delete(conn: sqlite3.Connection, vault: Vault, plan: _Plan, undo: list[Callable[[], None]]) -> dict[str, Any]:
+def _apply_delete(conn: sqlite3.Connection, vault: Vault, plan: _Plan, undo: list[Callable[[], None]],
+                  journal_undo: ExitStack) -> dict[str, Any]:
     nodes = plan.nodes
     touched: set[int | None] = {None}
     for g in plan.group_ids:
@@ -301,7 +305,7 @@ def _apply_delete(conn: sqlite3.Connection, vault: Vault, plan: _Plan, undo: lis
     days: dict[str, str] = {}
     for t in plan.issue_ids:
         if plan.journal[t]:
-            days.update(journal_links.after_task_change(vault, plan.tasks[t], None))
+            days.update(journal_links.after_task_change(vault, plan.tasks[t], None, rollback=journal_undo))
     for pg in {s["page"]["original"] for s in snap_tasks if s["page"]}:
         placement.unlink(conn, pg)
     payload = {"tasks": snap_tasks, "groups": snap_groups, "before": before, "values": snap_values,
@@ -413,8 +417,10 @@ def _restore(conn: sqlite3.Connection, vault: Vault, trash_id: int) -> dict[str,
     conn.execute("BEGIN IMMEDIATE")
     undo: list[Callable[[], None]] = []
     try:
-        res = _apply_restore(conn, vault, trash_id, undo)
-        conn.commit()
+        with ExitStack() as journal_undo:
+            res = _apply_restore(conn, vault, trash_id, undo, journal_undo)
+            conn.commit()
+            journal_undo.pop_all()
         return res
     except BaseException:
         conn.rollback()
@@ -427,7 +433,7 @@ def _restore(conn: sqlite3.Connection, vault: Vault, trash_id: int) -> dict[str,
 
 
 def _apply_restore(conn: sqlite3.Connection, vault: Vault, trash_id: int,
-                   undo: list[Callable[[], None]]) -> dict[str, Any]:
+                   undo: list[Callable[[], None]], journal_undo: ExitStack) -> dict[str, Any]:
     rec = conn.execute("SELECT * FROM structure_trash WHERE id = ?", (trash_id,)).fetchone()
     if rec is None:
         raise TaskError("되돌릴 삭제 기록을 찾을 수 없어요.", 404)
@@ -541,7 +547,7 @@ def _apply_restore(conn: sqlite3.Connection, vault: Vault, trash_id: int,
         if s["page"] and s["page"]["original"] not in new_paths:
             conn.execute("UPDATE tasks SET page_path = NULL WHERE id = ? AND page_path = ?",
                          (s["row"]["id"], s["page"]["original"]))
-    days, skipped = _relink_journal(vault, p["tasks"])
+    days, skipped = _relink_journal(vault, p["tasks"], journal_undo)
     conn.execute("UPDATE structure_trash SET restored_at = ? WHERE id = ?", (_now(), trash_id))
     return {"trash_id": trash_id, "summary": rec["summary"], "issues": ids, "groups": gids,
             "journal_days": days, "journal_skipped": skipped, "free": sf.get_free(conn)}
@@ -558,7 +564,7 @@ def _remap(path: str | None, moved: dict[str, str]) -> str | None:
     return path
 
 
-def _relink_journal(vault: Vault, task_snaps: list[dict[str, Any]]) -> tuple[dict[str, str], int]:
+def _relink_journal(vault: Vault, task_snaps: list[dict[str, Any]], rollback: ExitStack) -> tuple[dict[str, str], int]:
     """Put the ` → 할일 #id` links back on the lines the delete unlinked, if those lines are still as left."""
     wanted = [(j["day"], j["line"]) for s in task_snaps for j in s["journal"]]
     if not wanted:
@@ -568,10 +574,10 @@ def _relink_journal(vault: Vault, task_snaps: list[dict[str, Any]]) -> tuple[dic
     for day, original in wanted:
         lines = list(docs.lines(day))
         plain = journal_links.unlink(original)
-        hit = next((i for i, raw in enumerate(lines) if raw == plain), None)
-        if hit is None:
+        hits = [i for i, raw in enumerate(lines) if raw == plain]
+        if len(hits) != 1:
             skipped += 1
             continue
-        lines[hit] = original
+        lines[hits[0]] = original
         docs.put(day, lines)
-    return docs.flush(), skipped
+    return docs.flush(rollback), skipped

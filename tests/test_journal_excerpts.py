@@ -5,6 +5,8 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
+from journal_api import put_day
+
 from app import journal_excerpts
 from app.main import create_app
 from app.vault import Vault, VaultError
@@ -18,7 +20,7 @@ def app_client(tmp_path):
 
 
 def put(client, day, content):
-    response = client.put(f"/api/journal/{day[:7]}/{day[-2:]}", json={"content": content})
+    response = put_day(client, f"/api/journal/{day[:7]}/{day[-2:]}", json={"content": content})
     assert response.status_code == 200, response.text
 
 
@@ -131,7 +133,7 @@ def test_legacy_note_at_month_path_is_never_read_or_overwritten_as_journal(app_c
     before = (actual / "index.md").read_bytes()
     assert client.get("/api/journal/2026-12").status_code == 409
     assert client.get("/api/journal/excerpts/day/2026-12-01").status_code == 409
-    assert client.put("/api/journal/2026-12/01", json={"content": "덮어쓰기 금지"}).status_code == 409
+    assert put_day(client, "/api/journal/2026-12/01", json={"content": "덮어쓰기 금지"}).status_code == 409
     assert (actual / "index.md").read_bytes() == before
 
 

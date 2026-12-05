@@ -425,18 +425,18 @@ def test_failed_patch_never_removes_a_body_saved_by_another_app(tmp_path: Path, 
         rel = expand(a, tid)
         url = f"/api/todos/{tid}"
         seen = _b_puts_while_a_is_inside(monkeypatch, b, rel, "B 본문", None)
-        real = repo.update
+        real = repo.update_in_transaction
 
         def failing(conn, task_id, data):
             if "note" in data:
                 raise repo.TaskError("DB 단계 실패", 500)
             return real(conn, task_id, data)
 
-        monkeypatch.setattr(repo, "update", failing)
+        monkeypatch.setattr(repo, "update_in_transaction", failing)
         failed = a.patch(url, json={"note": "A 본문"})
         saved = _finish_put(seen)
         assert failed.status_code == 500 and "error" in failed.json()
-        monkeypatch.setattr(repo, "update", real)
+        monkeypatch.setattr(repo, "update_in_transaction", real)
         assert page_text(tmp_path / "vault", rel) == "B 본문"
         page = b.get("/api/pages", params={"path": rel}).json()
         assert page["content_revision"] == saved

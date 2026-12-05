@@ -188,9 +188,13 @@ def update(conn: sqlite3.Connection, task_id: int, data: dict[str, Any]) -> dict
 
 
 def delete(conn: sqlite3.Connection, task_id: int) -> None:
+    delete_in_transaction(conn, task_id)
+    conn.commit()
+
+
+def delete_in_transaction(conn: sqlite3.Connection, task_id: int) -> None:
     get(conn, task_id)
     conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
-    conn.commit()
 
 
 def list_tasks(

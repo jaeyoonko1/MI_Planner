@@ -10,10 +10,11 @@ import argparse
 import json
 import sqlite3
 import sys
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
-from app import db, markdown_transfer, search
+from app import db, journal_links, markdown_transfer, search
 from app.repositories import evaluations as ev
 from app.repositories import issue_levels
 from app.repositories import tasks as tk
@@ -156,14 +157,21 @@ def _task(conn, args: argparse.Namespace) -> Any:
         return {"total": len(found), "items": found[:max(0, args.limit)]}
     if args.cmd == "show":
         return tk.get(conn, args.id)
-    if args.cmd == "add":
-        return tk.create(conn, _task_fields(conn, args))
-    if args.cmd == "set":
-        fields = _task_fields(conn, args)
-        if not fields:
-            raise CliError("바꿀 항목을 하나 이상 지정하세요 (--status, --due ...).")
-        return tk.update(conn, args.id, fields)
-    return tk.update(conn, args.id, {"status": "done"})
+    vault = Vault(args.vault)
+    with vault.content_lock(), ExitStack() as rollback:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            fields = {"status": "done"} if args.cmd == "done" else _task_fields(conn, args)
+            if args.cmd == "set" and not fields:
+                raise CliError("바꿀 항목을 하나 이상 지정하세요 (--status, --due ...).")
+            if args.cmd == "add":
+                before, task = None, tk.insert(conn, fields)
+            else:
+                before = tk.get(conn, args.id)
+                task = tk.update_in_transaction(conn, args.id, fields)
+            journal_links.after_task_change(vault, before, task, rollback=rollback)
+        rollback.pop_all()
+    return task
 
 
 def _parse_values(items: list[str]) -> dict[str, Any]:

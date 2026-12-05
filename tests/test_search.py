@@ -4,6 +4,8 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from journal_api import put_day
+
 from app.cli import run
 from app.main import create_app
 
@@ -52,7 +54,7 @@ def test_search_journal_returns_distinct_saved_days_and_keeps_legacy_shape(tmp_p
         path = "일지/2026/2026-12"
         marker = "측정 점검"
         for day in (5, 6):
-            response = client.put(f"/api/journal/2026-12/{day}", json={"content": f"시작 **{marker}**"})
+            response = put_day(client, f"/api/journal/2026-12/{day}", json={"content": f"시작 **{marker}**"})
             assert response.status_code == 200
 
         month = vault / path / "index.md"
@@ -203,7 +205,7 @@ def test_page_graph_uses_current_saved_wiki_links(tmp_path: Path) -> None:
         removed = _page(client, "삭제", "[[기준]]")
         html = _page(client, "첨부 설명", "<p>[[기준]]</p>", kind="html")
         assert client.delete("/api/pages", params={"path": removed}).status_code == 200
-        assert client.put("/api/journal/2026-12/05", json={"content": "[[기준]] 일지"}).status_code == 200
+        assert put_day(client, "/api/journal/2026-12/05", json={"content": "[[기준]] 일지"}).status_code == 200
         body = f"[[{origin}]] [[결과]] [[{duplicate}]] [[요약]] [[요약]] [[{html}]] [[삭제]]\n"
         assert client.put("/api/pages", params={"path": origin}, json={"content": body}).status_code == 200
 
@@ -235,7 +237,7 @@ def test_references_resolve_saved_sources_and_live_issue_relationships(tmp_path:
         source = _page(client, "출처", f"첫 줄\n다음 [[{target}]] 문장")
         _page(client, "예시", f"<!-- [[{target}]] -->\n\\[[{target}]]")
         title_only = _page(client, "제목", "[[공유]]")
-        assert client.put("/api/journal/2026-12/05", json={"content": "첫 줄\n[[공유]] 일지"}).status_code == 200
+        assert put_day(client, "/api/journal/2026-12/05", json={"content": "첫 줄\n[[공유]] 일지"}).status_code == 200
         month = vault / "일지" / "2026" / "2026-12" / "index.md"
         before = month.read_bytes()
 
@@ -321,7 +323,7 @@ def test_references_match_editable_note_blocks_and_keep_journal_line_links(tmp_p
             "# [[Target]] heading", "- [[Target]] item", "1. **[[Target]]** ordered",
             "plain \\| [[Target]]", "Name | [[Target]] without delimiter", "    > [[Target]] paragraph",
         ]))
-        assert client.put("/api/journal/2026-12/05", json={
+        assert put_day(client, "/api/journal/2026-12/05", json={
             "content": "> [[Target]] journal line\n| [[Target]] journal line |",
         }).status_code == 200
         result = client.get("/api/search/references", params={"path": target}).json()
@@ -424,7 +426,7 @@ def test_journal_day_with_wiki_link_is_a_backlink_and_recent_links_rank_pages(tm
         stale = _page(client, "오래된 문서")
         for day, text in ((today, "- 계획 [[평가A]]"), (old, "- 예전 [[오래된 문서]]")):
             month, dd = day.isoformat()[:7], day.day
-            assert client.put(f"/api/journal/{month}/{dd}", json={"content": text}).status_code == 200
+            assert put_day(client, f"/api/journal/{month}/{dd}", json={"content": text}).status_code == 200
         backlinks = client.get("/api/search/backlinks", params={"path": target}).json()["pages"]
         assert [p["path"] for p in backlinks] == [f"일지/{today.year}/{today.isoformat()[:7]}"]
         recent = client.get("/api/search/recent-links").json()["pages"]

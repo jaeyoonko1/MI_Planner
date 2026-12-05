@@ -12,6 +12,7 @@ from zipfile import ZipFile
 
 import pytest
 from fastapi.testclient import TestClient
+from journal_api import day_revision, put_day
 
 from app import db, recovery
 from app.main import create_app
@@ -195,8 +196,9 @@ def test_daily_cannot_capture_between_promotion_and_its_journal_link(store, tmp_
     monkeypatch.setattr(recovery, "content_write_lock", observed_lock)
     monkeypatch.setattr(recovery, "_snapshot", observed_snapshot)
     with TestClient(create_app(db_path, vault.root)) as client, ThreadPoolExecutor(max_workers=2) as pool:
-        assert client.put("/api/journal/2026-12/5", json={"content": "- [ ] synthetic task"}).status_code == 200
-        promoted = pool.submit(client.post, "/api/todos/from-line", json={"date": "2026-12-05", "line_index": 0})
+        assert put_day(client, "/api/journal/2026-12/5", json={"content": "- [ ] synthetic task"}).status_code == 200
+        inputs = {"date": "2026-12-05", "line_index": 0, "expected_revision": day_revision(client, "2026-12-05")}
+        promoted = pool.submit(client.post, "/api/todos/from-line", json=inputs)
         try:
             assert writing.wait(5)
             backup = pool.submit(recovery.daily, db_path, vault.root, tmp_path / "backups")
@@ -225,7 +227,8 @@ def test_promotion_write_failure_preserves_line_and_can_retry_without_duplicate(
     inputs = {"date": "2026-12-05", "line_index": 0}
     line = "- [x] synthetic completed task"
     with TestClient(create_app(db_path, vault.root), raise_server_exceptions=False) as client:
-        assert client.put("/api/journal/2026-12/5", json={"content": line}).status_code == 200
+        assert put_day(client, "/api/journal/2026-12/5", json={"content": line}).status_code == 200
+        inputs["expected_revision"] = day_revision(client, inputs["date"])
         with monkeypatch.context() as patch:
             patch.setattr(Vault, "write", fail_after_write)
             assert client.post("/api/todos/from-line", json=inputs).status_code == 500

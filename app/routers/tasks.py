@@ -153,7 +153,7 @@ def create_todo(request: Request, body: TodoIn, conn=Depends(get_conn)) -> dict:
     place = body.free_placement
     vault = request.app.state.vault
     # an explicit page_path is a write of the same data the tree deletion checks: take the page lock for it (V-025)
-    with vault.content_lock():
+    with vault.content_lock(), ExitStack() as rollback:
         _require_page(vault, data.get("page_path"))
         pages = issue_pages.validate(vault, [p.model_dump() for p in body.page_links])
         if place is None:
@@ -164,22 +164,25 @@ def create_todo(request: Request, body: TodoIn, conn=Depends(get_conn)) -> dict:
                 if task.get('page_path'):
                     issue_pages.default_link(conn, vault, task['id'], task['page_path'])
                     task = repo.get(conn, task['id'])
+                days = journal_links.after_task_change(vault, None, task, rollback=rollback)
         else:
             before = (place.before.kind, place.before.id) if place.before else None
             task = structure_free.create_task(conn, data, place.parent_id, before, linked_pages=pages)
-        return {**task, "journal_days": journal_links.after_task_change(vault, None, task)}
+            days = journal_links.after_task_change(vault, None, task, rollback=rollback)
+        rollback.pop_all()
+        return {**task, "journal_days": days}
 
 
 class FromLine(BaseModel):
     date: str  # journal day, YYYY-MM-DD
     line_index: int  # 0-based line within that day's body
+    expected_revision: str | None = None
 
 
 @router.post("/from-line", status_code=201)
 def promote_line(request: Request, body: FromLine, conn=Depends(get_conn)) -> dict:
     """Journal checkbox line -> task (planned_date = that day); the line keeps a link."""
     def make(spec: dict) -> dict:
-        conn.execute("BEGIN IMMEDIATE")
         return repo.insert(conn, spec)
 
     def existing(title: str, day: str) -> dict | None:
@@ -190,9 +193,12 @@ def promote_line(request: Request, body: FromLine, conn=Depends(get_conn)) -> di
         return None
 
     vault = request.app.state.vault
+    day = journal.parse_day(body.date)
     with vault.content_lock(), ExitStack() as rollback:
+        journal.require_day_revision(vault, day, body.expected_revision)
         with conn:
-            res = journal.promote_line(vault, body.date, body.line_index, make, existing, rollback=rollback)
+            conn.execute("BEGIN IMMEDIATE")
+            res = journal.promote_line(vault, day, body.line_index, make, existing, rollback=rollback)
             res["tasks"] = journal_links.task_map(conn, list(res["days"].values()))
         rollback.pop_all()
     return res
@@ -224,26 +230,32 @@ def patch_todo(request: Request, task_id: int, body: TodoPatch, conn=Depends(get
         repo.validate_update(conn, task_id, data)  # a doomed request must not touch the page body
         if "note" in data:
             memo.write_note(vault, before, data["note"], body.note_revision, rollback=rollback)
-        task = repo.update(conn, task_id, data)
-        if data.get('page_path'):
-            with conn:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            task = repo.update_in_transaction(conn, task_id, data)
+            if data.get('page_path'):
                 issue_pages.default_link(conn, vault, task_id, data['page_path'])
                 task = repo.get(conn, task_id)
+            days = journal_links.after_task_change(vault, before, task, rollback=rollback)
         rollback.pop_all()
         if "note" in data:
             task["note_revision"] = content_revision(task.get("note"))
-        # the linked journal line follows the task (title, check, mark, planned day)
-        return {**task, "journal_days": journal_links.after_task_change(vault, before, task)}
+    # the linked journal line follows the task (title, check, mark, planned day)
+    return {**task, "journal_days": days}
 
 
 @router.delete("/{task_id}")
 def delete_todo(request: Request, task_id: int, conn=Depends(get_conn)) -> dict:
     vault = request.app.state.vault
-    with vault.content_lock():
-        before = repo.get(conn, task_id)
-        repo.delete(conn, task_id)
+    with vault.content_lock(), ExitStack() as rollback:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            before = repo.get(conn, task_id)
+            repo.delete_in_transaction(conn, task_id)
+            days = journal_links.after_task_change(vault, before, None, rollback=rollback)
+        rollback.pop_all()
         try:  # leftover pre-page images go to .trash/ so a reused id never inherits them
             vault.trash_issue_files(task_id)
         except OSError:
             pass
-        return {"ok": True, "journal_days": journal_links.after_task_change(vault, before, None)}
+    return {"ok": True, "journal_days": days}

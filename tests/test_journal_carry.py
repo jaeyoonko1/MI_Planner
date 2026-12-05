@@ -4,6 +4,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from journal_api import carry_lines, put_day
+
 from app.main import create_app
 
 TODAY, Y1, Y2 = "2026-12-04", "2026-12-03", "2026-12-02"
@@ -16,7 +18,7 @@ def client(tmp_path: Path):
 
 
 def put(client, day: str, text: str) -> None:
-    assert client.put(f"/api/journal/{day[:7]}/{int(day[8:])}", json={"content": text}).status_code == 200
+    assert put_day(client, f"/api/journal/{day[:7]}/{int(day[8:])}", json={"content": text}).status_code == 200
 
 
 def body(client, day: str) -> str:
@@ -30,7 +32,7 @@ def cands(client, date: str = TODAY) -> list[dict]:
 
 
 def carry(client, items: list[dict], date: str = TODAY) -> dict:
-    r = client.post("/api/journal/carry", json={"date": date, "items": items})
+    r = carry_lines(client, {"date": date, "items": items})
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -117,7 +119,7 @@ def test_failed_today_write_leaves_no_hold_and_can_be_retried(tmp_path: Path, mo
             return real(self, path, text, *a, **k)
 
         monkeypatch.setattr(Vault, "write", flaky)
-        r = c.post("/api/journal/carry", json={"date": today, "items": [{"day": prev, "index": 0}]})
+        r = carry_lines(c, {"date": today, "items": [{"day": prev, "index": 0}]})
         assert r.status_code >= 400
         assert body(c, prev) == "- [ ] 합성 A" and body(c, today) == ""  # no half state
         assert [i["title"] for i in cands(c, today)] == ["합성 A"]  # still offered
@@ -139,7 +141,7 @@ def test_failed_original_mark_rolls_today_back(tmp_path: Path, monkeypatch) -> N
             return real(self, path, text, *a, **k)
 
         monkeypatch.setattr(Vault, "write", flaky)
-        r = c.post("/api/journal/carry", json={"date": today, "items": [{"day": prev, "index": 0}]})
+        r = carry_lines(c, {"date": today, "items": [{"day": prev, "index": 0}]})
         assert r.status_code >= 400
         assert body(c, today) == "" and body(c, prev) == "- [ ] 합성 A"
 
@@ -185,7 +187,7 @@ def test_any_failed_file_write_restores_every_file_and_the_db(tmp_path: Path, mo
 
         monkeypatch.setattr(Vault, "write", flaky)
         items = [{"day": prev, "index": 0}, {"day": prev, "index": 1}]
-        r = c.post("/api/journal/carry", json={"date": today, "items": items})
+        r = carry_lines(c, {"date": today, "items": items})
         assert r.status_code >= 400
         assert vault_bytes(tmp_path) == before_files  # every file is back to its original bytes
         assert planned(c, t["id"]) == before_planned == prev  # and the DB too
@@ -214,7 +216,7 @@ def test_db_failure_leaves_files_and_db_untouched(tmp_path: Path, monkeypatch) -
 
         monkeypatch.setattr(repo, "_prepare", flaky)
         items = [{"day": prev, "index": 0}, {"day": prev, "index": 1}]
-        assert c.post("/api/journal/carry", json={"date": today, "items": items}).status_code >= 400
+        assert carry_lines(c, {"date": today, "items": items}).status_code >= 400
         assert vault_bytes(tmp_path) == before_files
         assert [planned(c, i) for i in ids] == [prev, prev]  # the first issue's move was rolled back too
         calls["on"] = False

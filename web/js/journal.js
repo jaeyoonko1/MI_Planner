@@ -177,7 +177,10 @@ export async function renderJournal(container, month, onNavigate, onViewed, sour
           cell.dataset.day = key;
           const host = el("div", "jcell-view");
           cell.append(host);
-          const controller = mountDay(host, key, data.days[key] || "");
+          const controller = mountDay(host, key, data.days[key] || "", {
+            revision: data.revisions[key], draftSource: data.draft_source,
+            onSnapshot: (body, revision) => { data.days[key] = body; data.revisions[key] = revision; },
+          });
           const preview = monthPreview(host, controller, key);
           previews.push(preview);
           cell.append(preview.button);

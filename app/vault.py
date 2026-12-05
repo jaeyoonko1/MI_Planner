@@ -118,6 +118,17 @@ class Vault:
             for child in self._children(source):
                 self._check_journal_destination(dest / child.name, self._read_meta(child).get("type", "note"), child)
 
+    def _renew_journal_year(self, source: Path, destination: Path) -> None:
+        relative = destination.relative_to(self.root)
+        parts = journal_parts(relative)
+        if len(parts) != 2 or parts[0] != JOURNAL_ROOT:
+            return
+        for child in self._children(source):
+            if is_month_path(journal_parts(relative / child.name)):
+                meta = self._read_meta(child)
+                if meta.get("type") == "journal":
+                    self._write_meta(child, {**meta, "journal_generation": uuid.uuid4().hex})
+
     # ---- operations ----------------------------------------------------
     def tree(self, parent: Path | None = None) -> list[dict[str, Any]]:
         parent = parent or self.root
@@ -254,6 +265,9 @@ class Vault:
         with self.content_lock():
             page = self._dir(rel)
             meta = self._read_meta(page)
+            if is_month_path(journal_parts(page.relative_to(self.root))) and meta.get("type") == "journal":
+                if expected is None or not extra_meta or "journal_day_versions" not in extra_meta:
+                    raise VaultError("월간 일지는 날짜별 일지 편집에서 저장해 주세요.", 428)
             path = page / _content_file(meta.get("type", "note"))
             previous_body = path.read_bytes() if (expected is not None or rollback is not None) and path.is_file() else None
             if expected is not None:
@@ -417,7 +431,11 @@ class Vault:
             elif target_parent != page.parent or name != page.name:
                 dest = self._unique_dir(target_parent, name)
                 self._check_journal_destination(dest, meta.get("type", "note"), page)
+                # Renew descendants before their canonical paths become visible again.
+                self._renew_journal_year(page, dest)
                 shutil.move(str(page), str(dest))
+            if dest != page and meta.get("type") == "journal" and is_month_path(journal_parts(dest.relative_to(self.root))):
+                meta["journal_generation"] = uuid.uuid4().hex
             self._write_meta(dest, meta)
             return self.read(self._rel(dest))
 
@@ -451,7 +469,12 @@ class Vault:
             except VaultError:
                 parent = self.root
             dest = self._unique_dir(parent, parts[-1])
-            self._check_journal_destination(dest, self._read_meta(src).get("type", "note"), src)
+            meta = self._read_meta(src)
+            self._check_journal_destination(dest, meta.get("type", "note"), src)
+            if meta.get("type") == "journal" and is_month_path(journal_parts(dest.relative_to(self.root))):
+                self._write_meta(src, {**meta, "journal_generation": uuid.uuid4().hex})
+            else:
+                self._renew_journal_year(src, dest)
             shutil.move(str(src), str(dest))
             return self._rel(dest)
 

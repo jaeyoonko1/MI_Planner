@@ -6,6 +6,7 @@ import { flash } from "./shell.js";
 import { el, WD, parseISO } from "./ui.js";
 import { mountLineEditor } from "./lineeditor.js";
 import { openInspector } from "./inspector.js";
+import { button, openSheet } from "./sheet.js";
 
 const PROMOTABLE = /^\s*[-*]\s+\[[ xX*!]\]\s?(.*)$/;
 
@@ -16,6 +17,101 @@ export function dayTitle(date) {
 
 export function mountDay(host, date, content, opts = {}) {
   let ctl = null;
+  let revision = opts.revision;
+  const source = opts.draftSource;
+  const draftKey = `mi.journalDraft.v1:${source}:${date}`;
+  let draft = null;
+  try { draft = source ? JSON.parse(sessionStorage.getItem(draftKey)) : null; } catch { /* storage unavailable */ }
+  let conflict = Boolean(draft);
+  let parked = false;
+  let persisted = Boolean(draft);
+  const recoveryButtons = new Set();
+
+  function remember(text) {
+    draft = text === null ? null : { text, revision };
+    persisted = false;
+    parked = false;
+    try {
+      if (source && draft) {
+        sessionStorage.setItem(draftKey, JSON.stringify(draft));
+        persisted = true;
+      }
+      else if (source) sessionStorage.removeItem(draftKey);
+    } catch {
+      if (draft) flash(false, "이 탭을 닫기 전에 일지 초안을 복사해 주세요.");
+    }
+  }
+
+  function setConflict(active) {
+    conflict = active;
+    for (const b of recoveryButtons) {
+      if (b.isConnected) b.hidden = !active;
+      else recoveryButtons.delete(b);
+    }
+  }
+
+  function recovery(editor) {
+    const b = button("충돌 확인", "sm", async () => {
+      if (!draft) return;
+      b.disabled = true;
+      try {
+        const latest = await api.journal(date.slice(0, 7));
+        if (latest.draft_source !== source) throw new Error("데이터 위치가 바뀌었어요. 초안을 복사해 주세요.");
+        const original = draft;
+        const current = latest.days[date] || "";
+        const sheet = openSheet({ title: dayTitle(date), sub: "최신 원문과 미저장 초안을 확인하고 저장할 본문을 직접 편집하세요.", wide: true });
+        function field(label, value, readOnly = false) {
+          const wrap = el("label", "field");
+          const input = el("textarea", "input");
+          input.rows = 5;
+          input.value = value;
+          input.readOnly = readOnly;
+          wrap.append(el("span", "", label), input);
+          sheet.body.append(wrap);
+          return input;
+        }
+        field("최신 원문", current, true);
+        field("미저장 초안", original.text, true);
+        const merged = field("저장할 병합본", current);
+        const park = button("초안 보관하고 닫기", "", () => {
+          if (draft !== original || !persisted) return;
+          parked = true;
+          if (editor !== ctl) ctl.setValue(draft.text);
+          sheet.close();
+        });
+        if (persisted) sheet.foot.append(park);
+        sheet.foot.append(
+          button("초안 복사", "", async () => {
+            try { await navigator.clipboard.writeText(original.text); toast("초안을 복사했어요"); }
+            catch { toast("미저장 초안 칸에서 직접 복사해 주세요.", { error: true }); }
+          }),
+          button("병합본 적용", "primary", () => {
+            if (draft !== original) { toast("초안이 바뀌었어요. 충돌 확인을 다시 열어 주세요.", { error: true }); return; }
+            revision = latest.revisions[date];
+            ctl.setValue(current);
+            if (editor !== ctl) editor.setValue(current);
+            remember(null);
+            setConflict(false);
+            editor.replaceDraft(merged.value);
+            sheet.close();
+          }),
+        );
+      } catch (e) {
+        toast(e.message, { error: true });
+        // The editor keeps the draft available even if its data source has changed.
+        const copy = openSheet({ title: "미저장 일지 초안" });
+        const text = el("textarea", "input");
+        text.value = draft?.text ?? "";
+        text.readOnly = true;
+        text.rows = 8;
+        copy.body.append(text);
+        text.select();
+      } finally { b.disabled = false; }
+    });
+    b.hidden = !conflict;
+    recoveryButtons.add(b);
+    return b;
+  }
 
   function promoteButton(raw, idx) {
     const m = raw.match(PROMOTABLE);
@@ -23,18 +119,24 @@ export function mountDay(host, date, content, opts = {}) {
     const b = el("button", "jpromote", "→ 할일");
     b.type = "button";
     b.title = "이 줄을 할일로 만들기 (같은 날 같은 제목은 중복되지 않아요)";
-    b.addEventListener("click", (e) => { e.stopPropagation(); promote(idx); });
+    b.addEventListener("click", (e) => { e.stopPropagation(); promote(idx, raw); });
     return b;
   }
 
-  async function promote(idx) {
+  async function promote(idx, raw) {
     try {
       if (!await ctl.flush()) return; // line indexes must match the file
-      const res = await api.promoteLine(date, idx);
+      const before = revision;
+      const res = await hub.writeDay(date, () => {
+        if (revision !== before || ctl.isBusy() || ctl.getValue().split("\n")[idx] !== raw) {
+          throw new Error("일지 줄이 바뀌었어요. 다시 선택하세요.");
+        }
+        return api.promoteLine(date, idx, before);
+      });
       hub.putTasks(res.tasks);
       hub.putTask(res.task);
-      hub.applyDays(res.days, ctl);
-      ctl.setValue(res.days[date] || "");
+      hub.confirmDay(date, before, res.days[date], res.revisions[date], source, ctl);
+      if (!ctl.isBusy() && revision === before) ctl.syncDay(res.days[date], res.revisions[date], source);
       hub.emit({ kind: "task", id: res.task.id });
       toast(res.reused ? `기존 할일 #${res.task.id}에 연결했어요` : `할일 #${res.task.id} 만들었어요`);
     } catch (e) {
@@ -43,8 +145,30 @@ export function mountDay(host, date, content, opts = {}) {
   }
 
   ctl = mountLineEditor(host, {
-    value: content || "",
-    save: (text) => hub.saveDay(date, text, ctl),
+    value: draft?.text ?? content ?? "",
+    onDraft: remember,
+    onClean: (text) => { if (!conflict && draft?.text === text) remember(null); },
+    blocked: () => conflict,
+    parked: () => parked,
+    recovery,
+    save: (text) => hub.writeDay(date, async () => {
+      if (conflict) throw new Error("충돌 확인에서 최신 원문과 초안을 확인하세요.");
+      const before = revision;
+      try {
+        const res = await hub.saveDay(date, text, before);
+        revision = res.revisions[date];
+        if (draft?.text === text) remember(null);
+        opts.onSnapshot?.(res.content, revision);
+        hub.confirmDay(date, before, res.content, revision, res.draft_source, ctl);
+        return res.content;
+      } catch (error) {
+        if (error.status === 409 || error.status === 428) {
+          if (!draft) remember(text);
+          setConflict(true);
+        }
+        throw error;
+      }
+    }),
     placeholder: opts.placeholder ?? "",
     toolbar: !!opts.toolbar,
     expand: { title: dayTitle(date) },
@@ -59,6 +183,13 @@ export function mountDay(host, date, content, opts = {}) {
       opts.onState?.(k, msg);
     },
   });
+  ctl.getRevision = () => revision;
+  ctl.syncDay = (text, token, dataSource) => {
+    if (dataSource !== source || conflict) return;
+    revision = token;
+    opts.onSnapshot?.(text, token);
+    if (ctl.getValue() !== text) ctl.setValue(text);
+  };
   hub.registerDay(date, ctl);
   return ctl;
 }

@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import build_info, db, issue_pages, memo, rcp_collect
+from app import build_info, db, issue_pages, journal, memo, rcp_collect
 from app.confluence_import import ConfluencePreview
 from app.launcher import LaunchTickets
 from fastapi.exceptions import RequestValidationError
@@ -112,7 +112,10 @@ def create_app(
 
     @app.exception_handler(VaultError)
     async def on_vault_error(_, exc: VaultError) -> JSONResponse:
-        return JSONResponse({"error": str(exc)}, status_code=exc.status)
+        body = {"error": str(exc)}
+        if isinstance(exc, journal.DayConflict):
+            body["latest"] = exc.latest
+        return JSONResponse(body, status_code=exc.status)
 
     @app.exception_handler(ContentLockBusy)
     async def on_content_busy(_, exc: ContentLockBusy) -> JSONResponse:

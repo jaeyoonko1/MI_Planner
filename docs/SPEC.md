@@ -201,7 +201,9 @@ vault/
 - **`[[` 링크 (V-023, D-50)**: 편집 중 `[[`로 페이지·이슈 후보(최근 2주 우선). 페이지는 `[[제목]]`, 이슈는 ` → 할일 #id`로 저장하고 보기에서 Ctrl+클릭으로 연다.
 - 월이 바뀌면 새 월 페이지 자동 생성. 연 단위로 `일지/2026/`처럼 묶어 보관(원노트식 "파일 분리" 대체).
 - **확정(P2-01)**: 월 페이지 경로는 `일지/<yyyy>/<yyyy-mm>` (폴더명 고정, 표시 제목은 "2026년 11월"). 날짜가 아닌 `##` 제목과 코드펜스 안의 내용은 본문으로 취급. 내용이 빈 날은 섹션을 지운다. 섹션은 저장 시 날짜순으로 정렬.
-- API 응답: `GET /api/journal/{yyyy-mm}` → `{month, path, days: {"YYYY-MM-DD": 본문}}` (없는 월 페이지는 이때 자동 생성). `PUT /api/journal/{yyyy-mm}/{dd}` body `{content}` → 같은 형태.
+- `GET /api/journal/{yyyy-mm}`는 `{month, path, days, revisions, draft_source, tasks}`를 반환한다. 없는 월 페이지는 이 GET에서 자동 생성한다. `revisions`의 ISO 날짜 키에는 빈 날짜도 포함된다. 오늘 대시보드는 오늘 본문과 `revision`, `draft_source`를 함께 반환한다.
+- `PUT /api/journal/{yyyy-mm}/{dd}`는 읽은 날짜의 `{content, expected_revision}`을 받는다. 잠금 안에서 월을 생성하지 않고 대조한다. 저장 성공 시 해당 날짜 본문과 다음 리비전을 반환한다. 불일치는 409, 리비전이 없는 구버전 요청은 428이며 가능한 경우 `latest: {date, content, exists, revision}`을 함께 반환한다. 월이 삭제된 상태의 리비전은 `null`이다. 거절된 요청은 날짜나 연결 이슈를 쓰지 않는다.
+- 월간 일지 전체 본문을 교체하는 일반 페이지 PUT은 428을 반환한다. 체크박스 승격과 밀린 줄 가져오기는 줄 번호를 읽은 날짜의 `expected_revision`을 사용한다. 가져오기에서 오래된 선택은 건너뛴다.
 - 참조 이동은 `GET /api/journal/{yyyy-mm}/existing?page_uid=…`로 해당 월을 읽는다. UID가 없는 기존 월에는 `created`를 대조한다. 월이 사라졌거나 식별자가 달라지면 404를 반환한다. 성공 응답에는 기존 월의 날짜별 본문·이슈·메타·본문 리비전이 포함된다. 이 경로에서는 월 페이지를 생성하거나 UID를 부여하지 않는다.
 
 ### 4.2.1 줄 편집 — 원노트식 빠른 입력 (D-21, 신규)
@@ -531,7 +533,7 @@ data/recipes/.trash/                           정리된 blob (바로 지우지 
 
 ### 4.7 LLM 연동 (P7, D-10)
 **1단계 — 파일 + 스킬 + CLI** (사내 OpenCode / Claude Code / Codex 공통)
-- 노트·일지가 일반 파일이라 에이전트가 바로 읽고 쓴다.
+- 노트·일지 원문은 Markdown 파일로 읽을 수 있다. 활성 일지를 바꾸려면 읽은 날짜의 리비전으로 MI의 날짜별 API를 호출한다.
 - 정형 데이터는 에이전트용 CLI로: `python -m app.cli eval show <id>`, `task add ...`, `eval set-stage ...`
   - **구현(P7-01)**: `app/cli.py`, JSON 출력·오류는 `{"error"}`+종료 코드 1. `task list|show|add|set|done`, `eval list|show [--full]|stalled|set-stage <id> --cells 1,2 --stage KEY [--at ISO]|set-cell <cell> --value K=V --note|history <cell>`, `search <q>`. 전역 옵션 `--db`·`--vault`. 값에 `none`을 주면 날짜·메모 등을 비움.
 - `skills/` 폴더 (에이전트가 읽는 SKILL.md):

@@ -8,7 +8,7 @@ async function request(method, url, body, signal, cache) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(data.error || `요청 실패 (${res.status})`), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(data.error || `요청 실패 (${res.status})`), { status: res.status, latest: data.latest });
   return data;
 }
 
@@ -48,7 +48,8 @@ export const api = {
     const params = new URLSearchParams(source.page_uid ? { page_uid: source.page_uid } : { created: source.created });
     return request("GET", `/api/journal/${encodeURIComponent(month)}/existing?${params}`);
   },
-  saveDay: (month, dd, content) => request("PUT", `/api/journal/${encodeURIComponent(month)}/${dd}`, { content }),
+  saveDay: (month, dd, content, expected_revision) =>
+    request("PUT", `/api/journal/${encodeURIComponent(month)}/${dd}`, { content, expected_revision }),
   journalAuto: (month) => request("GET", `/api/journal/${encodeURIComponent(month)}/auto`),
   excerptDay: (day) => request("GET", `/api/journal/excerpts/day/${encodeURIComponent(day)}`),
   excerptSource: (day, id, index) => request("GET", `/api/journal/excerpts/source/${day}/${id}/${index}`),
@@ -102,7 +103,8 @@ export const api = {
     return data.file;
   },
   deleteTodo: (id) => request("DELETE", `/api/todos/${id}`),
-  promoteLine: (date, line_index) => request("POST", "/api/todos/from-line", { date, line_index }),
+  promoteLine: (date, line_index, expected_revision) =>
+    request("POST", "/api/todos/from-line", { date, line_index, expected_revision }),
   doiList: (trash = false) => request("GET", `/api/doi?trash=${trash}`).then((d) => d.items),
   doiGet: (id) => request("GET", `/api/doi/${id}`),
   doiCreate: (body) => request("POST", "/api/doi", body),

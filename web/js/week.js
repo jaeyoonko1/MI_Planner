@@ -21,7 +21,7 @@ export async function renderWeek(container, start, onNavigate, onViewed) {
   const days = [...Array(7)].map((_, i) => addDays(monday, i));
 
   container.replaceChildren(skeleton(6));
-  let contents = {};
+  let snapshots = {};
   const months = [...new Set(days.map((d) => d.slice(0, 7)))];
 
   async function fetchAll() {
@@ -33,8 +33,8 @@ export async function renderWeek(container, start, onNavigate, onViewed) {
       api.todos({ status: "todo,doing,hold" }),
     ]);
     if (!container.isConnected) return;
-    contents = {};
-    for (const j of journals) { Object.assign(contents, j.days); hub.putTasks(j.tasks); }
+    snapshots = Object.fromEntries(journals.map((j) => [j.month, j]));
+    for (const j of journals) hub.putTasks(j.tasks);
     lists = { plan: plan.items, due: due.items, inbox: inbox.items };
     for (const k of Object.keys(lists)) hub.putTasks(lists[k]);
     hub.setRequesters(all.requesters);
@@ -119,7 +119,15 @@ export async function renderWeek(container, start, onNavigate, onViewed) {
       const host = el("div", "wday-body");
       head.append(b, ex);
       blk.append(head, host);
-      const ctl = mountDay(host, d, contents[d] || "", { placeholder: "눌러서 쓰기" });
+      const snapshot = snapshots[d.slice(0, 7)];
+      const ctl = mountDay(host, d, snapshot.days[d] || "", {
+        placeholder: "눌러서 쓰기", revision: snapshot.revisions[d], draftSource: snapshot.draft_source,
+        onSnapshot: (body, revision) => {
+          const current = snapshots[d.slice(0, 7)];
+          current.days[d] = body;
+          current.revisions[d] = revision;
+        },
+      });
       ex.addEventListener("click", () => ctl.expand());
       return blk;
     }));

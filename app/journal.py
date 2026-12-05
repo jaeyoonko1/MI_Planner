@@ -8,9 +8,12 @@ Format (human/LLM readable, see SPEC 4.2):
 from __future__ import annotations
 
 import calendar
+import json
 import re
 from contextlib import ExitStack
 from datetime import date
+from pathlib import Path
+from uuid import uuid4
 
 from app.inline_format import strip_inline
 from app.journal_paths import JOURNAL_ROOT, MONTH
@@ -74,19 +77,32 @@ def month_path(month: str) -> str:
     return f"{JOURNAL_ROOT}/{year}/{month}"
 
 
-def ensure_month(vault: Vault, month: str) -> str:
+def parse_day(day: str) -> str:
+    try:
+        return date.fromisoformat(day).isoformat()
+    except ValueError:
+        raise VaultError("날짜 형식은 YYYY-MM-DD 이어야 합니다.") from None
+
+
+def ensure_month(vault: Vault, month: str, *, rollback: ExitStack | None = None) -> str:
     """Create 일지/<year>/<yyyy-mm> (and parents) if missing; return its path."""
     year, mm = _split_month(month)
     root, year_path, path = JOURNAL_ROOT, f"{JOURNAL_ROOT}/{year}", month_path(month)
     with vault.content_lock():
         if not vault.exists(root):
-            vault.create("", JOURNAL_ROOT, "note")
+            created = vault.create("", JOURNAL_ROOT, "note")["path"]
+            if rollback is not None:
+                rollback.callback(vault.discard_created, [created])
         if not vault.exists(year_path):
-            vault.create(root, str(year), "note")
+            created = vault.create(root, str(year), "note")["path"]
+            if rollback is not None:
+                rollback.callback(vault.discard_created, [created])
         if vault.exists(path):
             _read_month_page(vault, path)
         else:
-            vault.create(year_path, f"{year}년 {mm}월", "journal", folder_name=month)
+            created = vault.create(year_path, f"{year}년 {mm}월", "journal", folder_name=month)["path"]
+            if rollback is not None:
+                rollback.callback(vault.discard_created, [created])
     return path
 
 
@@ -103,9 +119,74 @@ def read_saved_month_body(vault: Vault, month: str) -> str:
 
 
 def get_month(vault: Vault, month: str) -> dict:
-    path = ensure_month(vault, month)
-    _, days = parse(vault.read(path)["content"])
-    return {"month": month, "path": path, "days": days}
+    with vault.content_lock():
+        path = ensure_month(vault, month)
+        return _snapshot(vault, vault.read(path), month)
+
+
+def saved_snapshot(vault: Vault, month: str) -> dict | None:
+    path = month_path(month)
+    return _snapshot(vault, _read_month_page(vault, path), month) if vault.exists(path) else None
+
+
+def _snapshot(vault: Vault, page: dict, month: str) -> dict:
+    _, days = parse(page["content"])
+    meta = page["meta"]
+    root = vault.root.resolve()
+    identity = [str(root), root.stat().st_ino, meta.get("page_uid") or meta.get("created"), meta.get("journal_generation")]
+    versions = meta.get("journal_day_versions", {})
+    year, mm = _split_month(month)
+    revisions = {}
+    for dd in range(1, calendar.monthrange(year, mm)[1] + 1):
+        day = date(year, mm, dd).isoformat()
+        revisions[day] = content_revision(json.dumps([identity, day, versions.get(day), days.get(day)]))
+    return {"month": month, "path": page["path"], "days": days, "revisions": revisions}
+
+
+def draft_source(vault: Vault, db_path: Path) -> str:
+    paths = [vault.root.resolve(), db_path.resolve()]
+    return content_revision(json.dumps([(str(path), path.stat().st_ino) for path in paths]))
+
+
+class DayConflict(VaultError):
+    def __init__(self, status: int, day: str, snapshot: dict | None) -> None:
+        message = ("일지가 변경됐어요. 최신 원문과 미저장 초안을 확인하세요." if status == 409
+                   else "이 앱 버전은 일지를 저장할 수 없어요. 입력 내용을 복사한 뒤 새로고침하세요.")
+        super().__init__(message, status)
+        days = snapshot["days"] if snapshot else {}
+        self.latest = {"date": day, "content": days.get(day, ""), "exists": day in days,
+                       "revision": snapshot["revisions"][day] if snapshot else None}
+
+
+def require_day_revision(vault: Vault, day: str, expected: str | None) -> str:
+    """Compare without creating a month. Caller holds the content lock through the write."""
+    snapshot = saved_snapshot(vault, day[:7])
+    if expected is None or snapshot is None or snapshot["revisions"][day] != expected:
+        raise DayConflict(428 if expected is None else 409, day, snapshot)
+    return snapshot["days"].get(day, "")
+
+
+def write_month(vault: Vault, path: str, content: str, changes: dict[str, str], *,
+                rollback: ExitStack | None = None) -> dict:
+    page = _read_month_page(vault, path)
+    before = parse(page["content"])[1]
+    after = parse(content)[1]
+    expected = before.copy()
+    for day, body in changes.items():
+        if body.strip():
+            expected[day] = body
+        else:
+            expected.pop(day, None)
+    if after != expected:
+        raise VaultError("날짜 제목이나 닫히지 않은 코드 블록이 다른 날짜에 영향을 줄 수 있어요.")
+    versions = dict(page["meta"].get("journal_day_versions", {}))
+    for day in changes:
+        if (day in before) != (day in after) or before.get(day) != after.get(day):
+            versions[day] = uuid4().hex
+    if content == page["content"]:
+        return page
+    return vault.write(path, content, content_revision(page["content"]), rollback=rollback,
+                       extra_meta={"journal_day_versions": versions})
 
 
 def read_existing_month(vault: Vault, month: str, page_uid: str | None, created: str | None) -> dict:
@@ -117,8 +198,7 @@ def read_existing_month(vault: Vault, month: str, page_uid: str | None, created:
                             bool(created) and created == meta.get("created"))
         if meta.get("type") != "journal" or not identity_matches:
             raise VaultError("원문 일지가 이동했거나 바뀌었어요.", 404)
-    _, days = parse(page["content"])
-    return {"month": month, "path": page["path"], "days": days, "meta": meta,
+    return {**_snapshot(vault, page, month), "meta": meta,
             "content_revision": content_revision(page["content"])}
 
 
@@ -170,16 +250,18 @@ def promote_line(
         })
     symbol = "x" if task["status"] == "done" else m.group(2)
     lines[line_index] = f"{m.group(1)}{symbol}{m.group(3)}{m.group(4).strip()} {LINK_MARK}{task['id']}"
-    vault.write(path, set_day(text, day, "\n".join(lines)), rollback=rollback)
+    body = "\n".join(lines)
+    write_month(vault, path, set_day(text, day, body), {day: body}, rollback=rollback)
     return {"task": task, "reused": reused, **get_month(vault, month)}
 
 
-def put_day(vault: Vault, month: str, dd: int, content: str) -> dict:
+def put_day(vault: Vault, month: str, dd: int, content: str, *, rollback: ExitStack | None = None) -> dict:
     year, mm = _split_month(month)
     if not 1 <= dd <= calendar.monthrange(year, mm)[1]:
         raise VaultError("해당 월에 없는 날짜입니다.")
     day = date(year, mm, dd).isoformat()
     path = ensure_month(vault, month)
-    text = set_day(vault.read(path)["content"], day, content)
-    vault.write(path, text)
-    return get_month(vault, month)
+    content = "\n".join(content.splitlines()).strip("\n")
+    with vault.content_lock():
+        text = set_day(vault.read(path)["content"], day, content)
+        return _snapshot(vault, write_month(vault, path, text, {day: content}, rollback=rollback), month)

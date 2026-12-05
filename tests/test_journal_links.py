@@ -4,6 +4,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from journal_api import promote_line, put_day as put_day_request
+
 from app.main import create_app
 
 D1, D2 = "2026-11-24", "2026-11-25"
@@ -16,7 +18,7 @@ def client(tmp_path: Path):
 
 
 def put_day(client, day: str, text: str) -> dict:
-    r = client.put(f"/api/journal/{day[:7]}/{int(day[8:])}", json={"content": text})
+    r = put_day_request(client, f"/api/journal/{day[:7]}/{int(day[8:])}", json={"content": text})
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -44,7 +46,7 @@ def test_planned_task_gets_a_line_and_follows_edits(client) -> None:
 
 def test_moving_planned_day_moves_the_line_with_children_and_undo_restores(client) -> None:
     put_day(client, D1, "- [ ] 상위 일\n  - 하위 메모\n- 다른 줄")
-    t = client.post("/api/todos/from-line", json={"date": D1, "line_index": 0}).json()["task"]
+    t = promote_line(client, {"date": D1, "line_index": 0}).json()["task"]
     due = "2026-12-01"
     client.patch(f"/api/todos/{t['id']}", json={"due_date": due})
     r = client.patch(f"/api/todos/{t['id']}", json={"planned_date": D2})
@@ -62,7 +64,7 @@ def test_clearing_plan_removes_a_plain_line_but_keeps_one_with_children(client) 
     client.patch(f"/api/todos/{a['id']}", json={"planned_date": None})
     assert day_body(client, D1) == ""
     put_day(client, D1, "- [ ] 부모\n  - 자식")
-    b = client.post("/api/todos/from-line", json={"date": D1, "line_index": 0}).json()["task"]
+    b = promote_line(client, {"date": D1, "line_index": 0}).json()["task"]
     client.patch(f"/api/todos/{b['id']}", json={"planned_date": None})
     assert day_body(client, D1) == "- [ ] 부모\n  - 자식"  # text kept, link cut
 
@@ -101,19 +103,19 @@ def test_pasting_a_linked_line_into_another_day_moves_the_plan(client) -> None:
 
 def test_promotion_is_not_duplicated(client) -> None:
     put_day(client, D1, "- [ ] LOT-TEST-001 확인\n- [ ] LOT-TEST-001 확인")
-    first = client.post("/api/todos/from-line", json={"date": D1, "line_index": 0})
+    first = promote_line(client, {"date": D1, "line_index": 0})
     assert first.status_code == 201 and first.json()["reused"] is False
     # same title on the same day, but the first line is already linked -> the copy is refused
-    second = client.post("/api/todos/from-line", json={"date": D1, "line_index": 1})
+    second = promote_line(client, {"date": D1, "line_index": 1})
     assert second.status_code == 409 and "error" in second.json()
     # the linked line itself cannot be promoted again either
-    assert client.post("/api/todos/from-line", json={"date": D1, "line_index": 0}).status_code == 400
+    assert promote_line(client, {"date": D1, "line_index": 0}).status_code == 400
     assert len(client.get("/api/todos").json()["items"]) == 1
 
 
 def test_promotion_reads_star_and_urgent_marks(client) -> None:
     put_day(client, D1, "- [!] 급한 일\n- [*] 중요한 일\n- [x] 끝난 일")
-    got = [client.post("/api/todos/from-line", json={"date": D1, "line_index": i}).json()["task"] for i in range(3)]
+    got = [promote_line(client, {"date": D1, "line_index": i}).json()["task"] for i in range(3)]
     assert (got[0]["mark"], got[0]["priority"]) == ("urgent", 1)
     assert (got[1]["mark"], got[1]["status"]) == ("star", "todo")
     assert got[2]["status"] == "done"
@@ -154,11 +156,11 @@ def test_new_link_never_renames_the_issue_and_shows_its_current_title(tmp_path) 
         tid = task["id"]
         assert client.patch(f"/api/todos/{tid}", json={"title": "새 제목"}).status_code == 200  # another session renames it
         stale = f"- [ ] 옛 제목 → 할일 #{tid}"
-        saved = client.put("/api/journal/2026-11/30", json={"content": stale}).json()
+        saved = put_day_request(client, "/api/journal/2026-11/30", json={"content": stale}).json()
         assert saved["content"] == f"- [ ] 새 제목 → 할일 #{tid}"
         assert client.get(f"/api/todos/{tid}").json()["title"] == "새 제목"
         # an already linked line still renames the issue when the user edits its text
-        renamed = client.put("/api/journal/2026-11/30", json={"content": f"- [ ] 고친 제목 → 할일 #{tid}"}).json()
+        renamed = put_day_request(client, "/api/journal/2026-11/30", json={"content": f"- [ ] 고친 제목 → 할일 #{tid}"}).json()
         assert renamed["content"] == f"- [ ] 고친 제목 → 할일 #{tid}"
         assert client.get(f"/api/todos/{tid}").json()["title"] == "고친 제목"
 
@@ -172,7 +174,7 @@ def test_issue_lists_its_journal_lines(tmp_path) -> None:
     with TestClient(create_app(tmp_path / "db.sqlite", tmp_path / "vault")) as client:
         tid = client.post("/api/todos", json={"title": "평가 보고서"}).json()["id"]
         assert client.get(f"/api/todos/{tid}/journal-lines").json() == {"lines": []}
-        client.put("/api/journal/2026-11/30", json={"content": f"- 먼저\n- [ ] 평가 보고서 → 할일 #{tid}"})
+        put_day_request(client, "/api/journal/2026-11/30", json={"content": f"- 먼저\n- [ ] 평가 보고서 → 할일 #{tid}"})
         assert client.get(f"/api/todos/{tid}/journal-lines").json() == {
             "lines": [{"date": "2026-11-30", "text": "평가 보고서"}]}
         assert client.get("/api/todos/9999/journal-lines").status_code == 404
@@ -189,9 +191,9 @@ def test_new_link_keeps_literal_marks_of_the_title_through_later_saves(tmp_path)
         assert clean_title(escape_title(title)) == title
     with TestClient(create_app(tmp_path / "db.sqlite", tmp_path / "vault")) as client:
         tid = client.post("/api/todos", json={"title": "a *b* c"}).json()["id"]
-        first = client.put("/api/journal/2026-11/30", json={"content": f"- [ ] 임시 → 할일 #{tid}"}).json()["content"]
+        first = put_day_request(client, "/api/journal/2026-11/30", json={"content": f"- [ ] 임시 → 할일 #{tid}"}).json()["content"]
         assert first == f"- [ ] a \\*b\\* c → 할일 #{tid}"
-        second = client.put("/api/journal/2026-11/30", json={"content": first + "\n- [ ] 다른 줄"}).json()["content"]
+        second = put_day_request(client, "/api/journal/2026-11/30", json={"content": first + "\n- [ ] 다른 줄"}).json()["content"]
         assert client.get(f"/api/todos/{tid}").json()["title"] == "a *b* c"
         assert second.startswith(first)
 

@@ -6,7 +6,8 @@ import { toast } from "./toast.js";
 
 const tasks = new Map();     // id -> task
 const editors = new Map();   // "YYYY-MM-DD" -> Set<editor ctl>
-const dayBodies = new Map(); // confirmed writes since the current view loaded
+const dayWrites = new Map();
+const refreshes = new Map();
 const subs = new Set();
 let requesters = [];
 
@@ -14,7 +15,7 @@ const monthDay = (date) => [date.slice(0, 7), Number(date.slice(8, 10))];
 
 export const hub = {
   // Views call this when they are replaced: their editors and listeners are gone.
-  reset() { editors.clear(); dayBodies.clear(); subs.clear(); },
+  reset() { editors.clear(); refreshes.clear(); subs.clear(); },
   clearDays() { editors.clear(); },
   async flushDays() {
     const results = await Promise.all([...editors.values()].flatMap((day) => [...day].map((ctl) => ctl.flush())));
@@ -32,27 +33,48 @@ export const hub = {
   registerDay(date, ctl) {
     if (!editors.has(date)) editors.set(date, new Set());
     editors.get(date).add(ctl);
-    if (dayBodies.has(date) && ctl.getValue() !== dayBodies.get(date)) ctl.setValue(dayBodies.get(date));
     return () => editors.get(date)?.delete(ctl);
   },
-  // {date: body}: refresh every editor that is idle; editors being typed in keep their text.
-  applyDays(days, except) {
-    for (const [date, body] of Object.entries(days || {})) {
-      dayBodies.set(date, body);
-      for (const ctl of editors.get(date) || []) {
-        if (ctl !== except && !ctl.isBusy() && ctl.getValue() !== body) ctl.setValue(body);
-      }
+  // Task operations report changed dates. Read the body and token together for idle editors.
+  applyDays(days) {
+    for (const date of Object.keys(days || {})) {
+      const targets = [...(editors.get(date) || [])].map((ctl) => [ctl, ctl.getRevision()]);
+      if (!targets.length) continue;
+      const ticket = {};
+      refreshes.set(date, ticket);
+      api.journal(date.slice(0, 7)).then((res) => {
+        if (refreshes.get(date) !== ticket) return;
+        for (const [ctl, before] of targets) {
+          if (editors.get(date)?.has(ctl) && !ctl.isBusy() && ctl.getRevision() === before) {
+            ctl.syncDay(res.days[date] || "", res.revisions[date], res.draft_source);
+          }
+        }
+      }).catch((error) => console.error("Could not refresh journal date", date, error))
+        .finally(() => { if (refreshes.get(date) === ticket) refreshes.delete(date); });
     }
   },
 
   // ---- writes -----------------------------------------------------------------------------
-  async saveDay(date, text, ctl) {
+  async writeDay(date, write) {
+    refreshes.delete(date);
+    const pending = (dayWrites.get(date) || Promise.resolve()).catch(() => {}).then(write);
+    dayWrites.set(date, pending);
+    try { return await pending; }
+    finally { if (dayWrites.get(date) === pending) dayWrites.delete(date); }
+  },
+  async saveDay(date, text, revision) {
     const [month, dd] = monthDay(date);
-    const res = await api.saveDay(month, dd, text);
+    const res = await api.saveDay(month, dd, text, revision);
     this.putTasks(res.tasks);
-    this.applyDays({ ...res.other_days, [date]: res.content }, ctl);
+    this.applyDays(res.other_days);
     if (res.changed?.length || Object.keys(res.other_days || {}).length) this.emit({ kind: "day", date });
-    return res.content;
+    return res;
+  },
+  confirmDay(date, previous, content, revision, source, except) {
+    refreshes.delete(date);
+    for (const ctl of editors.get(date) || []) {
+      if (ctl !== except && !ctl.isBusy() && ctl.getRevision() === previous) ctl.syncDay(content, revision, source);
+    }
   },
   async patchTask(id, data) {
     const res = await api.patchTodo(id, data);

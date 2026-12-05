@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from journal_api import promote_line, put_day as put_day_request
+
 from app.inline_format import strip_inline
 from app.main import create_app
 
@@ -28,7 +30,7 @@ def client(tmp_path: Path):
 
 
 def put_day(client, text: str) -> None:
-    r = client.put(f"/api/journal/{D1[:7]}/{int(D1[8:])}", json={"content": text})
+    r = put_day_request(client, f"/api/journal/{D1[:7]}/{int(D1[8:])}", json={"content": text})
     assert r.status_code == 200, r.text
 
 
@@ -55,7 +57,7 @@ def test_python_strip_matches_the_editor_reader() -> None:
 
 def test_promoting_a_formatted_line_uses_the_plain_title(client) -> None:
     put_day(client, "- [ ] **EQ-A01** <mark>점검</mark> <u>오늘</u>")
-    task = client.post("/api/todos/from-line", json={"date": D1, "line_index": 0}).json()["task"]
+    task = promote_line(client, {"date": D1, "line_index": 0}).json()["task"]
     assert task["title"] == "EQ-A01 점검 오늘"
     assert day_body(client).startswith("- [ ] **EQ-A01** <mark>점검</mark> <u>오늘</u> → 할일 #")
 

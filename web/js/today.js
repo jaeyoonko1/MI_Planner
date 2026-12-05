@@ -162,7 +162,7 @@ export async function renderToday(container, onViewed) {
       placeholder: "오늘 할 일을 불렛으로 쭉 쓰세요 — Tab으로 구조화, Ctrl+1로 ☐ ☑ ★ !",
       onState: (k, msg) => { status.dataset.k = k; status.textContent = msg; },
     };
-    editor = mountDay(body, viewDate, data.journal, dayOptions);
+    editor = mountDay(body, viewDate, data.journal, { ...dayOptions, revision: data.revision, draftSource: data.draft_source });
     const head = panelHead("cal", "오늘 일지");
     const headTitle = head.querySelector("h2");
     const nav = el("div", "day-nav");
@@ -202,23 +202,20 @@ export async function renderToday(container, onViewed) {
           paintNav();
           return;
         }
-        let content = data.journal;
-        if (date !== data.date) {
-          const month = await timeLimited((signal) => api.journal(date.slice(0, 7), signal));
-          // Anything still pending is saved to its own day before the screen is replaced.
-          if (!await timeLimited(() => hub.flushDays())) {
-            toast("저장하지 못한 변경이 있어 날짜를 옮기지 않았어요", { error: true });
-            paintNav();
-            return;
-          }
-          hub.putTasks(month.tasks);
-          content = month.days[date] || "";
+        const month = await timeLimited((signal) => api.journal(date.slice(0, 7), signal));
+        if (!await timeLimited(() => hub.flushDays())) {
+          toast("저장하지 못한 변경이 있어 날짜를 옮기지 않았어요", { error: true });
+          paintNav();
+          return;
         }
+        hub.putTasks(month.tasks);
         if (!container.isConnected) return;
         hub.clearDays();
         body.replaceChildren();
         viewDate = date;
-        editor = mountDay(body, viewDate, content, dayOptions);
+        editor = mountDay(body, viewDate, month.days[date] || "", {
+          ...dayOptions, revision: month.revisions[date], draftSource: month.draft_source,
+        });
         paintNav();
         carry.refresh();
       } catch (e) {

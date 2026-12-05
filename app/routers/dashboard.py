@@ -18,7 +18,9 @@ STALLED_TOP_N = 8
 def today(request: Request) -> dict:
     day = date.today()
     month = f"{day.year:04d}-{day.month:02d}"
-    journal_body = journal.get_month(request.app.state.vault, month)["days"].get(day.isoformat(), "")
+    vault = request.app.state.vault
+    current = journal.get_month(vault, month)
+    journal_body = current["days"].get(day.isoformat(), "")
     conn = db.connect(request.app.state.db_path)
     try:
         planned = repo.list_tasks(conn, planned_date=day.isoformat())
@@ -35,6 +37,8 @@ def today(request: Request) -> dict:
         "date": day.isoformat(),
         "month": month,
         "journal": journal_body,
+        "revision": current["revisions"][day.isoformat()],
+        "draft_source": journal.draft_source(vault, request.app.state.db_path),
         "planned": [t for t in planned if t["status"] != "done"],
         "due_soon": due_soon,
         "overdue": overdue,
