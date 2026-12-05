@@ -1,0 +1,35 @@
+[
+  {
+    "source": {"adapterId": "sample_records", "instanceId": "local-demo", "originalId": "series-a", "url": "/js/data-review-samples.json", "version": "1", "retrievedAt": "2026-01-12T09:00:00+09:00", "timeZone": "Asia/Seoul"},
+    "dataVersion": "1",
+    "queryId": "sample-reading",
+    "filters": {"group": "A"},
+    "analysis": {"statistic": "latest", "rule": "upper-limit-with-uncertainty"},
+    "unit": "count",
+    "upperLimit": 10,
+    "value": 8,
+    "uncertainty": 1
+  },
+  {
+    "source": {"adapterId": "sample_records", "instanceId": "local-demo", "originalId": "series-a", "url": "/js/data-review-samples.json", "version": "2", "retrievedAt": "2026-01-13T09:00:00+09:00", "timeZone": "Asia/Seoul"},
+    "dataVersion": "2",
+    "queryId": "sample-reading",
+    "filters": {"group": "A"},
+    "analysis": {"statistic": "latest", "rule": "upper-limit-with-uncertainty"},
+    "unit": "count",
+    "upperLimit": 10,
+    "value": 13,
+    "uncertainty": 1
+  },
+  {
+    "source": {"adapterId": "sample_records", "instanceId": "local-demo", "originalId": "series-a", "url": "/js/data-review-samples.json", "version": "3", "retrievedAt": "2026-01-14T09:00:00+09:00", "timeZone": "Asia/Seoul"},
+    "dataVersion": "3",
+    "queryId": "sample-reading",
+    "filters": {"group": "A"},
+    "analysis": {"statistic": "latest", "rule": "upper-limit-with-uncertainty"},
+    "unit": "count",
+    "upperLimit": 10,
+    "value": null,
+    "uncertainty": null
+  }
+]

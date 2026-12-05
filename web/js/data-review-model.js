@@ -1,0 +1,67 @@
+import { segment } from "./mdblocks.js";
+
+export const SAMPLE_URL = "/js/data-review-samples.json";
+const EVIDENCE_FENCE = "```sample-evidence-v1";
+
+function evidenceKey({ source, dataVersion, queryId }) {
+  return JSON.stringify([
+    source.adapterId, source.instanceId, source.originalId, source.version, dataVersion, queryId,
+  ]);
+}
+
+export function assessSample({ value, uncertainty, upperLimit }) {
+  const missing = [];
+  if (!Number.isSafeInteger(value)) missing.push("측정값 누락 또는 형식 오류");
+  if (!Number.isSafeInteger(uncertainty) || uncertainty < 0) missing.push("측정 불확실성 누락 또는 형식 오류");
+  if (!Number.isSafeInteger(upperLimit)) missing.push("상한 기준 누락 또는 형식 오류");
+  if (missing.length) return { label: "판정 보류", reason: missing.join(" · ") };
+
+  const measured = BigInt(value);
+  const margin = BigInt(uncertainty);
+  const limit = BigInt(upperLimit);
+  if (measured - margin > limit) return { label: "기준 초과", reason: "불확실성을 포함한 구간 전체가 상한보다 높아요." };
+  if (measured + margin <= limit) return { label: "기준 이내", reason: "불확실성을 포함한 구간 전체가 상한 이내예요." };
+  return { label: "판정 보류", reason: "불확실성을 포함한 구간에 기준 이내와 초과 값이 모두 있어요." };
+}
+
+export function buildDraft(sample) {
+  const { source, queryId, filters, analysis, unit, dataVersion } = sample;
+  const required = [source?.adapterId, source?.instanceId, source?.originalId, source?.version,
+    source?.retrievedAt, source?.timeZone, dataVersion, unit];
+  if (required.some((value) => typeof value !== "string" || !value.trim())
+    || source.url !== SAMPLE_URL || queryId !== "sample-reading"
+    || !filters || !analysis || analysis.rule !== "upper-limit-with-uncertainty") {
+    throw new Error("샘플의 출처, 쿼리 또는 분석 조건을 확인해 주세요.");
+  }
+  const assessment = assessSample(sample);
+  const evidence = { ...sample, assessment };
+  const heading = `## 데이터 검토 · ${assessment.label}`;
+  const markdown = [heading, "", assessment.reason, "", EVIDENCE_FENCE,
+    JSON.stringify(evidence, null, 2), "```", ""].join("\n");
+  return { evidence, markdown };
+}
+
+function savedKeys(content) {
+  const keys = new Set();
+  for (const { kind, src } of segment(content).blocks) {
+    if (kind !== "code") continue;
+    const lines = src.split(/\r\n|\r|\n/);
+    if (lines[0] !== EVIDENCE_FENCE) continue;
+    try {
+      if (lines.at(-1) !== "```") throw new Error("Unclosed evidence block");
+      keys.add(evidenceKey(JSON.parse(lines.slice(1, -1).join("\n"))));
+    } catch {
+      throw new Error("노트에 손상된 근거 블록이 있어요. 해당 노트를 확인해 주세요.");
+    }
+  }
+  return keys;
+}
+
+export function appendDraft(content, draft) {
+  const key = evidenceKey(draft.evidence);
+  if (savedKeys(content).has(key)) return null;
+  const { eol } = segment(content);
+  const updated = (content ? content + eol + eol : "") + draft.markdown.replaceAll("\n", eol);
+  if (!savedKeys(updated).has(key)) throw new Error("노트 끝의 열린 코드 블록이나 주석을 닫고 다시 시도해 주세요.");
+  return updated;
+}

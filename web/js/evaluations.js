@@ -1,4 +1,5 @@
 import { api } from "./api.js";
+import { openDataReview } from "./data-review.js";
 import { evaluationCard } from "./evaluation-card.js";
 import { renderBoard } from "./eval-board.js";
 import { openTemplateEditor } from "./eval-templates.js";
@@ -258,7 +259,7 @@ export async function renderEvaluations(host, { onAdd, pageHref }) {
   add.prepend(svg("plus"));
   const templates = button("템플릿 편집", "", () => openTemplateEditor());
   templates.prepend(svg("hier"));
-  hero.append(title, templates, add);
+  hero.append(title, button("데이터 검토 초안", "", openDataReview), templates, add);
   const content = el("div", "eval-list");
   content.append(skeleton(3));
   page.append(hero, content);

@@ -38,6 +38,13 @@ class PageRestore(BaseModel):
 class PageContent(BaseModel):
     content: str
     content_revision: str | None = None
+    expected_page_uid: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def check_expected_page(self) -> PageContent:
+        if self.expected_page_uid is not None and self.content_revision is None:
+            raise ValueError("대상 문서와 본문 리비전을 함께 보내 주세요.")
+        return self
 
 
 Percent = Annotated[int, Field(strict=True, gt=0, le=100)]
@@ -99,8 +106,18 @@ def read_page(request: Request, path: str) -> dict:
 def write_page(request: Request, path: str, body: PageContent) -> dict:
     vault = _vault(request)
     with vault.content_lock():
+        if body.expected_page_uid is not None:
+            current = vault.read(path)
+            if (current["meta"].get("page_uid") != body.expected_page_uid
+                    or content_revision(current["content"]) != body.content_revision):
+                raise VaultError("노트가 바뀌었어요. 다시 열어 현재 내용을 확인해 주세요.", 409)
         conn = db.connect(request.app.state.db_path)
         try:
+            if body.expected_page_uid is not None:
+                meta = current["meta"]
+                if (meta.get("type") != "note" or meta.get("task_id") is not None
+                        or issue_pages.linked_issues(conn, body.expected_page_uid)):
+                    raise VaultError("노트가 더 이상 일반 노트가 아니에요. 저장할 노트를 다시 선택해 주세요.", 409)
             tid = memo.before_page_write(conn, vault, path)
             page = vault.write(path, body.content, body.content_revision)
             if tid is not None:

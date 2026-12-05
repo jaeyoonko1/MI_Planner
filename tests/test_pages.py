@@ -44,6 +44,57 @@ def test_read_write_content(client) -> None:
     assert (client.vault_dir / "h" / "index.html").is_file()
 
 
+@pytest.mark.parametrize("change", ["replace_page", "edit_body", "link_issue"])
+def test_guarded_page_write_rejects_replaced_identity_or_revision_before_writes(client, monkeypatch, change):
+    from app import memo
+
+    client.post("/api/pages", json={"title": "Keep this tree"}).raise_for_status()
+    params = {"path": "Draft target"}
+    client.post("/api/pages", json={"title": params["path"]}).raise_for_status()
+    original = client.get("/api/pages", params=params).json()
+    if change == "replace_page":
+        client.delete("/api/pages", params=params).raise_for_status()
+        client.post("/api/pages", json={"title": params["path"]}).raise_for_status()
+    elif change == "edit_body":
+        client.put("/api/pages", params=params, json={"content": "New content"}).raise_for_status()
+    else:
+        issue = client.post("/api/todos", json={"title": "New issue link"}).json()
+        client.post(f"/api/todos/{issue['id']}/pages", json=[
+            {"path": params["path"], "page_uid": original["meta"]["page_uid"]},
+        ]).raise_for_status()
+    latest = client.get("/api/pages", params=params).json()
+    if change == "link_issue":
+        assert latest["content_revision"] == original["content_revision"]
+        assert latest["meta"]["page_uid"] == original["meta"]["page_uid"]
+        assert latest["linked_issues"]
+    if change == "replace_page":
+        assert latest["content_revision"] == original["content_revision"]
+        assert latest["meta"]["page_uid"] != original["meta"]["page_uid"]
+    calls = []
+    monkeypatch.setattr(memo, "before_page_write", lambda *_: calls.append("write"))
+    response = client.put("/api/pages", params=params, json={
+        "content": "Reviewed draft",
+        "content_revision": original["content_revision"],
+        "expected_page_uid": original["meta"]["page_uid"],
+    })
+    assert response.status_code == 409
+    assert calls == []
+    assert client.get("/api/pages", params=params).json() == latest
+
+
+def test_guarded_page_write_accepts_current_identity_and_revision(client):
+    params = {"path": "Draft target"}
+    client.post("/api/pages", json={"title": params["path"]}).raise_for_status()
+    original = client.get("/api/pages", params=params).json()
+    response = client.put("/api/pages", params=params, json={
+        "content": "Reviewed draft",
+        "content_revision": original["content_revision"],
+        "expected_page_uid": original["meta"]["page_uid"],
+    })
+    response.raise_for_status()
+    assert response.json()["content"] == "Reviewed draft"
+
+
 def test_photo_note_delete_conflict_reopen_and_undo_keep_attachment(client) -> None:
     """A cut or deletion edits references. Another occurrence and an unsaved Undo still own the bytes."""
     page = {"path": "LOT-TEST-001"}

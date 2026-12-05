@@ -1,6 +1,17 @@
 .sheet:has(.eval-steps) .sheet-b { display: grid; gap: 10px; }
 .sheet:has(.eval-steps) .sheet-b h3, .sheet:has(.eval-steps) .sheet-b p { margin: 0; }
 .eval-hero .eyebrow { color: var(--violet); }
+.eval-hero { flex-wrap: wrap; }
+.sample-review .sheet-b { display: grid; gap: 14px; align-content: start; }
+.sample-review .sheet-b :is(h3, p, dl) { margin: 0; }
+.sample-review .eval-field[hidden] { display: none; }
+.sample-review-switch, .sample-review-targets { display: flex; flex-wrap: wrap; gap: 6px; }
+.sample-review .sample-review-targets .btn.sm { max-width: 100%; min-height: 30px; height: auto; white-space: normal; overflow-wrap: anywhere; }
+.sample-review .btn.sm[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-weak); }
+.sample-review-preview { display: grid; gap: 8px; padding: 12px 14px; }
+.sample-review-preview dl { display: grid; grid-template-columns: minmax(6em, auto) 1fr; gap: 4px 12px; }
+.sample-review-preview dt { color: var(--muted); }
+.sample-review-preview dd { margin: 0; overflow-wrap: anywhere; }
 .eval-list { display: grid; gap: 8px; }
 .eval-row { display: grid; gap: 10px; min-width: 0; text-decoration: none; color: var(--text); }
 .eval-row[href]:hover { border-color: var(--accent); background: var(--panel-2); }
