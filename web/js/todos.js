@@ -4,11 +4,8 @@ import { hub } from "./hub.js";
 import { newTaskPage } from "./pagedialog.js";
 import { mountQuickAdd } from "./quickadd.js";
 import { taskRow } from "./taskrow.js";
+import { choiceFilters, todoQuery, TODO_DUE as DUE, TODO_PRIORITY as PRIO, TODO_STATUS as STATUS } from "./todo-filters.js";
 import { debounce, el, emptyState, errorState, skeleton, svg } from "./ui.js";
-
-const STATUS = [["todo", "할일"], ["doing", "진행"], ["hold", "보류"], ["done", "완료"]];
-const PRIO = [[1, "높음"], [2, "보통"], [3, "낮음"]];
-const DUE = [["overdue", "지남"], ["soon", "3일 이내"], ["week", "7일 이내"]];
 
 function chip(label, pressed, onClick, dot) {
   const b = el("button", "chip");
@@ -70,7 +67,7 @@ export async function renderTodos(container) {
     if (hub.requesters.length) {
       groups.push(row("요청자", ...hub.requesters.map((r) => chip(r, f.requester === r, () => { f.requester = f.requester === r ? "" : r; paintFilters(); load(); }))));
     }
-    for (const fd of fields.filter((x) => x.show_filter && !x.builtin && !x.archived && ["choice", "multi"].includes(x.type))) {
+    for (const fd of choiceFilters(fields)) {
       const set = (f.by[fd.key] ||= new Set());
       groups.push(row(fd.label, ...fd.options.map((o) => chip(o.label, set.has(o.value), () => toggle(set, o.value), true))));
     }
@@ -117,13 +114,8 @@ export async function renderTodos(container) {
   }
 
   async function load() {
-    const p = { status: [...f.status].join(","), priority: [...f.priority].join(","), requester: f.requester, q: f.q };
-    if (f.due === "overdue") p.overdue = true;
-    if (f.due === "soon") p.due_within = 3;
-    if (f.due === "week") p.due_within = 7;
-    for (const [k, set] of Object.entries(f.by)) if (set.size) p[`field_${k}`] = [...set].join(",");
     try {
-      const data = await api.todos(p);
+      const data = await api.todos(todoQuery({ ...f, fields: f.by }));
       items = data.items;
       loadError = null;
       hub.setRequesters(data.requesters);

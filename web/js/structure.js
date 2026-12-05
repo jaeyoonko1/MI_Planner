@@ -8,7 +8,7 @@ import { api } from "./api.js";
 import { renderClasses } from "./classes.js";
 import { renderRules } from "./rules.js";
 import { hub } from "./hub.js";
-import { closeInspector, inspectorOpenId, openInspector, openStructureCard } from "./inspector.js";
+import { closeInspector, flushInspectorMemo, inspectorOpenId, openInspector, openStructureCard } from "./inspector.js";
 import { openLevelEditor } from "./leveldialog.js";
 import { editorKeys } from "./lineeditor.js";
 import { issueIcon, levelIcon } from "./levels.js";
@@ -19,6 +19,7 @@ import { openAddGroupSheet, openMoveSheet } from "./structmove.js";
 import { checkpoint, readCheckpoint, reviewChanges, reviewKey, reviewProjection } from "./structreview.js";
 import { click as selClick, deleteItems, isTypingTarget, moveTo, neighbourAfterRemoval, prune, selectAll, selectionAfterBranchClear, single, toggleActive } from "./structselect.js";
 import { createUndoStack } from "./structundo.js";
+import { mountSavedViews } from "./structure-saved.js";
 import { toast } from "./toast.js";
 import { registerContext } from "./contextmenu.js";
 import { dueInfo, el, emptyState, errorState, fmtMD, skeleton, svg } from "./ui.js";
@@ -1171,6 +1172,7 @@ async function renderTree(container, initialView, reloadScreen) {
   // and the inspector keep their own keys.
   function onDocKey(e) {
     if (!rows.isConnected) { detachKeys?.(); return; }
+    if (container.hidden) return;
     if (e.defaultPrevented || e.isComposing || e.altKey) return;
     if (document.querySelector("dialog[open]") || isTypingTarget(e.target) || e.target.closest?.(".memo-wrap")) return;
     const mod = e.ctrlKey || e.metaKey;
@@ -1411,16 +1413,34 @@ export async function renderStructure(container, tab = "tree", onViewed) {
   const tabs = el("div", "chips tabsw");
   tabs.setAttribute("role", "group");
   tabs.setAttribute("aria-label", "구조 화면");
-  for (const [k, label, href] of [["tree", "이슈 구조", "#/structure"], ["classes", "분류 관리", "#/structure/classes"], ["rules", "페이지 위치 규칙", "#/structure/rules"]]) {
+  const host = el("div", "shost");
+  const savedHost = el("div", "shost");
+  savedHost.hidden = true;
+  let refreshSaved = null;
+  let shown = tab;
+  let switching = false;
+  const tabButtons = new Map();
+  for (const [k, label, href] of [
+    ["tree", "이슈 구조", "#/structure"],
+    ["saved", "저장 보기"],
+    ["classes", "분류 관리", "#/structure/classes"],
+    ["rules", "페이지 위치 규칙", "#/structure/rules"],
+  ]) {
     const b = el("button", "chip", label);
     b.type = "button";
     b.setAttribute("aria-pressed", String(tab === k));
-    b.addEventListener("click", () => { if (tab !== k) location.hash = href; });
+    b.addEventListener("click", () => {
+      if (k === shown) return;
+      if (k === "saved" || k === tab) switchView(k);
+      else location.hash = href;
+    });
+    tabButtons.set(k, b);
     tabs.append(b);
   }
   hero.append(tabs);
+  let add = null;
   if (tab === "tree") {
-    const add = el("button", "btn pri hero-add");
+    add = el("button", "btn pri hero-add");
     add.type = "button";
     add.disabled = true;
     add.append(svg("plus", "i s"), el("span", "", "이슈 추가"));
@@ -1428,13 +1448,40 @@ export async function renderStructure(container, tab = "tree", onViewed) {
     add.addEventListener("click", () => activeAdd?.());
     hero.insertBefore(add, tabs);
   }
-  const host = el("div", "shost");
-  page.append(hero, host);
+  page.append(hero, host, savedHost);
   container.replaceChildren(page);
   host.replaceChildren(skeleton(5));
   activeRefresh = null;
   activeAdd = null;
-  hub.on((info) => { if (info.kind === "task" || info.kind === "fields") activeRefresh?.(info.kind === "fields"); });
+  hub.on((info) => {
+    if (info.kind !== "task" && info.kind !== "fields") return;
+    activeRefresh?.(info.kind === "fields");
+    if (shown === "saved") refreshSaved?.(info.kind === "fields");
+  });
+
+  async function switchView(next) {
+    if (switching) return;
+    switching = true;
+    try {
+      if (!await flushInspectorMemo()) {
+        toast("메모를 저장하지 못했어요. 편집 내용은 이 화면에 남아 있어요.", { error: true });
+        return;
+      }
+      if (!page.isConnected) return;
+      closeInspector();
+      shown = next;
+      host.hidden = shown === "saved";
+      savedHost.hidden = !host.hidden;
+      if (add) add.hidden = host.hidden;
+      for (const [key, control] of tabButtons) control.setAttribute("aria-pressed", String(key === shown));
+      if (shown === "saved") {
+        if (refreshSaved) refreshSaved(true);
+        else refreshSaved = mountSavedViews(savedHost);
+      }
+    } finally {
+      switching = false;
+    }
+  }
   const load = async () => {
     try {
       if (tab === "classes") await renderClasses(host, { reload: load });
@@ -1442,7 +1489,7 @@ export async function renderStructure(container, tab = "tree", onViewed) {
       else {
         const view = await api.structureView();
         await renderTree(host, view, load);
-        hero.querySelector(".hero-add").disabled = false;
+        add.disabled = false;
       }
       if (container.isConnected) onViewed?.();
     } catch (e) {

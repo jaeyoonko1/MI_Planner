@@ -1,5 +1,12 @@
 # WORKLOG
 
+## 2026-12-05 · 부서 배포 · 업무 구조 저장 보기 독립 후보
+
+- 업무 구조의 **저장 보기**에서 이름 붙인 목록·표·보드의 표시, 정렬, 필터를 만든 뒤 다시 연다. 보드는 기존 네 상태로 묶고 표는 현재 표시 속성을 열로 보여 준다. 기존 할일 API·목록 행·상세 편집을 재사용한다.
+- `app/routers/structure.py`와 `app/repositories/structure.py`에서 기존 설정 테이블의 별도 키로 저장한다. 이름 충돌과 오래된 리비전을 거부하며 이슈·속성·계층 보기 원본을 유지한다. 공용 셸·DB 스키마·환경·배포·의존성 변경은 없다.
+- Python 3.13 전체 pytest 962건(기존 경고 1건)과 표적 통합 9건, Node 저장 보기·구조 검토·Undo, Ruff·Python 3.11 및 JavaScript 구문·diff 검사를 통과했다. 격리 Orca Chromium에서 합성 자료로 세 보기 저장 및 새로고침 뒤 복원, 속성·요청자 필터, 정렬·상세 이동, 기존 구조 복귀, 보관된 필터 복구, 다크·라이트 화면을 확인했다.
+- 실제 부서 데이터 규모와 물리 IME는 미실행이다. Canvas 저장과 Markdown 사용자 UI, 통합 담당의 원격 반영이 남았다.
+
 ## 2026-12-05 · 데이터 검토 초안 첫 후보
 
 - 평가 현황판에서 합성 표본을 검토하고 일반 노트에 근거를 추가한다. 새 버전을 추가할 때 본문과 이전 근거를 보존하며 같은 버전의 재저장을 막는다. `web/js/data-review*.js`, `web/js/data-review-samples.json`, `web/js/evaluations.js`, `web/js/api.js`, `web/css/evaluations.css`와 `web/test/run_data_review.mjs`에 반영했다.

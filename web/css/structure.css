@@ -7,6 +7,79 @@
 /* hero tabs */
 .structure .hero { align-items: flex-end; }
 .tabsw { margin-bottom: 4px; }
+.structure .hero .btn.pri.hero-add[hidden], .structure .shost[hidden] { display: none; }
+
+.saved-views { overflow: hidden; }
+.saved-toolbar, .saved-actions, .saved-choice {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; min-width: 0;
+}
+.saved-toolbar {
+  justify-content: space-between; padding: 11px var(--px); border-bottom: 1px solid var(--line);
+}
+.saved-actions { gap: 5px; }
+.saved-actions .btn:not(.pri), .saved-content > .btn {
+  background: var(--panel-2); border-color: var(--line-2); color: var(--text);
+}
+.saved-actions .btn:not(.pri):hover, .saved-content > .btn:hover { background: var(--hover); }
+.saved-modes { justify-content: flex-start; gap: 8px 20px; }
+.saved-views .chip { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
+.saved-views .chip[aria-pressed="true"] { border-color: var(--sel-bd); background: var(--sel-bg); color: var(--sel-fg); }
+.saved-choice .chips { min-width: 0; }
+.saved-key { flex: none; color: var(--muted); font-size: var(--fs-min); font-weight: 650; }
+.saved-filter-body {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 2px 0 10px;
+}
+.saved-filter-body .saved-choice { gap: 4px 8px; }
+.saved-query, .saved-choice-search {
+  min-width: 0; width: min(100%, 200px); margin: 0; padding: 6px 8px;
+  border: 1px solid var(--line-2); border-radius: 7px; background: var(--panel-2); color: var(--text);
+}
+.saved-query::placeholder, .saved-choice-search::placeholder { color: var(--muted); }
+.saved-choice-search { max-width: 145px; }
+.saved-filters { padding: 3px var(--px); border-bottom: 1px solid var(--line); }
+.saved-filters > summary { width: fit-content; padding: 7px 0; cursor: pointer; color: var(--text-2); font-weight: 650; }
+.saved-feedback { margin: 0; padding: 8px var(--px); color: var(--text-2); font-variant-numeric: tabular-nums; }
+.saved-feedback:empty { display: none; }
+.saved-content { min-width: 0; padding: 0 var(--px) 12px; }
+.saved-content .skel { margin-bottom: 8px; }
+.saved-muted, .saved-card-meta, .saved-lane-empty { color: var(--muted); }
+.saved-table-scroll, .saved-board { max-width: 100%; overflow-x: auto; }
+.saved-table { width: 100%; border-collapse: collapse; }
+.saved-table th, .saved-table td {
+  padding: 7px 9px; text-align: start; border-bottom: 1px solid var(--line); overflow-wrap: anywhere;
+}
+.saved-table th { color: var(--muted); font-size: var(--fs-min); font-weight: 650; background: var(--panel-2); }
+.saved-table th:first-child { min-width: 160px; }
+.saved-table td:not(:first-child) { min-width: 82px; color: var(--text-2); }
+.saved-board {
+  display: grid; grid-template-columns: repeat(4, minmax(155px, 1fr)); gap: 8px; padding-bottom: 5px;
+}
+.saved-lane {
+  min-width: 0; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2);
+}
+.saved-lane h3 {
+  display: flex; align-items: center; justify-content: space-between;
+  margin: 0 0 8px; padding: 1px 3px; font-size: 13px;
+}
+.saved-lane h3 small {
+  padding: 1px 6px; border: 1px solid var(--line); border-radius: 9px;
+  color: var(--muted); font-size: var(--fs-min); font-variant-numeric: tabular-nums;
+}
+.saved-lane-empty { margin: 10px 3px; font-size: var(--fs-min); }
+.saved-card {
+  display: grid; padding: 5px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--panel);
+}
+.saved-card + .saved-card { margin-top: 5px; }
+.saved-card-meta { padding: 3px 5px; font-size: var(--fs-min); overflow-wrap: anywhere; }
+.saved-issue.btn {
+  display: flex; justify-content: flex-start; gap: 7px; width: 100%; min-height: 31px; height: auto;
+  padding: 4px 5px; border-color: transparent; background: transparent; color: var(--text);
+  text-align: start; white-space: normal; overflow-wrap: anywhere;
+}
+.saved-issue small { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+.saved-issue.btn:hover, .saved-issue.btn:focus-visible { background: var(--sel-bg); border-color: var(--sel-bd); }
+.saved-more { margin-top: 8px; }
+.saved-name-label { display: grid; gap: 6px; }
 
 .insp-identity, .insp-ancestors { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .insp-ancestors { flex-basis: 100%; min-width: 0; }

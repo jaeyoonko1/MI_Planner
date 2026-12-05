@@ -6,13 +6,16 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import unicodedata
 from typing import Any
+from uuid import uuid4
 
 from app.repositories import issue_levels
 from app.repositories import task_fields as tf
 from app.repositories.tasks import TaskError
 
 SETTING = "structure_view"
+SAVED_VIEWS = "structure_saved_views"
 ICONS = ("layers", "grid", "box", "person", "flag", "ring")
 COLORS = ("violet", "mint", "blue", "peach", "pink", "yellow")
 LEVEL_TYPES = ("choice", "person")  # single-valued fields can group issues
@@ -154,6 +157,50 @@ def save_view(conn: sqlite3.Connection, data: Any) -> dict[str, Any]:
         conn.commit()
         raise
     return get_view(conn)
+
+
+def saved_views(conn: sqlite3.Connection) -> list[dict]:
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (SAVED_VIEWS,)).fetchone()
+    if row is None:
+        return []
+    try:
+        items = json.loads(row["value"])
+    except ValueError:
+        items = None
+    if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
+        raise TaskError("저장 보기 설정을 읽을 수 없어요.", 409)
+    return items
+
+
+def change_saved_view(
+    conn: sqlite3.Connection, data: dict | None, view_id: str | None = None, revision: int | None = None
+) -> dict:
+    """Serialize each adjustment and check the affected view's revision."""
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        items = saved_views(conn)
+        current = next((item for item in items if item["id"] == view_id), None)
+        if view_id is not None and (current is None or current["revision"] != revision):
+            raise TaskError("보기가 다른 곳에서 변경되었어요. 저장 보기 목록을 다시 불러와 주세요.", 409)
+        if data is None:
+            items.remove(current)
+            result = {"id": view_id}
+        else:
+            name = unicodedata.normalize("NFC", data["name"])
+            if any(unicodedata.normalize("NFC", item["name"]).casefold() == name.casefold()
+                   for item in items if item is not current):
+                raise TaskError("같은 이름의 보기가 있어요.", 409)
+            result = {**data, "name": name, "id": view_id or uuid4().hex,
+                      "revision": current["revision"] + 1 if current else 1}
+            if current is None:
+                items.append(result)
+            else:
+                items[items.index(current)] = result
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (SAVED_VIEWS, json.dumps(items, ensure_ascii=False)),
+        )
+    return result
 
 
 def _value_counts(conn: sqlite3.Connection, field: dict[str, Any]) -> dict[Any, int]:

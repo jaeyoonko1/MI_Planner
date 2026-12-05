@@ -249,6 +249,9 @@ vault/
 - 평가 현황판의 값 항목(`eval_cells.fields`, 4.3)과 같은 사상이므로 타입 정의를 공통으로 쓴다.
 
 ### 4.2.3 하나의 데이터 · 구조 · 할일 페이지 위치 (2026-11-24 요청, 기준 화면 `web/design/prototype_v4.html`)
+
+- **저장 보기**는 업무 구조에서 이름 붙인 목록·표·상태 보드를 저장하고 다시 연다. 제목·본문 검색, 상태·우선순위·납기·요청자·표시 가능한 선택형 사용자 정의 속성 필터를 기존 `/api/todos`로 조회한다. 기본 납기 순서를 사용하거나 우선순위·제목으로 정렬한다. 표 열은 현재 속성의 행 표시 설정을 따른다.
+- `GET /api/structure/saved-views`는 `{items}`를 반환한다. `POST /api/structure/saved-views`로 추가하고 `PUT /api/structure/saved-views/{id}`로 수정한다. 입력은 `{name, layout, sort, filters}`이고 항목은 `id`와 `revision`을 추가로 가진다. `layout`은 `list|table|board`, `sort`는 `due|priority|title`, `filters`는 `{status, priority, due, requester, q, fields}`다. 빈 배열·빈 값은 전체 조건이다. 수정은 본문의 `revision`, 삭제는 같은 경로의 `DELETE`와 쿼리 `revision`을 사용한다. 동명 또는 오래된 리비전은 409를 반환한다. 기존 계층 보기와 이슈에는 쓰지 않는다.
 > 사용자 요청: "월간 일지는 텍스트 단위고 할일이랑 오늘은 별도로 되어 있다 — 다 연동이 돼야 의미가 있다." 그리고 유형·제품 같은 항목을 **지라 Structure처럼** 보고 끌어서 바꾸며, 항목을 나중에 추가·삭제할 수 있어야 한다.
 
 **A. 일지 줄 = 할일 (단일 원본)**
