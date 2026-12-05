@@ -1,0 +1,5 @@
+{
+  "batch": {"label": "묶음 진행", "states": ["접수", "검토 완료"]},
+  "device": {"label": "장치 변경", "states": ["설정 A", "설정 B"]},
+  "procedure": {"label": "작업 설정 변경", "states": ["순서 1", "순서 2"]}
+}

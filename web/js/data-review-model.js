@@ -25,18 +25,29 @@ export function assessSample({ value, uncertainty, upperLimit }) {
 }
 
 export function buildDraft(sample) {
-  const { source, queryId, filters, analysis, unit, dataVersion } = sample;
+  const { source, queryId, filters, analysis, unit, dataVersion, history } = sample;
   const required = [source?.adapterId, source?.instanceId, source?.originalId, source?.version,
     source?.retrievedAt, source?.timeZone, dataVersion, unit];
+  const urlAllowed = history
+    ? source?.adapterId === "sample_records" && [history.previous?.source?.url, source.url].every((value) => {
+      try {
+        const url = new URL(value);
+        return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password;
+      } catch {
+        return false;
+      }
+    })
+    : source?.url === SAMPLE_URL;
   if (required.some((value) => typeof value !== "string" || !value.trim())
-    || source.url !== SAMPLE_URL || queryId !== "sample-reading"
+    || !urlAllowed || queryId !== "sample-reading"
     || !filters || !analysis || analysis.rule !== "upper-limit-with-uncertainty") {
     throw new Error("샘플의 출처, 쿼리 또는 분석 조건을 확인해 주세요.");
   }
   const assessment = assessSample(sample);
   const evidence = { ...sample, assessment };
-  const heading = `## 데이터 검토 · ${assessment.label}`;
-  const markdown = [heading, "", assessment.reason, "", EVIDENCE_FENCE,
+  const heading = `## ${history?.label ?? "데이터 검토"} · ${assessment.label}`;
+  const summary = history ? [`${history.previous.state} → ${history.current.state}`, ""] : [];
+  const markdown = [heading, "", ...summary, assessment.reason, "", EVIDENCE_FENCE,
     JSON.stringify(evidence, null, 2), "```", ""].join("\n");
   return { evidence, markdown };
 }

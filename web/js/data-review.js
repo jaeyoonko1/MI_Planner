@@ -1,5 +1,6 @@
 import { api } from "./api.js";
 import { appendDraft, buildDraft, SAMPLE_URL } from "./data-review-model.js";
+import { readApprovedHistory, sameHistory, saveApprovedHistory } from "./data-review-history.js";
 import { button, openSheet } from "./sheet.js";
 import { toast } from "./toast.js";
 import { el } from "./ui.js";
@@ -13,12 +14,15 @@ function ordinaryNotes(nodes) {
 }
 
 function renderPreview(preview, { evidence }) {
-  const { source, dataVersion, queryId, filters, analysis, unit, upperLimit, value, uncertainty, assessment } = evidence;
+  const { source, dataVersion, queryId, filters, analysis, unit, upperLimit, value, uncertainty, assessment, history } = evidence;
   const list = el("dl");
-  const sourceLink = el("a", "link", `${source.adapterId} / ${source.instanceId} / ${source.originalId}`);
-  sourceLink.href = source.url;
-  sourceLink.target = "_blank";
-  sourceLink.rel = "noopener";
+  const sourceLabel = `${source.adapterId} / ${source.instanceId} / ${source.originalId}`;
+  const sourceLink = el(history ? "span" : "a", history ? "" : "link", sourceLabel);
+  if (!history) {
+    sourceLink.href = source.url;
+    sourceLink.target = "_blank";
+    sourceLink.rel = "noopener";
+  }
   const entries = [
     ["측정값 / 상한", `${value ?? "누락"} / ${upperLimit ?? "누락"} (${unit})`],
     ["측정 불확실성", uncertainty == null ? "누락" : `±${uncertainty} ${unit}`],
@@ -26,6 +30,10 @@ function renderPreview(preview, { evidence }) {
     ["조회 시각", `${source.retrievedAt} (${source.timeZone})`], ["승인 쿼리", queryId],
     ["필터", JSON.stringify(filters)], ["분석 조건", JSON.stringify(analysis)],
   ];
+  if (history) {
+    entries.unshift([history.label, `${history.previous.state} → ${history.current.state}`],
+      ["이전 관측", history.previous.observedAt], ["현재 관측", history.current.observedAt]);
+  }
   for (const [label, value] of entries) {
     const cell = el("dd");
     cell.append(value);
@@ -47,6 +55,8 @@ function checkDestination(page) {
 export async function openDataReview() {
   let busy = false;
   let checking = false;
+  let reading = false;
+  let samples = [];
   let draft;
   let target;
   let updated;
@@ -55,6 +65,13 @@ export async function openDataReview() {
   sheet.dlg.classList.add("sample-review");
   const versions = el("div", "sample-review-switch");
   versions.setAttribute("aria-label", "샘플 버전");
+  const modes = el("div", "sample-review-switch");
+  const sampleMode = button("기본 샘플", "sm", () => {
+    markMode(false);
+    showDrafts(samples.map(buildDraft));
+  });
+  const readHistory = button("승인 이력 조회", "sm", loadHistory);
+  modes.append(sampleMode, readHistory);
   const preview = el("section", "panel sample-review-preview");
   preview.setAttribute("aria-live", "polite");
   const search = el("input", "");
@@ -68,17 +85,70 @@ export async function openDataReview() {
   status.setAttribute("role", "alert");
   const close = button("닫기", "", sheet.close);
   const save = button("검토한 근거 추가", "pri", saveDraft);
-  sheet.body.append(el("h3", "", "합성 데이터 버전"), versions, preview,
+  sheet.body.append(modes, versions, preview,
     el("h3", "", "저장할 노트"), searchField, targets, destination, status);
   sheet.foot.append(close, save);
 
+  function markMode(history) {
+    sampleMode.setAttribute("aria-pressed", String(!history));
+    readHistory.setAttribute("aria-pressed", String(history));
+    versions.setAttribute("aria-label", history ? "승인 이력 비교" : "샘플 버전");
+  }
+
   function sync() {
-    versions.inert = busy;
+    versions.inert = busy || reading;
     targets.inert = busy;
     search.disabled = busy;
     close.disabled = busy;
-    save.disabled = busy || checking || !updated;
+    for (const mode of modes.children) mode.disabled = busy || reading || !samples.length;
+    save.disabled = busy || checking || reading || !updated;
     save.textContent = busy ? "저장 중…" : "검토한 근거 추가";
+  }
+
+  function showDrafts(drafts, emptyMessage = "승인된 이전·현재 관측 쌍이 없어요.") {
+    draft = null;
+    versions.replaceChildren();
+    for (const candidate of drafts) {
+      const { history, dataVersion } = candidate.evidence;
+      const control = button(history?.label ?? `버전 ${dataVersion}`, "sm", () => {
+        draft = candidate;
+        for (const choice of versions.children) choice.setAttribute("aria-pressed", String(choice === control));
+        renderPreview(preview, draft);
+        prepare();
+      });
+      versions.append(control);
+    }
+    if (versions.firstElementChild) versions.firstElementChild.click();
+    else {
+      preview.textContent = emptyMessage;
+      prepare();
+    }
+  }
+
+  async function loadHistory() {
+    const openDraft = draft?.evidence.history ? draft : null;
+    const unavailable = (message) => {
+      if (openDraft) status.textContent = message;
+      else showDrafts([], message);
+    };
+    markMode(true);
+    reading = true;
+    unavailable("승인된 이력을 확인하는 중…");
+    sync();
+    try {
+      const drafts = await readApprovedHistory(samples);
+      if (!sheet.dlg.open) return;
+      if (openDraft && !drafts.some((candidate) => sameHistory(openDraft, candidate))) {
+        unavailable("승인 범위나 관측 버전이 바뀌었어요. 이력을 다시 확인해 주세요.");
+      } else {
+        showDrafts(drafts);
+      }
+    } catch (error) {
+      if (sheet.dlg.open) unavailable(error.message);
+    } finally {
+      reading = false;
+      sync();
+    }
   }
 
   function prepare() {
@@ -132,15 +202,25 @@ export async function openDataReview() {
       if (fresh.meta.page_uid !== target.meta.page_uid || fresh.content_revision !== target.content_revision) {
         throw new Error("노트가 바뀌었어요. 노트를 다시 선택하고 초안을 검토해 주세요.");
       }
-      await api.writePage(target.path, updated, target.content_revision, target.meta.page_uid);
+      if (draft.evidence.history) {
+        const authorized = await readApprovedHistory(samples);
+        if (!authorized.some((candidate) => sameHistory(draft, candidate))) {
+          throw new Error("승인 범위나 관측 버전이 바뀌었어요. 이력을 다시 조회해 주세요.");
+        }
+        await saveApprovedHistory(draft, target);
+      } else {
+        await api.writePage(target.path, updated, target.content_revision, target.meta.page_uid);
+      }
       toast("검토 근거를 노트에 추가했어요");
       sheet.close();
       location.hash = pageHash(target.path);
     } catch (error) {
-      target = null;
-      updated = null;
-      targets.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
-      destination.textContent = "저장할 노트를 다시 선택해 주세요.";
+      if (!draft.evidence.history) {
+        target = null;
+        updated = null;
+        targets.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
+        destination.textContent = "저장할 노트를 다시 선택해 주세요.";
+      }
       status.textContent = error.message;
     } finally {
       busy = false;
@@ -148,10 +228,11 @@ export async function openDataReview() {
     }
   }
 
+  markMode(false);
   sync();
   preview.append(el("p", "muted", "샘플 불러오는 중…"));
   try {
-    const [samples, tree] = await Promise.all([
+    const [loaded, tree] = await Promise.all([
       fetch(SAMPLE_URL).then((response) => {
         if (!response.ok) throw new Error("샘플을 불러오지 못했어요.");
         return response.json();
@@ -159,17 +240,9 @@ export async function openDataReview() {
       api.tree(),
     ]);
     if (!sheet.dlg.open) return;
-    for (const sample of samples) {
-      const candidate = buildDraft(sample);
-      const control = button(`버전 ${sample.dataVersion}`, "sm", () => {
-        draft = candidate;
-        for (const choice of versions.children) choice.setAttribute("aria-pressed", String(choice === control));
-        renderPreview(preview, draft);
-        prepare();
-      });
-      versions.append(control);
-    }
-    versions.firstElementChild.click();
+    const drafts = loaded.map(buildDraft);
+    samples = loaded;
+    showDrafts(drafts);
     const paths = ordinaryNotes(tree);
     const paintTargets = () => {
       const query = search.value.trim().toLocaleLowerCase();
