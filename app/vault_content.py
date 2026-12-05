@@ -16,6 +16,8 @@ else:
     import fcntl
 
 
+JOURNAL_DAY_PENDING = ".journal-day-pending.json"
+
 _held = threading.local()
 
 

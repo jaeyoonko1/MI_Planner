@@ -157,7 +157,7 @@ def _task(conn, args: argparse.Namespace) -> Any:
         return {"total": len(found), "items": found[:max(0, args.limit)]}
     if args.cmd == "show":
         return tk.get(conn, args.id)
-    vault = Vault(args.vault)
+    vault = Vault(args.vault, db_path=args.db)
     with vault.content_lock(), ExitStack() as rollback:
         with conn:
             conn.execute("BEGIN IMMEDIATE")

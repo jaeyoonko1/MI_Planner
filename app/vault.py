@@ -6,7 +6,7 @@ import os
 import re
 import shutil
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from datetime import datetime
 from hashlib import sha256
@@ -62,17 +62,39 @@ def _content_file(page_type: str) -> str:
 
 
 class Vault:
-    def __init__(self, root: Path = DEFAULT_VAULT_PATH) -> None:
+    def __init__(self, root: Path = DEFAULT_VAULT_PATH, *, db_path: Path | None = None) -> None:
         self.root = root
         self.trash = root / ".trash"
         self.page_lock = RLock()
+        self._db_path = db_path
+        self._journal_record: Callable[[Path, bytes | None, bytes], None] | None = None
         root.mkdir(parents=True, exist_ok=True)
 
     @contextmanager
     def content_lock(self) -> Iterator[None]:
         """Use this order before acquiring a SQLite write transaction for a vault mutation."""
+        from app import journal_recovery
+
         with self.page_lock, content_write_lock(self.root):
+            if self._journal_record is None and (self.root / journal_recovery.PENDING).exists():
+                if self._db_path is None:
+                    raise VaultError("중단된 일지 저장을 복구하려면 원래 데이터베이스로 앱을 열어 주세요.", 503)
+                journal_recovery.recover(self, self._db_path)
             yield
+
+    @contextmanager
+    def record_journal_files(self, record: Callable[[Path, bytes | None, bytes], None]) -> Iterator[None]:
+        """Attach the day PUT's undo recorder while its caller holds content_lock."""
+        self._journal_record = record
+        try:
+            yield
+        finally:
+            self._journal_record = None
+
+    def _replace_page_file(self, path: Path, content: bytes) -> None:
+        if self._journal_record is not None:
+            self._journal_record(path, path.read_bytes() if path.exists() else None, content)
+        replace_content(path, content)
 
     # ---- path handling -------------------------------------------------
     def _dir(self, rel: str, *, must_exist: bool = True) -> Path:
@@ -96,7 +118,7 @@ class Vault:
         with self.page_lock:
             meta["updated"] = _now()
             data = json.dumps(meta, ensure_ascii=False, indent=2) + "\n"
-            replace_content(page_dir / META, data.replace("\n", os.linesep).encode("utf-8"))
+            self._replace_page_file(page_dir / META, data.replace("\n", os.linesep).encode("utf-8"))
 
     def _children(self, parent: Path) -> list[Path]:
         kids = [
@@ -277,7 +299,7 @@ class Vault:
                 check_content_revision((previous_body or b"").decode("utf-8"), expected)
             if rollback is not None:
                 previous_meta = (page / META).read_bytes()
-            replace_content(path, content.encode("utf-8"))
+            self._replace_page_file(path, content.encode("utf-8"))
             if rollback is not None:
                 rollback.callback(self._restore_content, path, previous_body)
                 rollback.callback(self._restore_content, page / META, previous_meta)

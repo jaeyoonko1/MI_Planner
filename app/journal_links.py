@@ -213,7 +213,7 @@ def after_task_change(vault: Vault, before: dict | None, after: dict | None, *,
 
 
 def sync_day(
-    vault: Vault, conn: sqlite3.Connection, day: str, old_body: str, new_body: str, *, rollback: ExitStack
+    vault: Vault, conn: sqlite3.Connection, day: str, old_body: str, new_body: str
 ) -> tuple[str, list[dict], dict[str, str]]:
     """A day's text was saved: push linked-line edits to the tasks.
 
@@ -278,7 +278,7 @@ def sync_day(
         for tid in moved_here:
             for d, idx in reversed([h for h in docs.find(tid) if h[0] != day]):
                 _drop_or_unlink(docs, d, idx)
-        others = docs.flush(rollback)
+        others = docs.flush()
     return "\n".join(out), list(updated.values()), others
 
 

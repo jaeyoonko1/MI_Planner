@@ -58,6 +58,9 @@ def create_app(
         db.init_db(db_path)  # apply pending migrations on startup
         conn = db.connect(db_path)
         try:
+            # Resolve any interrupted day PUT before startup reads or moves vault content.
+            with app.state.vault.content_lock():
+                pass
             issue_pages.initialize(conn, app.state.vault)
             memo.sweep(conn, app.state.vault)  # unify issue memos with their page bodies (P2B-10)
             rcp_collect.reap_stale(conn)  # a run left running by a restart can never finish (P6-02)
@@ -67,7 +70,7 @@ def create_app(
 
     app = FastAPI(title="MI_Planner", version=APP_VERSION, lifespan=lifespan)
     app.state.db_path = db_path
-    app.state.vault = Vault(vault_path)
+    app.state.vault = Vault(vault_path, db_path=db_path)
     app.state.launcher_tickets = LaunchTickets()
     app.include_router(launcher.router)
     app.include_router(ppt_router.router)

@@ -22,7 +22,7 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
 
 from app import db
 from app.install_state import InstallStateError, selected_install
-from app.vault_content import content_write_lock
+from app.vault_content import JOURNAL_DAY_PENDING, content_write_lock
 
 SEOUL = timezone(timedelta(hours=9))
 MARKER = b"MI_Planner recovery v1"
@@ -181,14 +181,22 @@ def _backup(db_path: Path, vault: Path, target: Path) -> Path:
         raise RecoveryError("백업 폴더를 확인해 주세요.")
     source_key = "\0".join(os.path.normcase(path.resolve()) for path in (db_path, vault))
     marker = MARKER + b" " + sha256(source_key.encode("utf-8")).hexdigest().encode("ascii")
-    if os.path.lexists(target):
-        _check_archive(target, marker)
-        return target
     with TemporaryDirectory(dir=folder, prefix=".mi-backup-") as scratch:
         stage = Path(scratch) / "snapshot"
         (stage / "data").mkdir(parents=True)
         pending = Path(scratch) / "backup.zip"
         with content_write_lock(vault):
+            try:
+                (vault / JOURNAL_DAY_PENDING).lstat()
+            except FileNotFoundError:
+                pass
+            except OSError:
+                raise RecoveryError("일지 복구 상태를 확인하지 못했습니다.") from None
+            else:
+                raise RecoveryError("일지 복구가 필요합니다. 원래 설치를 시작한 뒤 다시 백업해 주세요.")
+            if os.path.lexists(target):
+                _check_archive(target, marker)
+                return target
             recipes = _snapshot(db_path, stage / DATABASE)
             _copy_tree(vault, stage / "vault", skip_root=frozenset({".content-write.lock"}), vault=True)
             doi = db_path.parent / "doi"

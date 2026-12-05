@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import calendar
-from contextlib import ExitStack
 from datetime import date as Date
 from typing import Annotated
 from uuid import UUID
@@ -9,7 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
-from app import db, journal, journal_carry, journal_excerpts, journal_links, top_trees
+from app import db, journal, journal_carry, journal_excerpts, journal_links, journal_recovery, top_trees
 from app.routers import settings
 from app.vault import Vault, VaultError, content_revision
 
@@ -163,17 +162,15 @@ def put_day(request: Request, month: str, dd: int, body: DayContent) -> dict:
     day = Date(year, mm, dd).isoformat()
     conn = db.connect(request.app.state.db_path)
     try:
-        with vault.content_lock(), ExitStack() as rollback:
+        with vault.content_lock():
             old = journal.require_day_revision(vault, day, body.expected_revision)
-            with conn:
-                conn.execute("BEGIN IMMEDIATE")
+            with journal_recovery.day_save(vault, request.app.state.db_path, conn):
                 content, changed, others = journal_links.sync_day(
-                    vault, conn, day, old, "\n".join(body.content.splitlines()).strip("\n"), rollback=rollback,
+                    vault, conn, day, old, "\n".join(body.content.splitlines()).strip("\n"),
                 )
-                data = journal.put_day(vault, month, dd, content, rollback=rollback)
+                data = journal.put_day(vault, month, dd, content)
                 data["tasks"] = journal_links.task_map(conn, list(data["days"].values()))
                 data["draft_source"] = journal.draft_source(vault, request.app.state.db_path)
-            rollback.pop_all()
     finally:
         conn.close()
     return {**data, "content": data["days"].get(day, ""), "changed": [t["id"] for t in changed], "other_days": others}
