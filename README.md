@@ -147,6 +147,8 @@
 
 ## 빠른 시작
 
+Windows 오프라인 ZIP을 받았다면 쓰기 권한이 있는 새 폴더에 압축을 풀고 `START.bat`을 더블클릭하세요. 첫 시작, 데이터 이전, `REPAIR.bat` 복구는 [Windows 오프라인 시작](docs/WINDOWS-DEPLOYMENT.md)을 따릅니다.
+
 Windows에서 **Python 3.11 이상**과 **Chromium 계열 브라우저**(Edge, Chrome, 웨일)를 사용합니다. 아래 명령을 PowerShell로 실행합니다.
 
 ```powershell

@@ -50,7 +50,7 @@
 2. 새 설비 평가를 시작할 때 **설비·Lot·웨이퍼 목록 붙여넣기 + 템플릿 선택만으로** 현황판이 생긴다 (대시보드를 새로 만들지 않는다).
 3. 노트는 원노트처럼 **계층 + 수평 배치(단)** 가 되지만, 단 구조 덕에 정리가 무너지지 않는다.
 4. 사내 LLM 에이전트가 **앱 없이도** 노트·일지·평가 데이터를 읽고 채울 수 있다.
-5. 인터넷이 끊긴 회사 PC에서 `run.bat` 하나로 돌아간다.
+5. 인터넷이 끊긴 회사 PC에서는 검증된 Windows 오프라인 ZIP의 `START.bat`으로 시작한다.
 
 ### 하지 않는 것 (v1 범위 밖)
 - 다중 사용자, 로그인, 권한 관리 (1인용)
@@ -834,7 +834,7 @@ POST   /api/recipe-snapshots/{id}/reparse   POST /api/recipe-sources/{id}/repars
 - 백업 목표: 하루 1회 `data/` + `vault/`를 `backups/`에 ZIP으로 보관. 부서 배포 첫 후보는 [Windows 일일 백업과 복구](WINDOWS_RECOVERY.md)의 독립 실행 경로를 제공하고, 30개 자동 보관 정책은 보류한다.
 - Windows에서 첨부 저장 중 보관함 쓰기 잠금 대기 시간이 끝나면 API는 `503`, `Retry-After: 2`, 기존 `{"error":"…"}` 형식을 반환한다. 잠금을 얻지 못한 작업은 쓰기 전에 끝나므로 백업이나 선행 저장이 끝난 뒤 재시도할 수 있다.
 - 삭제는 휴지통(`vault/.trash/`) 경유.
-- 회사 이식: `install.bat`(아직 없음, 예정) 한 번 → `run.bat`. 패키지는 사내 프록시 경유 pip 설치(프록시 주소는 설정으로 입력), 막힌 패키지만 wheel 파일로.
+- 회사 이식은 번들 CPython 및 검증된 wheelhouse를 포함한 Windows 오프라인 ZIP을 사용한다. `START.bat`과 `REPAIR.bat` 절차는 [Windows 오프라인 시작](WINDOWS-DEPLOYMENT.md)을 따른다.
 
 ## 10. P2 완료 조건 (첫 실사용)
 - [ ] `run.bat` 더블클릭으로 실행, 페이지 트리 표시

@@ -17,6 +17,9 @@ __pycache__/
 .venv/
 venv/
 .pytest_cache/
+.mi-deploy/
+/vendor/
+/dist/
 
 # misc
 *.log

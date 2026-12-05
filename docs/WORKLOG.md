@@ -1,5 +1,17 @@
 # WORKLOG
 
+## 2026-12-05 · Windows START 복귀 안내
+
+- Git 후보 전환과 활성 설치 실행에 `-NoBrowser`를 전달한다. `START.bat -Help`는 실행 환경 확인 전에 브라우저 없는 재시작과 REPAIR 경로를 표시한다.
+- 부트스트랩 표적 6건 통과. CRLF 배치와 `.mi-deploy`만 있는 합성 폴더에서 도움말, 후보 전환, 활성 시작, 실패 후 직전 정상 설치 복귀와 브라우저 호출 0건을 확인했다. 설치 후보의 승인된 검증 결과를 재사용했다.
+
+## 2026-12-05 · 부서 배포 · Windows Zero-Setup
+
+- 한 일. `START.bat`, `REPAIR.bat`, 부트스트랩, CPython 및 wheel 잠금 목록과 오프라인 ZIP 생성기를 추가했다. 검증된 환경만 활성화하며 일반 시작에서 pip를 호출하지 않는다. 중복 실행과 포트 충돌은 기존 프로그램을 종료하지 않고 처리한다.
+- 바뀐 파일. `app/windows_bootstrap.py`, `scripts/windows_bootstrap.ps1`, `scripts/build_windows_offline.py`, `requirements-windows.lock.json` 및 [사용 안내](WINDOWS-DEPLOYMENT.md). Git 자동 확인은 선택적 `config/local.json` 설정을 사용하며 업데이트 담당 모듈의 콜백에 연결한다. HTTP API, DB 스키마, 환경 변수 계약, 배포 매니페스트와 CI는 기존대로 사용한다.
+- 검증. Windows 11 x64에서 합성 ZIP의 배치 실행, 복구, 데이터 보존, 서버와 정적 화면, 포트 충돌 및 단일 인스턴스를 검증했다. 기반 전체 pytest 960건과 자동 확인 정책 표적 pytest 4건, Ruff와 diff 검사를 통과했다. [검증표와 재현 방법](WINDOWS-VERIFICATION.md)
+- 미실행. 실제 Python 미설치 Windows, 운영체제 수준 차단망, 배치 더블클릭과 기본 브라우저 자동 실행, 승인 Git 원격에서의 통합 업데이트. 배포 전 회사 실행 정책과 Microsoft 재배포 조건을 확인한다.
+
 ## 2026-12-05 · 일지 연도 폴더 이동 후 리비전 갱신
 
 - `acc79fa`에서 `PATCH /api/pages`로 연도 폴더를 일지 밖으로 옮겼다가 되돌리면 이전 날짜 리비전의 PUT이 200을 반환했다. `app/vault.py`에서 이동 경로 확인 뒤, 폴더를 공개하기 전에 예약 경로에 해당하는 하위 월 세대를 갱신한다. 휴지통 복원과 동일한 갱신 코드를 사용한다.
