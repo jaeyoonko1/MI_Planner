@@ -54,9 +54,11 @@ def free_rename_group(node_id: int, body: dict[str, Any], conn=Depends(get_conn)
 
 @router.post("/copy", status_code=201)
 def copy(request: Request, body: dict[str, Any], conn=Depends(get_conn)) -> dict:
-    res = structure_copy.copy(conn, body)
-    for old, new in (res.get("map") or {}).items():  # copies get their own copy of the memo's images
-        memo.copy_files(conn, request.app.state.vault, int(old), int(new))
+    vault = request.app.state.vault
+    with vault.content_lock():
+        res = structure_copy.copy(conn, body)
+        for old, new in (res.get("map") or {}).items():  # copies get their own copy of the memo's images
+            memo.copy_files(conn, vault, int(old), int(new))
     return res
 
 

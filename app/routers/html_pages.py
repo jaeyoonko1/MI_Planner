@@ -7,6 +7,7 @@ from fastapi import APIRouter, Request
 
 from app import html_page
 from app.vault import Vault, VaultError
+from app.vault_content import replace_content
 
 router = APIRouter(prefix="/api/pages")
 
@@ -33,8 +34,9 @@ def get_state(request: Request, path: str) -> dict:
 @router.put("/state")
 def put_state(request: Request, path: str, body: dict[str, Any]) -> dict:
     state = html_page.validate_state(body.get("state"))
-    f = _html_dir(request, path) / html_page.STATE_FILE
-    f.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    with request.app.state.vault.content_lock():
+        f = _html_dir(request, path) / html_page.STATE_FILE
+        replace_content(f, json.dumps(state, ensure_ascii=False, indent=2).encode("utf-8"))
     return {"state": state}
 
 

@@ -5,6 +5,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 from app.ppt_attach import PptError, PptStore
@@ -49,7 +50,7 @@ def list_items(request: Request, path: str):
 @router.post("/upload", status_code=201)
 async def upload(request: Request, path: str, name: str = "presentation.pptx"):
     try:
-        return _store(request).add_upload(path, name, await request.body())
+        return await run_in_threadpool(_store(request).add_upload, path, name, await request.body())
     except PptError as exc:
         return _error(exc)
 

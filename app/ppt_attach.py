@@ -16,7 +16,6 @@ import os
 import re
 import secrets
 import shutil
-from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path, PureWindowsPath
 from typing import Any
@@ -172,59 +171,63 @@ class PptStore:
             raise PptError("빈 파일이에요.")
         if len(data) > MAX_BYTES:
             raise PptError(f"파일이 너무 커요 ({MAX_BYTES // 1024 // 1024}MB까지). 크면 ‘링크만’으로 연결하세요.")
-        folder = self._files(page)
-        folder.mkdir(exist_ok=True)
-        stem, suffix = Path(clean).stem, Path(clean).suffix
-        target, n = folder / clean, 2
-        while target.exists():
-            target = folder / f"{stem} ({n}){suffix}"
-            n += 1
-        target.write_bytes(data)
-        pid = self._new_id(page)
-        rec = {"id": pid, "mode": "upload", "name": clean, "file": target.name, "size": len(data),
-               "mtime": int(target.stat().st_mtime), "sha256": hashlib.sha256(data).hexdigest(), "added": _now()}
-        self._save(page, rec)
-        return self.describe(page, rec)
+        with self.vault.content_lock():
+            folder = self._files(page)
+            folder.mkdir(exist_ok=True)
+            stem, suffix = Path(clean).stem, Path(clean).suffix
+            target, n = folder / clean, 2
+            while target.exists():
+                target = folder / f"{stem} ({n}){suffix}"
+                n += 1
+            target.write_bytes(data)
+            pid = self._new_id(page)
+            rec = {"id": pid, "mode": "upload", "name": clean, "file": target.name, "size": len(data),
+                   "mtime": int(target.stat().st_mtime), "sha256": hashlib.sha256(data).hexdigest(), "added": _now()}
+            self._save(page, rec)
+            return self.describe(page, rec)
 
     def add_link(self, page: str, raw: str) -> dict[str, Any]:
         text, path = check_link(raw)
         st = path.stat()
-        pid = self._new_id(page)
-        rec = {"id": pid, "mode": "link", "name": PureWindowsPath(text).name, "link": text, "size": st.st_size,
-               "mtime": int(st.st_mtime), "sha256": _hash_file(path), "added": _now()}
-        self._save(page, rec)
-        return self.describe(page, rec)
+        with self.vault.content_lock():
+            pid = self._new_id(page)
+            rec = {"id": pid, "mode": "link", "name": PureWindowsPath(text).name, "link": text, "size": st.st_size,
+                   "mtime": int(st.st_mtime), "sha256": _hash_file(path), "added": _now()}
+            self._save(page, rec)
+            return self.describe(page, rec)
 
     # -- refresh / remove
     def refresh(self, page: str, pid: str) -> dict[str, Any]:
         """Re-read the file's identity (size, mtime, sha256). A changed hash drops the cached previews."""
-        rec = self._load(page, pid)
-        path = self.target(page, rec)
-        if not path.is_file():
-            raise PptError("파일을 찾을 수 없어요. 경로나 연결을 확인하세요.", 404)
-        digest = _hash_file(path)
-        st = path.stat()
-        changed = digest != rec.get("sha256")
-        rec.update(sha256=digest, size=st.st_size, mtime=int(st.st_mtime))
-        if rec["mode"] == "link":
-            rec["name"] = path.name
-        self._save(page, rec)
-        return {**self.describe(page, rec), "refreshed": changed}
+        with self.vault.content_lock():
+            rec = self._load(page, pid)
+            path = self.target(page, rec)
+            if not path.is_file():
+                raise PptError("파일을 찾을 수 없어요. 경로나 연결을 확인하세요.", 404)
+            digest = _hash_file(path)
+            st = path.stat()
+            changed = digest != rec.get("sha256")
+            rec.update(sha256=digest, size=st.st_size, mtime=int(st.st_mtime))
+            if rec["mode"] == "link":
+                rec["name"] = path.name
+            self._save(page, rec)
+            return {**self.describe(page, rec), "refreshed": changed}
 
     def remove(self, page: str, pid: str) -> dict[str, Any]:
         """Sidecar (and the uploaded copy) go to vault/.trash. A linked file is never touched."""
-        rec = self._load(page, pid)
-        trash = self.vault.trash
-        trash.mkdir(exist_ok=True)
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        dest = trash / f"{stamp}_ppt-{pid}"
-        dest.mkdir(exist_ok=True)
-        shutil.move(str(self._sidecar(page, pid)), str(dest / f"ppt-{pid}.json"))
-        if rec["mode"] == "upload":
-            path = self.target(page, rec)
-            if path.is_file():
-                shutil.move(str(path), str(dest / path.name))
-        return {"trashed": dest.relative_to(self.vault.root).as_posix()}
+        with self.vault.content_lock():
+            rec = self._load(page, pid)
+            trash = self.vault.trash
+            trash.mkdir(exist_ok=True)
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            dest = trash / f"{stamp}_ppt-{pid}"
+            dest.mkdir(exist_ok=True)
+            shutil.move(str(self._sidecar(page, pid)), str(dest / f"ppt-{pid}.json"))
+            if rec["mode"] == "upload":
+                path = self.target(page, rec)
+                if path.is_file():
+                    shutil.move(str(path), str(dest / path.name))
+            return {"trashed": dest.relative_to(self.vault.root).as_posix()}
 
     # -- previews ------------------------------------------------------------------------------------------------
     def _cache(self, sha: str) -> Path:

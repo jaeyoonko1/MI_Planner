@@ -143,9 +143,10 @@ def sweep(conn: sqlite3.Connection, vault: Vault) -> int:
 # ---- attachments of an issue ------------------------------------------------------------------
 
 def save_file(conn: sqlite3.Connection, vault: Vault, task_id: int, name: str, data: bytes) -> str:
-    task = repo.get(conn, task_id)
-    rel = placement.existing_page(vault, task)
-    return vault.save_file(rel, name, data) if rel else vault.save_issue_file(task_id, name, data)
+    with vault.content_lock():
+        task = repo.get(conn, task_id)
+        rel = placement.existing_page(vault, task)
+        return vault.save_file(rel, name, data) if rel else vault.save_issue_file(task_id, name, data)
 
 
 def file_path(conn: sqlite3.Connection, vault: Vault, task_id: int, name: str):

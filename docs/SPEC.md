@@ -301,7 +301,7 @@ vault/
 - **확정(P2-05/06) API**:
   - `GET /api/settings` → `{settings}`, `PUT /api/settings/{key}` `{value}` (허용 키: `journal_auto_show` on/off 기본 on, `theme` system|light|dark 기본 system, `density` compact|normal|cozy 기본 normal, `memo_folds` JSON 객체 문자열 기본 `{}`(메모·노트 제목 접힘 상태, P2B-10), `mos_mapping` JSON 객체 문자열 기본 빈 문자열(상태 시스템 붙여넣기 열 매핑, P4-08; 형식이 틀리면 400). theme·density는 그 외 값이면 400). 정적 파일(비 `/api`)은 `Cache-Control: no-cache`로 서빙.
   - `GET /api/journal/{yyyy-mm}/auto` → `{month, enabled, days: {"YYYY-MM-DD": [{id,title,status,priority,due_date}]}}` (납기가 그날이고 done 아닌 할일, 읽기 전용·파일에 쓰지 않음).
-  - `POST /api/todos/from-line` `{date, line_index}` → 201 `{task, month, path, days}`. 체크박스 줄만, 할일 `planned_date`=그 날짜, 줄 끝에 ` → 할일 #id` 추가(이미 있으면 거부). (경로는 `/api/tasks`가 아니라 `/api/todos`)
+  - `POST /api/todos/from-line` `{date, line_index}` → 201 `{task, month, path, days}`. 체크박스 줄의 날짜를 할일의 `planned_date`에 기록하고 줄 끝에 ` → 할일 #id`를 붙인다. 이미 연결한 줄은 거부한다. 할일과 본문은 같은 저장 잠금 아래 처리하고 실패하면 양쪽 변경을 되돌린다.
   - `GET /api/dashboard/today` → `{date, month, journal, planned, due_soon(3일), overdue, evaluations, evaluations_stalled}` + (P2B-05) `planned_all`(오늘 계획, 완료 포함), `marked`(★·! 미완료), `requesters`, `tasks`(오늘 일지가 연결한 할일 `{id: task}`).
 - **밀린 단계 (P4-08)**: 오늘 화면 맨 위 패널. `evaluations`는 진행 중(`status='active'`) 평가에서 P4-06 규칙으로 경고(1)·심각(2)인 칸을 심각 먼저·오래 기다린 순으로 상위 8개(`cell_id, evaluation_id, evaluation_name, page_path, equipment, lot_no, wafer_no, stage_key, stage_label, wait_h, warn, warn_hours, at`), `evaluations_stalled`는 `{total, levels:{"1","2"}, limit}`. 행을 누르면 `#/page/<board 경로>?cell=<id>`로 이동해 현황판이 보기를 설비별로 바꾸고(저장 안 함) 그 칸을 선택·스크롤한다. `전체/심각만` 토글 칩, 1100px 이하는 상위 5개 + `나머지 N칸 보기`.
 - **일지 줄 ↔ 할일 동기화 (P2B-05, `app/journal_links.py`)**: 연결된 줄은 끝이 ` → 할일 #<id>`다. 오늘·주간·월간·할일 목록·상세 패널은 같은 ID를 읽는다.
@@ -811,7 +811,8 @@ POST   /api/recipe-snapshots/{id}/reparse   POST /api/recipe-sources/{id}/repars
 - **사외 반출 금지 (D-17)**: 회사 데이터(vault, DB, 레시피, DOI 이미지)는 집으로 가져오지 않는다. 집에서는 가짜 데이터로 개발, 실제 데이터 작업과 회사 전용 스킬은 회사에서.
 - 브라우저: **Chromium 계열**(Edge 우선, Chrome, 네이버 웨일) 최신 버전 (D-16).
 - 시작 5초 이내, 페이지 열기 300ms 이내, 현황판 5,000칸 렌더 1초 이내 `[가정]`.
-- 백업: 하루 1회 `data/` + `vault/`를 `backups/`에 zip, 30개 보관.
+- 백업 목표: 하루 1회 `data/` + `vault/`를 `backups/`에 ZIP으로 보관. 부서 배포 첫 후보는 [Windows 일일 백업과 복구](WINDOWS_RECOVERY.md)의 독립 실행 경로를 제공하고, 30개 자동 보관 정책은 보류한다.
+- Windows에서 첨부 저장 중 보관함 쓰기 잠금 대기 시간이 끝나면 API는 `503`, `Retry-After: 2`, 기존 `{"error":"…"}` 형식을 반환한다. 잠금을 얻지 못한 작업은 쓰기 전에 끝나므로 백업이나 선행 저장이 끝난 뒤 재시도할 수 있다.
 - 삭제는 휴지통(`vault/.trash/`) 경유.
 - 회사 이식: `install.bat`(아직 없음, 예정) 한 번 → `run.bat`. 패키지는 사내 프록시 경유 pip 설치(프록시 주소는 설정으로 입력), 막힌 패키지만 wheel 파일로.
 

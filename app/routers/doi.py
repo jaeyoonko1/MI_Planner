@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 
 from app.repositories import doi as repo
@@ -17,6 +18,11 @@ image_router = APIRouter(prefix="/api/doi-images")
 
 def doi_root(request: Request) -> Path:
     return Path(request.app.state.db_path).parent / "doi"
+
+
+def _write_image(request: Request, operation, conn: sqlite3.Connection, *args, **kwargs):
+    with request.app.state.vault.content_lock():
+        return operation(conn, doi_root(request), *args, **kwargs)
 
 
 @router.get("")
@@ -54,7 +60,10 @@ def restore_doi(doi_id: int, conn: sqlite3.Connection = Depends(get_conn)) -> di
 async def add_image(request: Request, doi_id: int, width: int = 0, height: int = 0, caption: str = "",
                     conn: sqlite3.Connection = Depends(get_conn)) -> dict:
     """Body = raw image bytes. width/height come from the browser (informational)."""
-    return repo.add_image(conn, doi_root(request), doi_id, await request.body(), width=width, height=height, caption=caption)
+    return await run_in_threadpool(
+        _write_image, request, repo.add_image, conn, doi_id, await request.body(),
+        width=width, height=height, caption=caption,
+    )
 
 
 @router.put("/{doi_id}/images/order")
@@ -69,7 +78,7 @@ def patch_image(doi_id: int, image_id: int, body: dict[str, Any] = Body(...), co
 
 @router.delete("/{doi_id}/images/{image_id}")
 def delete_image(request: Request, doi_id: int, image_id: int, conn: sqlite3.Connection = Depends(get_conn)) -> dict:
-    repo.delete_image(conn, doi_root(request), doi_id, image_id)
+    _write_image(request, repo.delete_image, conn, doi_id, image_id)
     return {"ok": True}
 
 
@@ -87,5 +96,5 @@ def image_thumb(request: Request, image_id: int, conn: sqlite3.Connection = Depe
 
 @image_router.put("/{image_id}/thumb")
 async def put_thumb(request: Request, image_id: int, conn: sqlite3.Connection = Depends(get_conn)) -> dict:
-    repo.set_thumb(conn, doi_root(request), image_id, await request.body())
+    await run_in_threadpool(_write_image, request, repo.set_thumb, conn, image_id, await request.body())
     return {"ok": True}

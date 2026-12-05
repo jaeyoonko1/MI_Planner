@@ -96,7 +96,8 @@ def apply(request: Request, token: str, body: dict[str, Any] = Body(...), conn: 
         raise DoiError("선택 형식이 올바르지 않아요.", 422)
     package = json.loads((stage / "package.json").read_text(encoding="utf-8"))
     try:
-        stats = pkg.apply_package(conn, doi_root(request), stage, package, decisions)
+        with request.app.state.vault.content_lock():
+            stats = pkg.apply_package(conn, doi_root(request), stage, package, decisions)
     except DoiError:
         raise
     except OSError as exc:

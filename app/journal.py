@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import calendar
 import re
+from contextlib import ExitStack
 from datetime import date
 
 from app.inline_format import strip_inline
@@ -126,7 +127,10 @@ LINK_MARK = "→ 할일 #"
 _ID_LINK = re.compile(r"→ 할일 #(\d+)\s*$")
 
 
-def promote_line(vault: Vault, day: str, line_index: int, create_task, find_existing=None) -> dict:
+def promote_line(
+    vault: Vault, day: str, line_index: int, create_task, find_existing=None, *,
+    rollback: ExitStack | None = None,
+) -> dict:
     """Turn a checkbox line of `day` into a task and leave a link on the line.
 
     `create_task(spec) -> task dict` and `find_existing(title, day) -> task | None` are injected
@@ -166,7 +170,7 @@ def promote_line(vault: Vault, day: str, line_index: int, create_task, find_exis
         })
     symbol = "x" if task["status"] == "done" else m.group(2)
     lines[line_index] = f"{m.group(1)}{symbol}{m.group(3)}{m.group(4).strip()} {LINK_MARK}{task['id']}"
-    vault.write(path, set_day(text, day, "\n".join(lines)))
+    vault.write(path, set_day(text, day, "\n".join(lines)), rollback=rollback)
     return {"task": task, "reused": reused, **get_month(vault, month)}
 
 

@@ -38,6 +38,7 @@ from app.routers import task_pages
 from app.routers import task_fields as task_fields_router
 from app.routers import tasks as tasks_router
 from app.vault import DEFAULT_VAULT_PATH, Vault, VaultError
+from app.vault_content import ContentLockBusy
 
 APP_VERSION = "0.1.0"
 BUILD_ID = build_info.read_build_id()  # read once at server start (V-034)
@@ -110,6 +111,10 @@ def create_app(
     @app.exception_handler(VaultError)
     async def on_vault_error(_, exc: VaultError) -> JSONResponse:
         return JSONResponse({"error": str(exc)}, status_code=exc.status)
+
+    @app.exception_handler(ContentLockBusy)
+    async def on_content_busy(_, exc: ContentLockBusy) -> JSONResponse:
+        return JSONResponse({"error": str(exc)}, status_code=503, headers={"Retry-After": "2"})
 
     @app.exception_handler(TemplateError)
     async def on_template_error(_, exc: TemplateError) -> JSONResponse:

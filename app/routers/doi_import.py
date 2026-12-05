@@ -159,39 +159,40 @@ def confirm(request: Request, token: str, body: dict[str, Any] = Body(...), conn
     created: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []
     seen: set[int] = set()
-    for entry in chosen:
-        index = entry.get("index") if isinstance(entry, dict) else None
-        if not isinstance(index, int) or index not in meta["slides"] or index in seen:
-            failed.append({"index": index, "message": "알 수 없는 슬라이드예요."})
-            continue
-        seen.add(index)
-        doi_id = None
-        try:
-            fields = {k: entry.get(k, "") for k in FIELDS if k in entry}
-            fields["tags"] = entry.get("tags", [])
-            fields["status"] = "draft"
-            keys = entry.get("images", [])
-            if not isinstance(keys, list) or not all(isinstance(k, str) and k in meta["images"] for k in keys):
-                raise DoiError("이미지 목록이 올바르지 않아요.", 422)
-            doi = repo.create(conn, fields, source_ref=source_ref(meta["filename"], index))
-            doi_id = doi["id"]
-            captions = entry.get("captions") if isinstance(entry.get("captions"), dict) else {}
-            images = []
-            for key in dict.fromkeys(keys):
-                info = meta["images"][key]
-                file = stage / f"{key}.{info['ext']}"
-                img = repo.add_image(conn, root, doi_id, file.read_bytes(), width=info["width"], height=info["height"],
-                                     caption=str(captions.get(key, ""))[:200])
-                images.append({"key": key, "id": img["id"]})
-            created.append({"index": index, "id": doi_id, "title": doi["title"], "images": images})
-        except DoiError as exc:
-            if doi_id is not None:
-                repo.trash(conn, doi_id)  # never leave a half-filled draft in the library
-            failed.append({"index": index, "message": str(exc)})
-        except OSError:
-            if doi_id is not None:
-                repo.trash(conn, doi_id)
-            failed.append({"index": index, "message": "이미지 파일을 저장하지 못했어요. data 폴더 쓰기 권한과 남은 용량을 확인해 주세요."})
+    with request.app.state.vault.content_lock():
+        for entry in chosen:
+            index = entry.get("index") if isinstance(entry, dict) else None
+            if not isinstance(index, int) or index not in meta["slides"] or index in seen:
+                failed.append({"index": index, "message": "알 수 없는 슬라이드예요."})
+                continue
+            seen.add(index)
+            doi_id = None
+            try:
+                fields = {k: entry.get(k, "") for k in FIELDS if k in entry}
+                fields["tags"] = entry.get("tags", [])
+                fields["status"] = "draft"
+                keys = entry.get("images", [])
+                if not isinstance(keys, list) or not all(isinstance(k, str) and k in meta["images"] for k in keys):
+                    raise DoiError("이미지 목록이 올바르지 않아요.", 422)
+                doi = repo.create(conn, fields, source_ref=source_ref(meta["filename"], index))
+                doi_id = doi["id"]
+                captions = entry.get("captions") if isinstance(entry.get("captions"), dict) else {}
+                images = []
+                for key in dict.fromkeys(keys):
+                    info = meta["images"][key]
+                    file = stage / f"{key}.{info['ext']}"
+                    img = repo.add_image(conn, root, doi_id, file.read_bytes(), width=info["width"], height=info["height"],
+                                         caption=str(captions.get(key, ""))[:200])
+                    images.append({"key": key, "id": img["id"]})
+                created.append({"index": index, "id": doi_id, "title": doi["title"], "images": images})
+            except DoiError as exc:
+                if doi_id is not None:
+                    repo.trash(conn, doi_id)  # never leave a half-filled draft in the library
+                failed.append({"index": index, "message": str(exc)})
+            except OSError:
+                if doi_id is not None:
+                    repo.trash(conn, doi_id)
+                failed.append({"index": index, "message": "이미지 파일을 저장하지 못했어요. data 폴더 쓰기 권한과 남은 용량을 확인해 주세요."})
     if not failed:
         shutil.rmtree(stage, ignore_errors=True)
     return {"created": created, "failed": failed}

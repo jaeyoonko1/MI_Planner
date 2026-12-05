@@ -1,6 +1,7 @@
 """File replacement shared by the app and the offline table writer."""
 from __future__ import annotations
 
+import errno
 import os
 import stat
 import threading
@@ -16,6 +17,10 @@ else:
 
 
 _held = threading.local()
+
+
+class ContentLockBusy(OSError):
+    """The operating system's wait for a competing content writer expired."""
 
 
 @contextmanager
@@ -44,7 +49,12 @@ def _os_lock(vault: Path) -> Iterator[None]:
     with (vault / ".content-write.lock").open("a+b") as lock:
         lock.seek(0)
         if os.name == "nt":
-            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            except OSError as exc:
+                if exc.errno in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                    raise ContentLockBusy("보관함 백업 또는 저장이 진행 중입니다. 잠시 후 다시 시도해 주세요.") from exc
+                raise
         else:
             fcntl.flock(lock, fcntl.LOCK_EX)
         try:

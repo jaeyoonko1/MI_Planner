@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 
 from app import issue_pages, journal_links, memo, placement
@@ -79,9 +80,11 @@ def preview(request: Request, body: dict[str, Any], conn=Depends(get_conn)) -> d
 def create_with_page(request: Request, body: dict[str, Any], conn=Depends(get_conn)) -> dict:
     """'할일 페이지 추가': the issue and its page in one step (all or nothing)."""
     data = {k: v for k, v in body.items() if k != "override" and v is not None}
-    res = placement.create_with_page(conn, _vault(request), data, _override(body))
-    task = res["task"]
-    return {**res, "task": {**task, "journal_days": journal_links.after_task_change(_vault(request), None, task)}}
+    vault = _vault(request)
+    with vault.content_lock():
+        res = placement.create_with_page(conn, vault, data, _override(body))
+        task = res["task"]
+        return {**res, "task": {**task, "journal_days": journal_links.after_task_change(vault, None, task)}}
 
 
 @router.post("/{task_id}/page")
@@ -107,7 +110,7 @@ def rules_overview(request: Request, body: dict[str, Any] | None = None, conn=De
 async def upload_issue_file(request: Request, task_id: int, name: str = "image.png", conn=Depends(get_conn)) -> dict:
     """Pasted/dropped image for an issue memo. Goes into the page's files/ when the issue has a page,
     else into the issue's own folder (moved along when the page is created). Returns the markdown ref."""
-    rel = memo.save_file(conn, _vault(request), task_id, name, await request.body())
+    rel = await run_in_threadpool(memo.save_file, conn, _vault(request), task_id, name, await request.body())
     return {"file": rel, "url": f"/api/todos/{task_id}/file?name={rel.rsplit('/', 1)[-1]}"}
 
 

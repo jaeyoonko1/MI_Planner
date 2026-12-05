@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Annotated, Literal, Optional
 
 from fastapi import APIRouter, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, model_validator
 
@@ -119,7 +120,7 @@ def write_note_layout(request: Request, path: str, body: NoteLayout) -> dict:
 @router.post("/files")
 async def upload_file(request: Request, path: str, name: str = "image.png") -> dict:
     """Raw-body image upload (pasted screenshots). Returns the page-relative file path."""
-    return {"file": _vault(request).save_file(path, name, await request.body())}
+    return {"file": await run_in_threadpool(_vault(request).save_file, path, name, await request.body())}
 
 
 @router.get("/file")

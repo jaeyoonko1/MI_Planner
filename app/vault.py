@@ -311,7 +311,8 @@ class Vault:
 
     def save_file(self, rel: str, name: str, data: bytes) -> str:
         """Store an image under <page>/files/ and return its page-relative path."""
-        return self._store(self._dir(rel) / "files", name, data)
+        with self.content_lock():
+            return self._store(self._dir(rel) / "files", name, data)
 
     def file_path(self, rel: str, name: str) -> Path:
         return self._image(self._dir(rel) / "files", name)
@@ -321,7 +322,8 @@ class Vault:
         return self.root / ISSUE_FILES / str(int(task_id))
 
     def save_issue_file(self, task_id: int, name: str, data: bytes) -> str:
-        return self._store(self._issue_dir(task_id), name, data)
+        with self.content_lock():
+            return self._store(self._issue_dir(task_id), name, data)
 
     def issue_file_path(self, task_id: int, name: str) -> Path:
         return self._image(self._issue_dir(task_id), name)

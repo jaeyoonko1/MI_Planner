@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack
 from hashlib import sha256
 from pathlib import Path
 from typing import Iterator, Literal
@@ -167,7 +167,7 @@ def create_todo(request: Request, body: TodoIn, conn=Depends(get_conn)) -> dict:
         else:
             before = (place.before.kind, place.before.id) if place.before else None
             task = structure_free.create_task(conn, data, place.parent_id, before, linked_pages=pages)
-    return {**task, "journal_days": journal_links.after_task_change(request.app.state.vault, None, task)}
+        return {**task, "journal_days": journal_links.after_task_change(vault, None, task)}
 
 
 class FromLine(BaseModel):
@@ -179,7 +179,8 @@ class FromLine(BaseModel):
 def promote_line(request: Request, body: FromLine, conn=Depends(get_conn)) -> dict:
     """Journal checkbox line -> task (planned_date = that day); the line keeps a link."""
     def make(spec: dict) -> dict:
-        return repo.create(conn, spec)
+        conn.execute("BEGIN IMMEDIATE")
+        return repo.insert(conn, spec)
 
     def existing(title: str, day: str) -> dict | None:
         key = title.casefold()
@@ -188,8 +189,12 @@ def promote_line(request: Request, body: FromLine, conn=Depends(get_conn)) -> di
                 return t
         return None
 
-    res = journal.promote_line(request.app.state.vault, body.date, body.line_index, make, existing)
-    res["tasks"] = journal_links.task_map(conn, list(res["days"].values()))
+    vault = request.app.state.vault
+    with vault.content_lock(), ExitStack() as rollback:
+        with conn:
+            res = journal.promote_line(vault, body.date, body.line_index, make, existing, rollback=rollback)
+            res["tasks"] = journal_links.task_map(conn, list(res["days"].values()))
+        rollback.pop_all()
     return res
 
 
@@ -213,7 +218,7 @@ def patch_todo(request: Request, task_id: int, body: TodoPatch, conn=Depends(get
     # fields_set lets clients clear a field by sending null explicitly
     data = body.model_dump(exclude_unset=True, exclude={"note_revision"})
     vault = request.app.state.vault
-    with vault.content_lock() if ("note" in data or "page_path" in data) else nullcontext(), ExitStack() as rollback:
+    with vault.content_lock(), ExitStack() as rollback:
         _require_page(vault, data.get("page_path"))  # under the lock: a tree deleted while this waited is not recorded as a page
         before = repo.get(conn, task_id)
         repo.validate_update(conn, task_id, data)  # a doomed request must not touch the page body
@@ -227,16 +232,18 @@ def patch_todo(request: Request, task_id: int, body: TodoPatch, conn=Depends(get
         rollback.pop_all()
         if "note" in data:
             task["note_revision"] = content_revision(task.get("note"))
-    # the linked journal line follows the task (title, check, mark, planned day)
-    return {**task, "journal_days": journal_links.after_task_change(request.app.state.vault, before, task)}
+        # the linked journal line follows the task (title, check, mark, planned day)
+        return {**task, "journal_days": journal_links.after_task_change(vault, before, task)}
 
 
 @router.delete("/{task_id}")
 def delete_todo(request: Request, task_id: int, conn=Depends(get_conn)) -> dict:
-    before = repo.get(conn, task_id)
-    repo.delete(conn, task_id)
-    try:  # leftover pre-page images go to .trash/ so a reused id never inherits them
-        request.app.state.vault.trash_issue_files(task_id)
-    except OSError:
-        pass
-    return {"ok": True, "journal_days": journal_links.after_task_change(request.app.state.vault, before, None)}
+    vault = request.app.state.vault
+    with vault.content_lock():
+        before = repo.get(conn, task_id)
+        repo.delete(conn, task_id)
+        try:  # leftover pre-page images go to .trash/ so a reused id never inherits them
+            vault.trash_issue_files(task_id)
+        except OSError:
+            pass
+        return {"ok": True, "journal_days": journal_links.after_task_change(vault, before, None)}
