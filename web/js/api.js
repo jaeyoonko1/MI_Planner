@@ -1,8 +1,9 @@
 // Thin fetch wrapper. Server errors arrive as {"error": "..."}.
-async function request(method, url, body, signal) {
+async function request(method, url, body, signal, cache) {
   const res = await fetch(url, {
     method,
     signal,
+    cache,
     headers: body ? { "Content-Type": "application/json" } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -21,6 +22,7 @@ async function rawUpload(method, url, blob) {
 const q = (path) => `?path=${encodeURIComponent(path)}`;
 
 export const api = {
+  connectorDiscovery: (signal) => request("GET", "/api/connectors/v1/discover", undefined, signal, "no-store"),
   skills: () => request("GET", "/api/skills").then((d) => d.skills),
   search: (q, filters) => request("GET", "/api/search?" + new URLSearchParams({ q, ...filters })),
   treeBlockers: () => request("GET", "/api/pages/tree-blockers").then((d) => d.blocked),

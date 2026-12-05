@@ -28,6 +28,7 @@ import { captureLauncherFocus, mountLauncher } from "./launcher.js";
 import { mayTakeFocus, saveLastView, startTarget, treeHas } from "./last-view.js";
 import { createRecentViews } from "./launcher-recent.js";
 import { mountAiRequest } from "./ai-request.js";
+import { mountConnectorHub } from "./connector-hub.js";
 import { installContextMenu } from "./contextmenu.js";
 import { toast } from "./toast.js";
 import { pageHash as toHash, setWikiPages } from "./wikilinks.js";
@@ -605,6 +606,7 @@ document.addEventListener("keydown", (e) => {
 initShell();
 installContextMenu();
 mountAiRequest();
+mountConnectorHub();
 const openLauncher = mountLauncher({
   loadRecent: async () => recentViews.list(recentViews.needsTree ? await api.tree().catch(() => undefined) : undefined),
 });

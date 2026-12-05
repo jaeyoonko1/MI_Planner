@@ -1,0 +1,12 @@
+.connector-info { margin: 0 0 12px; color: var(--dim); }
+.connector-list, .connector-capabilities { list-style: none; padding: 0; margin: 0; }
+.connector-list { display: grid; gap: 10px; }
+.connector-entry { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.connector-entry-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.connector-entry-head h3 { margin: 0; margin-inline-end: auto; font-size: 1em; }
+.connector-source, .connector-status { color: var(--dim); font-size: var(--fs-min); }
+.connector-status { border: 1px solid var(--line); border-radius: 10px; padding: 1px 7px; }
+.connector-status[data-access="available"] { color: var(--green); }
+.connector-status[data-access="denied"] { color: var(--red); }
+.connector-capabilities { margin-top: 8px; }
+.connector-capabilities li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; }

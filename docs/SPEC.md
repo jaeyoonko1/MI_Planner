@@ -734,8 +734,12 @@ RCP 플래그(P6-01): `rcp_enabled`(`off`|`on`, 기본 off), `rcp_write_enabled`
 5. 색은 부차적 — 정보 구조·입력 흐름(키보드)·한눈에 보기가 우선.
 
 ## 7. API 초안
+
+커넥터 탐색의 응답 계약과 후속 검증은 [커넥터 목록과 검증 범위](CONNECTOR-HUB.md)를 따른다.
+
 ```
 GET    /api/health
+GET    /api/connectors/v1/discover   # 버전·모드·커넥터별 출처 / 설정 여부 / 지원 기능 접근 상태
 # 페이지 (vault)
 GET    /api/pages/tree
 GET    /api/pages?path=          PUT /api/pages?path=      # 내용 읽기/저장

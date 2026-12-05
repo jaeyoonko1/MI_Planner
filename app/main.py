@@ -19,6 +19,7 @@ from app.repositories.plans import PlanError
 from app.repositories.recipes import RecipeError
 from app.repositories.tasks import TaskError
 from app.routers import dashboard as dashboard_router
+from app.routers import connectors as connectors_router
 from app.routers import eval_templates, evaluations
 from app.routers import doi as doi_router
 from app.routers import doi_import as doi_import_router
@@ -81,6 +82,7 @@ def create_app(
     app.include_router(structure_router.router)
     app.include_router(settings_router.router)
     app.include_router(skills_router.router)
+    app.include_router(connectors_router.router)
     app.include_router(dashboard_router.router)
     app.include_router(eval_templates.router)
     app.include_router(search_router.router)
