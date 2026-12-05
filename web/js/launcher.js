@@ -21,18 +21,23 @@ function action(label, className, handler) {
   return button;
 }
 
-async function request(path = "", { ticket, signal, body } = {}) {
+async function request(path = "", { ticket, version, signal, body } = {}) {
   const headers = { "X-MI-Launcher": "1" };
   const options = { headers, mode: "same-origin", cache: "no-store", redirect: "error", signal };
   if (path) {
     headers["Content-Type"] = "application/json";
     if (ticket) headers["X-MI-Launch-Ticket"] = ticket;
+    if (version) headers["X-MI-Launcher-Version"] = version;
     options.method = "POST";
     options.body = body ? JSON.stringify(body) : "{}";
   }
   const response = await fetch("/api/launcher" + path, options);
   const data = await response.json().catch(() => null);
-  if (!response.ok || !data) throw new Error(data?.error || "바로가기 요청을 처리하지 못했어요.");
+  if (!response.ok || !data) {
+    const error = new Error(data?.error || "바로가기 요청을 처리하지 못했어요.");
+    error.code = data?.code;
+    throw error;
+  }
   return data;
 }
 
@@ -534,6 +539,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
         || !event.isTrusted || !navigator.userActivation.isActive) return;
     const fromDialog = dialog.open;
     const originalSession = session;
+    const version = listVersion;
     const sameDialog = () => fromDialog && dialog.open && session === originalSession;
     const revision = viewRevision;
     const controller = item.kind === "link" ? new AbortController() : undefined;
@@ -576,8 +582,8 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
       }
       if (fromDialog) announce("Windows에 실행을 요청하는 중…");
       const path = (item.kind === "file" ? "/files/" : "/apps/") + encodeURIComponent(item.id);
-      const { ticket } = await request(path + "/ticket");
-      const opened = await request(path + "/open", { ticket });
+      const { ticket } = await request(path + "/ticket", { version });
+      const opened = await request(path + "/open", { ticket, version });
       if (sameDialog()) dialog.close();
       else if (!fromDialog && event.detail > 0 && dock.contains(document.activeElement)
           && !dock.contains(originFocus?.target)) restore(originFocus, top);
@@ -585,6 +591,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
         : opened.activated === "flashed" ? "이미 열려 있어요. 작업 표시줄에서 확인해 주세요." : "Windows에 실행을 요청했어요."));
     } catch (error) {
       if (item.kind === "link" && (controller.signal.aborted || !sameLinkSelection())) return;
+      if (item.kind !== "link" && error.code === "stale") await loadCatalog();
       const text = item.kind === "link" ? "현재 링크 등록을 확인하지 못했어요. 다시 시도해 주세요."
         : error instanceof TypeError ? "실행 요청에 연결하지 못했어요." : error.message;
       if (sameDialog()) announce(text, true);
@@ -631,7 +638,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
 
   function setFormKind(kind) {
     form.dataset.kind = kind;
-    byId("f-exe-hint").textContent = kind === "file" ? "허용한 확장자의 파일 · 전체 경로" : "Program Files 아래 .exe";
+    byId("f-exe-hint").textContent = kind === "file" ? "허용한 확장자의 파일 · 전체 경로" : "로컬 고정 드라이브의 .exe 전체 경로";
     for (const button of byId("kinds").children) button.setAttribute("aria-pressed", String(button.dataset.kind === kind));
     formState.kind = kind;
   }

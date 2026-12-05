@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import launcher_windows
+from app import launcher_store, launcher_windows
 from app.main import create_app
 
 ORIGIN = "http://127.0.0.1:9876"
@@ -43,10 +43,11 @@ def api(tmp_path):
 
 
 def launch(client, kind, key):
-    ticket = client.post(f"{ROOT}/{kind}/{key}/ticket", headers=WRITE, content="{}")
+    headers = {**WRITE, "x-mi-launcher-version": launcher_store.version(client.app.state.launcher_config)}
+    ticket = client.post(f"{ROOT}/{kind}/{key}/ticket", headers=headers, content="{}")
     assert ticket.status_code == 200
     return client.post(f"{ROOT}/{kind}/{key}/open", content="{}",
-                       headers={**WRITE, "x-mi-launch-ticket": ticket.json()["ticket"]})
+                       headers={**headers, "x-mi-launch-ticket": ticket.json()["ticket"]})
 
 
 def test_an_open_program_is_brought_forward_and_not_started_again(api):

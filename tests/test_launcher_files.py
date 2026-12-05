@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import launcher_lnk
+from app import launcher_lnk, launcher_store
 from app.launcher import BLOCKED_EXTENSIONS, catalog_from_config, file_syntax, file_target, normalize_extension
 from app.main import create_app
 
@@ -288,30 +288,30 @@ def test_existing_app_and_link_registration_still_work(fixture):
 
 # ---- opening -----------------------------------------------------------------------------------------------
 
-def program_headers():
-    return {**WRITE}
+def program_headers(client):
+    return {**WRITE, "x-mi-launcher-version": launcher_store.version(client.app.state.launcher_config)}
 
 
 def ticket_and_open(client, key, path_kind="files"):
-    ticket = client.post(f"{ROOT}/{path_kind}/{key}/ticket", headers=program_headers(), content="{}")
+    ticket = client.post(f"{ROOT}/{path_kind}/{key}/ticket", headers=program_headers(client), content="{}")
     if ticket.status_code != 200:
         return ticket, None
     opened = client.post(f"{ROOT}/{path_kind}/{key}/open", content="{}",
-                         headers={**program_headers(), "x-mi-launch-ticket": ticket.json()["ticket"]})
+                         headers={**program_headers(client), "x-mi-launch-ticket": ticket.json()["ticket"]})
     return ticket, opened
 
 
 def test_open_hands_the_file_to_windows_and_only_through_a_ticket(fixture):
     client, _, app = fixture
     key = add_file(client, allow_extension=".dcurl", enable_files=True).json()["id"]
-    bare = client.post(f"{ROOT}/files/{key}/open", content="{}", headers=program_headers())
+    bare = client.post(f"{ROOT}/files/{key}/open", content="{}", headers=program_headers(client))
     assert bare.status_code == 403 and app.state.opened == []
     _, opened = ticket_and_open(client, key)
     assert opened.status_code == 200 and app.state.opened == [Path(DOC)]
     assert DOC not in opened.text
-    again = client.post(f"{ROOT}/files/{key}/ticket", headers=program_headers(), content="{}")
+    again = client.post(f"{ROOT}/files/{key}/ticket", headers=program_headers(client), content="{}")
     reuse = client.post(f"{ROOT}/files/{key}/open", content="{}",
-                        headers={**program_headers(), "x-mi-launch-ticket": again.json()["ticket"]})
+                        headers={**program_headers(client), "x-mi-launch-ticket": again.json()["ticket"]})
     assert reuse.status_code == 429 and len(app.state.opened) == 1  # the re-launch delay
 
 
@@ -328,9 +328,9 @@ def test_file_is_checked_again_right_before_opening(fixture):
             return real(raw) if len(calls) <= passes else None
 
         app.state.launcher_file_target = flaky
-        ticket = client.post(f"{ROOT}/files/{key}/ticket", headers=program_headers(), content="{}")
+        ticket = client.post(f"{ROOT}/files/{key}/ticket", headers=program_headers(client), content="{}")
         opened = client.post(f"{ROOT}/files/{key}/open", content="{}",
-                             headers={**program_headers(), "x-mi-launch-ticket": ticket.json()["ticket"]})
+                             headers={**program_headers(client), "x-mi-launch-ticket": ticket.json()["ticket"]})
         assert opened.status_code == 409 and app.state.opened == [] and DOC not in opened.text
         assert "open" not in app.state.events
         time.sleep(0.05)
@@ -380,10 +380,10 @@ def test_a_held_file_cannot_be_renamed_deleted_or_have_its_folder_swapped(tmp_pa
 def test_file_replaced_by_something_else_between_ticket_and_open_is_not_opened(fixture):
     client, _, app = fixture
     key = add_file(client, allow_extension=".dcurl", enable_files=True).json()["id"]
-    ticket = client.post(f"{ROOT}/files/{key}/ticket", headers=program_headers(), content="{}")
+    ticket = client.post(f"{ROOT}/files/{key}/ticket", headers=program_headers(client), content="{}")
     app.state.launcher_file_target = lambda raw: None  # junction swapped in, file deleted, drive removed...
     opened = client.post(f"{ROOT}/files/{key}/open", content="{}",
-                         headers={**program_headers(), "x-mi-launch-ticket": ticket.json()["ticket"]})
+                         headers={**program_headers(client), "x-mi-launch-ticket": ticket.json()["ticket"]})
     assert opened.status_code == 409 and app.state.opened == []
 
 
@@ -415,7 +415,7 @@ def test_kinds_do_not_cross_over(fixture):
 def test_file_endpoints_keep_the_write_guards(fixture, header, value):
     client, _, app = fixture
     key = add_file(client, allow_extension=".dcurl", enable_files=True).json()["id"]
-    headers = {**program_headers(), header: value}
+    headers = {**program_headers(client), header: value}
     assert client.post(f"{ROOT}/files/{key}/ticket", headers=headers, content="{}").status_code == 403
     assert client.post(f"{ROOT}/resolve-lnk", headers=headers, content=json.dumps({"lnk": b64(lnk(EXE))})).status_code == 403
     assert client.post(f"{ROOT}/browse", headers=headers, content="{}").status_code == 403

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ctypes
+import hashlib
 import ipaddress
 import os
 import re
@@ -12,6 +13,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from threading import Lock
+from typing import BinaryIO
 from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
 from app.config import ConfigError, load_config
@@ -31,6 +33,7 @@ BLOCKED_EXTENSIONS = frozenset({
 })
 EXTENSION = re.compile(r"\.[a-z0-9][a-z0-9_+-]{0,15}", re.ASCII)
 MAX_ENTRIES = 500
+PORTABLE_ID = re.compile(r"[0-9a-f]{64}:[0-9a-f]{64}", re.ASCII)
 TICKET_LIFETIME = 15.0
 RELAUNCH_DELAY = 2.0
 
@@ -44,6 +47,7 @@ class Entry:
     target: str
     shortcut_icon: dict | None = None
     manual_icon: dict | None = None
+    portable_id: str | None = None
 
     def public(self, *, ready: bool = True) -> dict:
         result = {"id": self.id, "label": self.label, "kind": self.kind,
@@ -112,15 +116,8 @@ def _link(raw: object, allowed: set[tuple[str, str, int]], allow_http: bool) -> 
 
 
 def _exe_syntax(raw: object) -> PureWindowsPath | None:
-    if not isinstance(raw, str) or len(raw) > 1024 or not re.match(r"^[A-Za-z]:[\\/]", raw):
-        return None
-    if any(not ch.isprintable() or ch in '*?"<>|%' for ch in raw):
-        return None
-    components = re.split(r"[\\/]", raw[3:])
-    if any(not part or part[-1] in " ." or ":" in part for part in components):
-        return None
-    path = PureWindowsPath(raw)
-    if (path.suffix.lower() != ".exe" or path.stem.lower() in EXECUTION_HOSTS
+    path = _plain_syntax(raw)
+    if (not path or path.suffix.lower() != ".exe" or path.stem.lower() in EXECUTION_HOSTS
             or re.fullmatch(r"pythonw?[0-9.]+", path.stem, re.IGNORECASE)):
         return None
     return path
@@ -209,10 +206,7 @@ def lnk_source(raw: str) -> Path | None:
         return None
 
 
-def hold_file(target: Path):
-    """Keep a handle on the file (sharing read and write, never delete) so it cannot be renamed, deleted or have a
-    folder above it replaced by a junction until the returned closer runs. Closes the gap between the last check and
-    the moment Windows opens the file. None when the file cannot be held."""
+def _hold_file_handle(target: Path, share: int) -> int | None:
     if os.name != "nt":
         return None
     from ctypes import wintypes
@@ -221,11 +215,33 @@ def hold_file(target: Path):
                                      wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
     kernel32.CreateFileW.restype = wintypes.HANDLE
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-    # GENERIC_READ (attribute-only access would skip sharing checks), share read|write, OPEN_EXISTING, OPEN_REPARSE_POINT
-    handle = kernel32.CreateFileW(str(target), 0x80000000, 0x3, None, 3, 0x200000, None)
-    if handle in (None, wintypes.HANDLE(-1).value):
+    # GENERIC_READ, OPEN_EXISTING, OPEN_REPARSE_POINT
+    handle = kernel32.CreateFileW(str(target), 0x80000000, share, None, 3, 0x200000, None)
+    return None if handle in (None, wintypes.HANDLE(-1).value) else handle
+
+
+def hold_file(target: Path):
+    """Allow document reads and writes while preventing deletion and renames until released."""
+    handle = _hold_file_handle(target, 0x3)
+    return (lambda: ctypes.windll.kernel32.CloseHandle(handle)) if handle is not None else None
+
+
+def hold_executable(target: Path) -> BinaryIO | None:
+    """Deny writes and deletion while validating and starting the exact executable behind this handle."""
+    handle = _hold_file_handle(target, 0x1)
+    if handle is None:
         return None
-    return lambda: kernel32.CloseHandle(handle)
+    import msvcrt
+    try:
+        fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+    except OSError:
+        ctypes.windll.kernel32.CloseHandle(handle)
+        return None
+    try:
+        return os.fdopen(fd, "rb")
+    except OSError:
+        os.close(fd)
+        return None
 
 
 def open_file(target: Path) -> None:
@@ -300,12 +316,19 @@ def catalog_from_config(config: dict) -> Catalog:
         if not target:
             invalid += 1
             continue
+        stored_id = item.get("portable_id")
+        if kind == "app" and "portable_id" in item and (
+            not isinstance(stored_id, str) or not PORTABLE_ID.fullmatch(stored_id)
+        ):
+            invalid += 1
+            continue
         if key in entries or key in duplicates:
             invalid += 1 + int(key in entries)
             entries.pop(key, None)
             duplicates.add(key)
             continue
-        entries[key] = Entry(key, label, kind, tuple(aliases), target, item.get("shortcut_icon"), item.get("manual_icon"))
+        entries[key] = Entry(key, label, kind, tuple(aliases), target, item.get("shortcut_icon"),
+                             item.get("manual_icon"), stored_id if kind == "app" else None)
     return Catalog(entries, section.get("apps_enabled") is True, invalid,
                    section.get("files_enabled") is True, frozenset(extensions), section.get("reuse_link_tabs") is True,
                    section.get("focus_file_windows") is True)
@@ -339,36 +362,68 @@ def windows_target(raw: str) -> Path | None:
     return None
 
 
+def _file_stamp(target: Path, info: os.stat_result) -> str | None:
+    if not stat.S_ISREG(info.st_mode) or not info.st_ino or info.st_nlink != 1:
+        return None
+    fields = (os.path.normcase(target), info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+    return hashlib.sha256(repr(fields).encode("utf-8")).hexdigest()
+
+
+def portable_target(raw: str, expected_id: str = "") -> Path | None:
+    path = _exe_syntax(raw)
+    target = _local_file(path) if path else None
+    if target is None:
+        return None
+    try:
+        stamp = _file_stamp(target, target.stat())
+        if stamp and (not expected_id or expected_id.startswith(stamp + ":")):
+            return target
+    except OSError:
+        pass
+    return None
+
+
+def portable_identity(target: Path, handle: BinaryIO) -> str | None:
+    """Check the locked handle still names the selected file before reading its contents."""
+    try:
+        stamp = _file_stamp(target, os.fstat(handle.fileno()))
+        if stamp and stamp == _file_stamp(target, target.stat()):
+            return stamp + ":" + hashlib.file_digest(handle, "sha256").hexdigest()
+    except OSError:
+        pass
+    return None
+
+
 def spawn_program(target: Path) -> None:
     environment = {key: os.environ[key] for key in (
         "SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "USERPROFILE", "LOCALAPPDATA",
         "APPDATA", "PROGRAMDATA", "TEMP", "TMP",
     ) if key in os.environ}
     environment["PATH"] = str(Path(os.environ["SYSTEMROOT"]) / "System32")
-    subprocess.Popen([str(target)], shell=False, cwd=target.parent, env=environment)
+    subprocess.Popen([str(target)], executable=str(target), shell=False, cwd=target.parent, env=environment)
 
 
 class LaunchTickets:
     def __init__(self) -> None:
         self._lock = Lock()
-        self._pending: dict[str, tuple[Entry, float]] = {}
+        self._pending: dict[str, tuple[Entry, str, float]] = {}
         self._recent: dict[str, float] = {}
 
-    def issue(self, entry: Entry) -> str | None:
+    def issue(self, entry: Entry, version: str) -> str | None:
         with self._lock:
             now = time.monotonic()
-            self._pending = {token: item for token, item in self._pending.items() if item[1] > now}
+            self._pending = {token: item for token, item in self._pending.items() if item[2] > now}
             if len(self._pending) >= 64:
                 return None
             token = secrets.token_urlsafe(32)
-            self._pending[token] = (entry, now + TICKET_LIFETIME)
+            self._pending[token] = (entry, version, now + TICKET_LIFETIME)
             return token
 
-    def consume(self, token: str, entry: Entry) -> int:
+    def consume(self, token: str, entry: Entry, version: str) -> int:
         with self._lock:
             now = time.monotonic()
             pending = self._pending.pop(token, None)
-            if not pending or pending[0] != entry or pending[1] <= now:
+            if not pending or pending[:2] != (entry, version) or pending[2] <= now:
                 return 403
             self._recent = {key: until for key, until in self._recent.items() if until > now}
             if entry.id in self._recent:

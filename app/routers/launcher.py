@@ -22,11 +22,14 @@ from app.launcher import (
     LaunchTickets,
     file_syntax,
     file_target,
+    hold_executable,
     hold_file,
     icon_resource,
     lnk_source,
     normalize_extension,
     open_file,
+    portable_identity,
+    portable_target,
     read_catalog,
     spawn_program,
     windows_target,
@@ -73,18 +76,31 @@ def _target(request: Request, raw: str) -> Path | None:
     return getattr(request.app.state, "launcher_target", windows_target)(raw)
 
 
+def _app_target(request: Request, entry: Entry) -> Path | None:
+    if entry.portable_id:
+        return portable_target(entry.target, entry.portable_id)
+    return _target(request, entry.target)
+
+
 def _file_target(request: Request, raw: str) -> Path | None:
     return getattr(request.app.state, "launcher_file_target", file_target)(raw)
 
 
-def _authorize_program(request: Request, program_id: str, kind: str = "app") -> tuple[Entry, Path] | JSONResponse:
-    catalog = _catalog(request)
+def _stale_launch() -> JSONResponse:
+    return JSONResponse({"error": "바로가기 등록이 바뀌었어요. 현재 목록에서 다시 선택해 주세요.", "code": "stale"},
+                        status_code=409, headers=HEADERS)
+
+
+def _authorize_program(request: Request, program_id: str, kind: str, version: str) -> tuple[Entry, Path] | JSONResponse:
+    catalog, current_version = store.snapshot(_config_path(request))
+    if current_version != version:
+        return _stale_launch()
     if not (catalog.files_enabled if kind == "file" else catalog.apps_enabled):
         return _error("이 PC에서 파일 열기가 꺼져 있어요." if kind == "file" else "이 PC에서 프로그램 실행이 꺼져 있어요.", 403)
     entry = catalog.entries.get(program_id)
     if entry is None or entry.kind != kind:
         return _error("등록된 파일을 찾을 수 없어요." if kind == "file" else "등록된 프로그램을 찾을 수 없어요.", 404)
-    target = _file_target(request, entry.target) if kind == "file" else _target(request, entry.target)
+    target = _file_target(request, entry.target) if kind == "file" else _app_target(request, entry)
     if target is None:
         return _error("파일을 열 수 없어요. 파일이 있는지, 등록 설정이 그대로인지 확인해 주세요." if kind == "file"
                       else "프로그램을 열 수 없어요. 이 PC의 설치 상태와 등록 설정을 확인해 주세요.", 409)
@@ -111,7 +127,7 @@ def catalog(request: Request) -> JSONResponse:
     items = [
         entry.public(ready=entry.kind == "link" or (
             config.files_enabled and _file_target(request, entry.target) is not None if entry.kind == "file"
-            else config.apps_enabled and _target(request, entry.target) is not None
+            else config.apps_enabled and _app_target(request, entry) is not None
         )) for entry in config.entries.values()
     ]
     body = {"items": items, "invalid": config.invalid, "version": version}
@@ -123,12 +139,15 @@ def catalog(request: Request) -> JSONResponse:
 async def _ticket(request: Request, program_id: str, kind: str) -> JSONResponse:
     if not await _program_request(request):
         return _error("프로그램 실행 요청이 허용되지 않아요.", 403)
-    result = await run_in_threadpool(_authorize_program, request, program_id, kind)
+    version = _version(request)
+    if version is None:
+        return _stale_launch()
+    result = await run_in_threadpool(_authorize_program, request, program_id, kind, version)
     if isinstance(result, JSONResponse):
         return result
     entry, _ = result
     tickets: LaunchTickets = request.app.state.launcher_tickets
-    token = tickets.issue(entry)
+    token = tickets.issue(entry, version)
     if token is None:
         return _error("잠시 후 다시 시도해 주세요.", 429)
     return JSONResponse({"ticket": token}, headers=HEADERS)
@@ -144,48 +163,78 @@ async def file_ticket(request: Request, program_id: str) -> JSONResponse:
     return await _ticket(request, program_id, "file")
 
 
-def _launch(request: Request, program_id: str, token: str, kind: str = "app") -> JSONResponse:
-    result = _authorize_program(request, program_id, kind)
+def _launch(request: Request, program_id: str, token: str, kind: str, version: str) -> JSONResponse:
+    result = _authorize_program(request, program_id, kind, version)
     if isinstance(result, JSONResponse):
         return result
     entry, target = result
     tickets: LaunchTickets = request.app.state.launcher_tickets
-    status = tickets.consume(token, entry)
+    status = tickets.consume(token, entry, version)
     if status != 200:
         message = "잠시 후 다시 시도해 주세요." if status == 429 else "실행 요청이 만료됐어요. 다시 선택해 주세요."
         return _error(message, status)
     if kind == "file":
-        return _open_registered_file(request, program_id, entry, result[1])
-    activated = _existing_window(request, entry, target, kind)
-    if activated:  # already open: show it instead of starting a second copy
-        return JSONResponse({"accepted": True, "activated": activated}, headers=HEADERS)
+        return _open_registered_file(request, entry, target, version)
+    locked = None
+    if entry.portable_id:
+        locked = hold_executable(target)
+        if locked is None:
+            return _error("프로그램 파일을 확인할 수 없어요. 다른 프로그램에서 파일을 사용 중인지 확인해 주세요.", 409)
     try:
-        getattr(request.app.state, "launcher_spawn", spawn_program)(target)
-    except (OSError, ValueError, KeyError):
-        return _error("Windows에 실행을 요청하지 못했어요. 설치 상태와 권한을 확인해 주세요.", 409)
-    return JSONResponse({"accepted": True}, headers=HEADERS)
+        if locked is not None and (
+            _app_target(request, entry) != target or portable_identity(target, locked) != entry.portable_id
+        ):
+            return _error("프로그램 파일이나 등록이 바뀌었어요. 다시 선택해 주세요.", 409)
+        again = _recheck_launch(request, entry, target, version)
+        if again is not None:
+            return again
+        activated = _existing_window(request, entry, target, kind)
+        if activated:  # already open: show it instead of starting a second copy
+            return JSONResponse({"accepted": True, "activated": activated}, headers=HEADERS)
+        again = _recheck_launch(request, entry, target, version)
+        if again is not None:
+            return again
+        try:
+            getattr(request.app.state, "launcher_spawn", spawn_program)(target)
+        except (OSError, ValueError, KeyError):
+            return _error("Windows에 실행을 요청하지 못했어요. 설치 상태와 권한을 확인해 주세요.", 409)
+        return JSONResponse({"accepted": True}, headers=HEADERS)
+    finally:
+        if locked is not None:
+            locked.close()
 
 
 HOLD_SECONDS = 3.0
 
 
-def _open_registered_file(request: Request, program_id: str, entry: Entry, target: Path) -> JSONResponse:
-    """The file may have changed since the ticket was issued. Check again, hold the file so it cannot be swapped,
-    check once more with it held, and only then hand it to Windows."""
-    again = _authorize_program(request, program_id, "file")
+def _recheck_launch(request: Request, entry: Entry, target: Path, version: str) -> JSONResponse | None:
+    again = _authorize_program(request, entry.id, entry.kind, version)
     if isinstance(again, JSONResponse):
         return again
     if again != (entry, target):
-        return _error("파일 등록이 바뀌었어요. 다시 선택해 주세요.", 409)
+        return _error("실행 대상이 바뀌었어요. 다시 선택해 주세요.", 409)
+    return None
+
+
+def _open_registered_file(request: Request, entry: Entry, target: Path, version: str) -> JSONResponse:
+    """The file may have changed since the ticket was issued. Check again, hold the file so it cannot be swapped,
+    check once more with it held, and only then hand it to Windows."""
+    again = _recheck_launch(request, entry, target, version)
+    if again is not None:
+        return again
     closer = getattr(request.app.state, "launcher_hold_file", hold_file)(target)
     if closer is None:
         return _error("파일을 열 수 없어요. 파일이 있는지, 다른 프로그램이 막고 있지 않은지 확인해 주세요.", 409)
     try:
-        if _file_target(request, entry.target) != target:
-            return _error("파일이 바뀌었어요. 다시 선택해 주세요.", 409)
+        again = _recheck_launch(request, entry, target, version)
+        if again is not None:
+            return again
         activated = _existing_window(request, entry, target, "file")
         if activated:
             return JSONResponse({"accepted": True, "activated": activated}, headers=HEADERS)
+        again = _recheck_launch(request, entry, target, version)
+        if again is not None:
+            return again
         try:
             getattr(request.app.state, "launcher_open_file", open_file)(target)
         except (OSError, ValueError, KeyError):
@@ -223,7 +272,7 @@ def _running(request: Request) -> list[str]:
     ids = []
     for entry in config.entries.values():
         if entry.kind == "app" and config.apps_enabled:
-            target = _target(request, entry.target)
+            target = _app_target(request, entry)
             if target and launcher_windows.matching(snapshot, target):
                 ids.append(entry.id)
         elif entry.kind == "file" and config.files_enabled and config.focus_file_windows:
@@ -251,7 +300,10 @@ async def _open(request: Request, program_id: str, kind: str) -> JSONResponse:
     tokens = request.headers.getlist("x-mi-launch-ticket")
     if len(tokens) != 1 or not TICKET.fullmatch(tokens[0]):
         return _error("실행 요청이 만료됐어요. 다시 선택해 주세요.", 403)
-    return await run_in_threadpool(_launch, request, program_id, tokens[0], kind)
+    version = _version(request)
+    if version is None:
+        return _stale_launch()
+    return await run_in_threadpool(_launch, request, program_id, tokens[0], kind, version)
 
 
 @router.post("/apps/{program_id}/open")
@@ -301,7 +353,18 @@ def _version(request: Request) -> str | None:
 
 
 def _exe_check(request: Request):
-    return lambda raw: _target(request, raw)
+    def check(raw: str) -> tuple[Path, str | None] | None:
+        installed = _target(request, raw)
+        if installed is not None:
+            return installed, None
+        target = portable_target(raw)
+        locked = hold_executable(target) if target else None
+        if locked is None:
+            return None
+        with locked:
+            identity = portable_identity(target, locked) if portable_target(raw) == target else None
+            return (target, identity) if identity else None
+    return check
 
 
 def _file_check(request: Request):
@@ -366,7 +429,7 @@ def _entry_image(request, catalog, entry, *, refresh=False):
     if entry.kind == "app":
         if not catalog.apps_enabled:
             return None
-        target = _target(request, entry.target)
+        target = _app_target(request, entry)
     if entry.kind == "link" and not entry.manual_icon:
         return None
     resource = entry.manual_icon or entry.shortcut_icon
@@ -451,8 +514,8 @@ async def entry_icon(request: Request, entry_id: str) -> Response:
 def _classify(request: Request, raw: str) -> dict | JSONResponse:
     """The same server-side checks a typed path gets; says which kind of entry the path would become."""
     if raw.lower().endswith(".exe"):
-        if _target(request, raw) is None:
-            return _error("이 위치의 프로그램은 등록할 수 없어요. Program Files 아래의 .exe를 고르세요.", 422)
+        if _target(request, raw) is None and portable_target(raw) is None:
+            return _error("이 프로그램은 등록할 수 없어요. 로컬 고정 드라이브에 있는 .exe 파일 하나를 선택해 주세요.", 422)
         return {"kind": "app", "path": raw}
     parsed = file_syntax(raw)
     if not parsed:

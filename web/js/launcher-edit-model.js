@@ -19,7 +19,7 @@ export function formProblem({ mode, kind, label, aliases, url, exe }) {
     return "https로 시작하는 주소를 입력해 주세요.";
   }
   if (kind === "app" && (mode === "add" || exe.trim()) && !/^[A-Za-z]:[\\/].*\.exe$/i.test(unquote(exe))) {
-    return "설치된 프로그램의 전체 경로(.exe)를 입력해 주세요.";
+    return "프로그램의 전체 경로(.exe)를 입력해 주세요.";
   }
   if (kind === "file" && (mode === "add" || exe.trim()) && !/^[A-Za-z]:[\\/].*[^\\/.]\.[A-Za-z0-9][A-Za-z0-9_+-]*$/.test(unquote(exe))) {
     return "파일의 전체 경로(확장자 포함)를 입력해 주세요.";

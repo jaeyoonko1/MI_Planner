@@ -1,11 +1,11 @@
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app import launcher
+from app import launcher, launcher_store
 from app.main import create_app
 
 ORIGIN = "http://127.0.0.1:9876"
@@ -55,15 +55,19 @@ def fixture(tmp_path):
         yield app, client, config, save, launches
 
 
+def program_headers(client):
+    return {**POST_HEADERS, "x-mi-launcher-version": launcher_store.version(client.app.state.launcher_config)}
+
+
 def ticket(client, endpoint=TICKET):
-    response = client.post(endpoint, headers=POST_HEADERS, content="{}")
+    response = client.post(endpoint, headers=program_headers(client), content="{}")
     assert response.status_code == 200, response.json()
     assert response.headers["cache-control"] == "no-store"
     return response.json()["ticket"]
 
 
 def launch(client, token, endpoint=OPEN, **kwargs):
-    return client.post(endpoint, headers={**POST_HEADERS, "x-mi-launch-ticket": token, **kwargs}, content="{}")
+    return client.post(endpoint, headers={**program_headers(client), "x-mi-launch-ticket": token, **kwargs}, content="{}")
 
 
 def test_local_catalog_and_single_use(fixture):
@@ -120,12 +124,12 @@ def test_default_off_bad_config_and_safe_errors(fixture):
     failed = launch(client, token)
     assert failed.status_code == 409 and "MiFake.exe" not in failed.text
     assert launch(client, token).status_code == 403
-    assert client.post(f"{ROOT}/apps/unregistered/ticket", headers=POST_HEADERS, content="{}").status_code == 404
+    assert client.post(f"{ROOT}/apps/unregistered/ticket", headers=program_headers(client), content="{}").status_code == 404
     settings = example()
     del settings["apps_enabled"]
     save(settings)
     assert not client.get(ROOT, headers=HEADERS).json()["items"][1]["ready"]
-    assert client.post(TICKET, headers=POST_HEADERS, content="{}").status_code == 403
+    assert client.post(TICKET, headers=program_headers(client), content="{}").status_code == 403
     config.write_text("{", encoding="utf-8")
     assert without_version(client.get(ROOT, headers=HEADERS).json()) == {"items": [], "invalid": 1}
     config.unlink()
@@ -145,6 +149,44 @@ def test_ticket_expires_and_bound_to_registration(fixture, monkeypatch):
     settings["entries"][1]["label"] = "Changed label"
     save(settings)
     assert launch(client, token).status_code == 403
+    assert not launches
+
+
+def test_click_version_blocks_retargeting_before_ticket_and_open(fixture):
+    app, client, _, save, launches = fixture
+    old_version = client.get(ROOT, headers=HEADERS).json()["version"]
+    old_headers = {**POST_HEADERS, "x-mi-launcher-version": old_version}
+    token = client.post(TICKET, headers=old_headers, content="{}").json()["ticket"]
+
+    replacement = str(PureWindowsPath(EXE).with_name("Replacement.exe"))
+    app.state.launcher_target = lambda raw: Path(raw) if raw in (EXE, replacement) else None
+    settings = example()
+    settings["entries"][1]["exe"] = replacement
+    save(settings)
+    assert client.post(TICKET, headers=POST_HEADERS, content="{}").json()["code"] == "stale"
+    assert client.post(TICKET, headers=old_headers, content="{}").json()["code"] == "stale"
+    old_open = {**old_headers, "x-mi-launch-ticket": token}
+    assert client.post(OPEN, headers=old_open, content="{}").json()["code"] == "stale"
+    assert not launches
+
+    new_version = client.get(ROOT, headers=HEADERS).json()["version"]
+    new_headers = {**POST_HEADERS, "x-mi-launcher-version": new_version}
+    assert client.post(OPEN, headers={**new_headers, "x-mi-launch-ticket": token}, content="{}").status_code == 403
+    new_token = client.post(TICKET, headers=new_headers, content="{}").json()["ticket"]
+    assert client.post(OPEN, headers={**new_headers, "x-mi-launch-ticket": new_token}, content="{}").status_code == 200
+    assert launches == [Path(replacement)]
+
+
+def test_click_version_is_rechecked_after_window_lookup(fixture):
+    app, client, _, save, launches = fixture
+    headers = program_headers(client)
+    token = ticket(client)
+    settings = example()
+    settings["entries"][1]["exe"] = str(PureWindowsPath(EXE).with_name("Replacement.exe"))
+    app.state.launcher_focus = lambda *_: save(settings)
+
+    response = client.post(OPEN, headers={**headers, "x-mi-launch-ticket": token}, content="{}")
+    assert response.status_code == 409 and response.json()["code"] == "stale"
     assert not launches
 
 
@@ -187,6 +229,7 @@ def test_loopback_http_requires_explicit_policy(fixture):
     r"\\server\share\app.exe", r"\\?\C:\Program Files\Fixture\app.exe",
     r"C:relative.exe", r"app.exe", r"C:\a\..\b.exe", r"C:\a\demo.lnk",
     r"C:\a\bad.exe:alternate", r"C:\a\cmd.exe", r"C:\a\PowerShell.exe",
+    r"C:\a\app.exe --extra", r'"C:\a\app.exe" "C:\a\other.exe"', r"C:\NUL\file.exe",
 ])
 def test_reject_unsafe_executable_syntax(value):
     assert launcher._exe_syntax(value) is None
@@ -204,6 +247,7 @@ def test_process_receives_only_registered_executable(monkeypatch):
     launcher.spawn_program(Path(EXE))
     argv, options = calls[0]
     assert argv == [EXE]
+    assert options["executable"] == EXE
     assert options["shell"] is False and options["cwd"] == Path(EXE).parent
     assert "MI_PRIVATE_FIXTURE" not in options["env"]
 
@@ -221,3 +265,58 @@ def test_canonical_installed_root(tmp_path, monkeypatch):
     assert launcher.windows_target(str(exe)) == exe
     assert launcher.windows_target(str(other)) is None
     assert launcher.windows_target(str(trusted / "Missing.exe")) is None
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows file identity and sharing")
+def test_portable_registration_binds_the_selected_file(tmp_path):
+    downloads = tmp_path / "Downloads" / "Portable Tools"
+    downloads.mkdir(parents=True)
+    target = downloads / "Synthetic App.exe"
+    target.write_bytes(b"synthetic launcher fixture")
+    config = tmp_path / "local.json"
+    app = create_app(tmp_path / "data.db", tmp_path / "vault")
+    app.state.launcher_config = config
+    launched = []
+    app.state.launcher_spawn = launched.append
+    app.state.launcher_focus = lambda *_: None
+    with TestClient(app, base_url=ORIGIN, client=("127.0.0.1", 52111)) as client:
+        body = {"kind": "app", "label": "Portable fixture", "exe": f'"{target}"', "enable_apps": True}
+        headers = {**POST_HEADERS, "x-mi-launcher-version": launcher_store.version(config)}
+        response = client.post(f"{ROOT}/entries", headers=headers, json=body)
+        assert response.status_code == 201, response.json()
+        entry_id = response.json()["id"]
+        item, = client.get(ROOT, headers=HEADERS).json()["items"]
+        assert item["id"] == entry_id and item["ready"]
+        assert "exe" not in item
+        base = f"{ROOT}/apps/{entry_id}"
+        assert client.post(base + "/open", headers=POST_HEADERS, content="{}").status_code == 403
+
+        original = config.read_bytes()
+        changed = json.loads(original)
+        changed["launcher"]["entries"][0].pop("portable_id")
+        config.write_text(json.dumps(changed), encoding="utf-8")
+        response = client.post(base + "/ticket", headers=program_headers(client), content="{}")
+        assert response.status_code == 409 and "code" not in response.json()
+        config.write_bytes(original)
+
+        approved = ticket(client, base + "/ticket")
+        moved = target.with_suffix(".old")
+        target.rename(moved)
+        target.write_bytes(moved.read_bytes())
+        assert launch(client, approved, base + "/open").status_code == 409
+        assert not launched
+        assert not client.get(ROOT, headers=HEADERS).json()["items"][0]["ready"]
+
+        target.unlink()
+        moved.rename(target)
+        # The fingerprint still looks current after an in-place edit that restores the last-write time.
+        original_bytes, info = target.read_bytes(), target.stat()
+        target.write_bytes(b"!" + original_bytes[1:])
+        os.utime(target, ns=(info.st_atime_ns, info.st_mtime_ns))
+        assert launch(client, ticket(client, base + "/ticket"), base + "/open").status_code == 409
+        assert not launched
+        target.write_bytes(original_bytes)
+        os.utime(target, ns=(info.st_atime_ns, info.st_mtime_ns))
+        app.state.launcher_tickets = launcher.LaunchTickets()
+        assert launch(client, ticket(client, base + "/ticket"), base + "/open").status_code == 200
+        assert launched == [target]

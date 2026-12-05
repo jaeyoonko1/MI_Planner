@@ -231,11 +231,16 @@ def _origin_text(value: object, allow_http: bool) -> str | None:
     return f"{scheme}://{host}" + ("" if (scheme, port) in {("https", 443), ("http", 80)} else f":{port}")
 
 
-def _exe(raw: str, check: Callable[[str], object]) -> str:
+def _exe(raw: str, check: Callable[[str], tuple[Path, str | None] | None]) -> dict:
     path = _exe_syntax(raw) if raw else None
-    if not path or check(str(path)) is None:
-        raise StoreError("이 프로그램은 등록할 수 없어요. 로컬 고정 드라이브의 Program Files 아래 설치된 .exe만 쓸 수 있어요.")
-    return str(path)
+    checked = check(str(path)) if path else None
+    if checked is None:
+        raise StoreError("이 프로그램은 등록할 수 없어요. 로컬 고정 드라이브에 있는 .exe 파일 하나를 선택해 주세요.")
+    target, portable_id = checked
+    result = {"exe": str(path)}
+    if portable_id:
+        result.update(exe=str(target), portable_id=portable_id)
+    return result
 
 
 def _file(raw: str, check: Callable[[str], object]) -> tuple[str, str]:
@@ -385,7 +390,7 @@ def _check_version(data: dict, expected: object) -> None:
         raise StoreError("다른 곳에서 바로가기가 바뀌었어요. 목록을 새로 불러왔어요. 확인한 뒤 다시 시도해 주세요.", 409, "stale")
 
 
-def add_entry(path: Path, body: object, exe_check: Callable[[str], object], expected: object = None,
+def add_entry(path: Path, body: object, exe_check: Callable[[str], tuple[Path, str | None] | None], expected: object = None,
               file_check: Callable[[str], object] = lambda raw: None) -> str:
     with _exclusive(path):
         text, data = _read(path)
@@ -406,7 +411,7 @@ def add_entry(path: Path, body: object, exe_check: Callable[[str], object], expe
             entry["path"], extension = _file(fields.get("path", ""), file_check)
             _file_gates(section, extension, fields)
         else:
-            entry["exe"] = _exe(fields.get("exe", ""), exe_check)
+            entry.update(_exe(fields.get("exe", ""), exe_check))
             _apps_gate(section, fields.get("enable_apps"))
         if kind != "link" and "shortcut_icon" in fields:
             entry["shortcut_icon"] = fields["shortcut_icon"]
@@ -418,7 +423,7 @@ def add_entry(path: Path, body: object, exe_check: Callable[[str], object], expe
         return entry["id"]
 
 
-def update_entry(path: Path, entry_id: str, body: object, exe_check: Callable[[str], object],
+def update_entry(path: Path, entry_id: str, body: object, exe_check: Callable[[str], tuple[Path, str | None] | None],
                  expected: object = None, file_check: Callable[[str], object] = lambda raw: None) -> str:
     with _exclusive(path):
         text, data = _read(path)
@@ -448,7 +453,8 @@ def update_entry(path: Path, entry_id: str, body: object, exe_check: Callable[[s
             if fields.get("url") or fields.get("path"):
                 raise StoreError("요청 내용이 올바르지 않아요.")
             if fields.get("exe"):
-                entry["exe"] = _exe(fields["exe"], exe_check)
+                entry.pop("portable_id", None)
+                entry.update(_exe(fields["exe"], exe_check))
                 _apps_gate(section, fields.get("enable_apps"))
         if entry["kind"] != "link" and (fields.get("path") or fields.get("exe")):
             entry.pop("shortcut_icon", None)
