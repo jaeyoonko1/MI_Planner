@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app import build_info, db, issue_pages, journal, memo, rcp_collect
 from app.confluence_import import ConfluencePreview
+from app.confluence_import_advice import ApprovedConfluenceAdvice
 from app.launcher import LaunchTickets
 from fastapi.exceptions import RequestValidationError
 
@@ -52,6 +53,7 @@ def create_app(
     vault_path: Path = DEFAULT_VAULT_PATH,
     *,
     confluence_preview: ConfluencePreview | None = None,
+    confluence_advice: ApprovedConfluenceAdvice | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -77,6 +79,7 @@ def create_app(
     app.include_router(html_pages.router)  # before pages.router (/state vs "")
     app.include_router(pages.router)
     app.state.confluence_preview = confluence_preview
+    app.state.confluence_advice = confluence_advice
     app.include_router(confluence_import.router)
     app.include_router(confluence_publish.router)
     app.include_router(journal_router.router)

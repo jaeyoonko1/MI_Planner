@@ -43,6 +43,15 @@ class ConfluenceReader(Protocol):
         ...
 
 
+def source_link(url: str, version: int) -> str:
+    url = url.replace("(", "%28").replace(")", "%29").replace("<", "%3C").replace(">", "%3E")
+    return f"[Confluence 원문 · v{version}]({url})"
+
+
+def source_region(section: str, link: str, eol: str = "\n") -> str:
+    return eol.join([f"<!-- confluence-import:{section} -->", "## Confluence 원문", link, ""])
+
+
 @dataclass
 class PreviewNode:
     source: SourcePage

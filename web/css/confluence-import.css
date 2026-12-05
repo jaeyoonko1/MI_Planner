@@ -69,9 +69,38 @@
 .cf-location-search { margin-block-end: 6px; }
 .cf-location-list button { justify-content: start; text-align: start; white-space: normal; height: auto; min-height: 28px; }
 .cf-placement button[aria-pressed="true"] { border-color: var(--blue); background: var(--sel-bg); }
+.cf-saved-children { margin-block: 8px; }
+.cf-saved-children summary { cursor: pointer; color: var(--blue); }
+.cf-saved-children .cf-location-list { margin-block-start: 6px; }
+.cf-import-sheet .sheet-f { flex-wrap: wrap; }
+
+.cf-advice { margin-block-start: 14px; }
+.cf-advice-result:not(:empty) { display: grid; gap: 8px; margin-block-start: 10px; }
+.cf-advice-result h3,
+.cf-advice-result p { margin: 0; }
+.cf-advice-result h3 { color: var(--text); font-size: 13px; }
+.cf-model-summary { color: var(--text-2); white-space: pre-line; overflow-wrap: anywhere; }
+.cf-summary-sources { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.cf-summary-sources a { color: var(--blue); text-decoration: underline; overflow-wrap: anywhere; }
+.cf-recommendations { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.cf-recommendations li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 4px 10px;
+  padding: 8px 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.cf-recommendations p { grid-column: 1; color: var(--text-2); }
+.cf-recommendations button { grid-area: 1 / 2 / span 2 / 3; }
 
 @media (max-width: 500px) {
   .cf-source { grid-template-columns: minmax(0, 1fr); }
   .cf-source button { justify-self: start; }
   .cf-branch-row { flex-wrap: wrap; }
+  .cf-recommendations li { grid-template-columns: minmax(0, 1fr); }
+  .cf-recommendations button { grid-area: auto; justify-self: start; }
 }

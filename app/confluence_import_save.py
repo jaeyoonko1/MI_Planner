@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app import top_trees
-from app.confluence_import import MAX_PAGES, ConfluencePreview, PreviewNode, SourcePage
+from app.confluence_import import MAX_PAGES, ConfluencePreview, PreviewNode, SourcePage, source_link, source_region
 from app.journal_paths import JOURNAL_ROOT, journal_parts
 from app.vault import META, Vault, VaultError, check_content_revision
 
@@ -36,25 +36,40 @@ class Target(BaseModel):
     revision: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 
-class SaveRequest(BaseModel):
+class SelectionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     url: Annotated[str, Field(min_length=1, max_length=2048)]
-    mode: Literal["tree", "merge"]
     pages: Annotated[list[Selection], Field(min_length=1, max_length=MAX_PAGES)]
-    target: Target | None = None
 
     @model_validator(mode="after")
-    def validate_selection(self) -> SaveRequest:
-        if (self.mode == "merge") != (self.target is not None):
-            raise ValueError("Merge must identify an existing destination.")
+    def validate_selection(self) -> SelectionRequest:
         if len({page.id for page in self.pages}) != len(self.pages):
             raise ValueError("Selection must contain unique page IDs.")
         return self
 
 
+class SaveRequest(SelectionRequest):
+    mode: Literal["tree", "merge"]
+    target: Target | None = None
+
+    @model_validator(mode="after")
+    def validate_target(self) -> SaveRequest:
+        if (self.mode == "merge") != (self.target is not None):
+            raise ValueError("Merge must identify an existing destination.")
+        return self
+
+
 def _digest(value: object) -> str:
     return sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def selection_fingerprint(pages: list[Selection]) -> str:
+    return _digest(sorted((page.model_dump() for page in pages), key=lambda page: page["id"]))
+
+
+def import_job(origin: str, root_id: str, target: Target | None) -> str:
+    return _digest([origin, root_id, target.page_uid if target else None])
 
 
 def _origin(url: str) -> str:
@@ -65,7 +80,7 @@ def _origin(url: str) -> str:
     return f"https://{host}" + (f":{parts.port}" if parts.port not in (None, 443) else "")
 
 
-def _selected(root: PreviewNode, pages: list[Selection]) -> list[tuple[SourcePage, str | None]]:
+def selected_sources(root: PreviewNode, pages: list[Selection]) -> list[tuple[SourcePage, str | None]]:
     available = {page.id: page for page in pages}
     selected = []
 
@@ -86,8 +101,7 @@ def _selected(root: PreviewNode, pages: list[Selection]) -> list[tuple[SourcePag
 
 
 def _link(url: str, version: int) -> str:
-    url = url.replace("(", "%28").replace(")", "%29").replace("<", "%3C").replace(">", "%3E")
-    return f"[Confluence 원문 · v{version}]({url})"
+    return source_link(url, version)
 
 
 def _source(source: SourcePage, parent: str | None, origin: str, root_id: str) -> dict:
@@ -205,14 +219,14 @@ def save_import(vault: Vault, service: ConfluencePreview, request: SaveRequest,
                 display_names: dict[str, str]) -> dict:
     root_id = service.approved_root_id(request.url)
     origin = _origin(request.url)
-    job = _digest([origin, root_id, request.target.page_uid if request.target else None])
-    fingerprint = _digest(sorted((page.model_dump() for page in request.pages), key=lambda page: page["id"]))
+    job = import_job(origin, root_id, request.target)
+    fingerprint = selection_fingerprint(request.pages)
     with vault.content_lock():
         _, _, completed = _existing(vault, request, job, root_id, fingerprint)
         if completed:
             return completed
 
-    selected = _selected(service.preview(request.url), request.pages)
+    selected = selected_sources(service.preview(request.url), request.pages)
     with vault.content_lock():
         target, saved, completed = _existing(vault, request, job, root_id, fingerprint)
         if completed:
@@ -232,7 +246,9 @@ def save_import(vault: Vault, service: ConfluencePreview, request: SaveRequest,
                         raise VaultError("가져오기 중 만들어진 노트가 이동했습니다. 현재 위치를 확인하세요.", 409)
                 else:
                     title = source.title if parent else _root_title(vault, source, display_names)
-                    marker = {**_source(source, source_parent, origin, root_id), "job": job, "plan": fingerprint}
+                    section = f"{job}:{source.id}"
+                    marker = {**_source(source, source_parent, origin, root_id), "job": job,
+                              "plan": fingerprint, "section_id": section}
                     folder_name = None
                     if parent:
                         try:
@@ -240,7 +256,7 @@ def save_import(vault: Vault, service: ConfluencePreview, request: SaveRequest,
                         except VaultError:
                             folder_name = f"Confluence {source.id[:25]}"
                     path = vault.create(parent, title, folder_name=folder_name,
-                                        content=_link(source.url, source.version) + "\n",
+                                        content=source_region(section, _link(source.url, source.version)),
                                         extra_meta={SOURCE: marker, "confluence_publish": PUBLISH_OFF})["path"]
                     created.append(path)
                 paths[source.id] = path

@@ -8,7 +8,9 @@ from starlette.concurrency import run_in_threadpool
 
 from app import db, top_trees
 from app.confluence_import import ConfluencePreview, PreviewError
-from app.confluence_import_save import SaveRequest, save_import
+from app.confluence_import_advice import ApprovedConfluenceAdvice, unavailable_advice
+from app.confluence_import_refresh import refresh_import, saved_child_paths
+from app.confluence_import_save import SaveRequest, SelectionRequest, save_import
 from app.vault import VaultError
 
 router = APIRouter(prefix="/api/confluence-import")
@@ -59,7 +61,9 @@ async def save(request: Request) -> JSONResponse:
             names = top_trees.display_names(conn)
         finally:
             conn.close()
-        return save_import(request.app.state.vault, service, body, names)
+        vault = request.app.state.vault
+        result = save_import(vault, service, body, names)
+        return {**result, "child_paths": saved_child_paths(vault, service, body, result["path"])}
 
     try:
         service, body = await _request(request, SaveRequest, 65536)
@@ -70,4 +74,31 @@ async def save(request: Request) -> JSONResponse:
         logger.error("Confluence import save failed (%s)", type(exc).__name__)
         return JSONResponse({"error": "노트를 저장할 수 없습니다. 잠시 후 다시 시도하세요."},
                             status_code=503, headers=HEADERS)
+    return JSONResponse(result, headers=HEADERS)
+
+
+@router.post("/refresh")
+async def refresh(request: Request) -> JSONResponse:
+    try:
+        service, body = await _request(request, SaveRequest, 65536)
+        result = await run_in_threadpool(refresh_import, request.app.state.vault, service, body)
+    except (PreviewError, VaultError) as exc:
+        return JSONResponse({"error": str(exc)}, status_code=exc.status, headers=HEADERS)
+    except OSError as exc:
+        logger.error("Confluence import refresh failed (%s)", type(exc).__name__)
+        return JSONResponse({"error": "노트를 갱신할 수 없습니다. 잠시 후 다시 시도하세요."},
+                            status_code=503, headers=HEADERS)
+    return JSONResponse(result, headers=HEADERS)
+
+
+@router.post("/advice")
+async def advice(request: Request) -> JSONResponse:
+    try:
+        service, body = await _request(request, SelectionRequest, 65536)
+        service.approved_root_id(body.url)
+        model: ApprovedConfluenceAdvice | None = getattr(request.app.state, "confluence_advice", None)
+        result = (await run_in_threadpool(model.advise, request.app.state.vault, service, body)
+                  if model is not None else unavailable_advice())
+    except (PreviewError, VaultError) as exc:
+        return JSONResponse({"error": str(exc)}, status_code=exc.status, headers=HEADERS)
     return JSONResponse(result, headers=HEADERS)

@@ -42,7 +42,7 @@ def test_save_default_tree_reopens_and_exact_retry_skips_reader(tmp_path):
         assert first.json()["created"] is True
         reader.calls.clear()
         second = client.post("/api/confluence-import/save", json={**request, "pages": SELECTED[::-1]})
-        assert second.json() == {"path": path, "created": False}
+        assert second.json()["created"] is False
         assert reader.calls == []
         root, = client.get("/api/pages/tree").json()["tree"]
         child, = root["children"]
@@ -72,7 +72,7 @@ def test_merge_preserves_personal_body_and_section_origin_on_retry(tmp_path):
             "target": {"path": target["path"], "page_uid": uid, "revision": content_revision(personal)},
         }
         saved = client.post("/api/confluence-import/save", json=request)
-        assert saved.json() == {"path": target["path"], "created": True}
+        assert saved.json()["created"] is True
         merged = client.get("/api/pages", params={"path": saved.json()["path"]}).json()
         assert merged["content"].startswith(personal + "\r\n\r\n")
         assert ROOT in merged["content"]
@@ -145,7 +145,7 @@ with TestClient(app, headers=HEADERS) as client:
                               json={"content": expected, "content_revision": before["content_revision"]})
             assert edit.status_code == 200
         resumed = client.post("/api/confluence-import/save", json=body)
-        assert resumed.json() == {"path": path, "created": True}
+        assert resumed.json()["created"] is True
         assert reader.calls == []
         after = client.get("/api/pages", params={"path": path}).json()
         assert after["content"] == expected
@@ -153,7 +153,7 @@ with TestClient(app, headers=HEADERS) as client:
         completed, = after["meta"]["confluence_import_sections"].values()
         assert "pending_revision" not in completed
         assert completed["source"]["url"] == ROOT
-        assert client.post("/api/confluence-import/save", json=body).json() == {"path": path, "created": False}
+        assert client.post("/api/confluence-import/save", json=body).json()["created"] is False
         assert len(reopened.state.vault.tree()[0]["children"]) == 1
 
 
@@ -214,7 +214,7 @@ def test_merge_metadata_failure_restores_note_and_removes_new_children(tmp_path,
         assert vault.read(path) == prior
         assert vault.tree()[0]["children"] == []
         monkeypatch.setattr(vault, "_write_meta", original)
-        assert client.post("/api/confluence-import/save", json=request).json() == {"created": True, "path": path}
+        assert client.post("/api/confluence-import/save", json=request).json()["created"] is True
 
 
 def test_merge_refuses_a_recreated_destination_even_at_the_same_path(tmp_path):
