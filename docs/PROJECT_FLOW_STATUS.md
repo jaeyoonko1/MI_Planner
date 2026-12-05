@@ -2,9 +2,9 @@
 
 > 공개 GitHub 저장소의 `main`에서 읽는 개발 진행표입니다. HTML은 Actions 아티팩트로 제공하며 GitHub Pages에는 게시하지 않습니다. 실제 업무 데이터와 로컬 설정은 포함하지 않습니다.
 
-**최종 갱신:** 2026. 12. 05. 10:40 (KST)　·　**원본 FLOW:** 2026-12-05　·　**커밋:** [407acb6](https://github.com/jaeyoonko1/MI_Planner/commit/407acb631c4b6102772e6a7315e45aa846298350)
+**최종 갱신:** 2026. 12. 05. 10:47 (KST)　·　**원본 FLOW:** 2026-12-05　·　**커밋:** [b01b8c7](https://github.com/jaeyoonko1/MI_Planner/commit/b01b8c737e0c15a6aa8f71ecd66e2761f2cf8fa5)
 
-**최신 작업:** test: add offline connector acceptance batch
+**최신 작업:** feat: refresh selected Confluence sources safely
 
 ## 전체 진행률
 
