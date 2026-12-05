@@ -396,14 +396,89 @@ def _read_local_run(state: Path) -> LocalRun | None:
     raise UpdateError("현재 서버의 실행 기록을 확인해 주세요.")
 
 
-def _request_local_restart(state: Path, run: LocalRun | None) -> None:
+def _request_local_restart(
+    state: Path, run: LocalRun | None, *, root: Path | None = None,
+) -> bool:
     if run is None or not run.owns_listener():
-        _require_free_port()
-        return
+        try:
+            _require_free_port()
+        except UpdateError:
+            if root is None or os.name != "nt":
+                raise
+            return _take_over_desktop(root)
+        return False
     try:
         (state / f"stop-{run.token}").touch(exist_ok=False)
     except FileExistsError:
         pass  # A previous start has already requested this generation's graceful exit.
+    return False
+
+
+@contextmanager
+def _desktop_launch_lock():
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateMutexW.argtypes = (wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR)
+    kernel.CreateMutexW.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.ReleaseMutex.argtypes = kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    mutex = kernel.CreateMutexW(None, False, rf"Local\MI_Planner_{PORT}_Launch")
+    if not mutex:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        if kernel.WaitForSingleObject(mutex, 25_000) not in (0, 0x80):
+            raise UpdateError("바탕화면 실행기의 시작 작업이 끝난 뒤 다시 실행해 주세요.")
+        try:
+            yield
+        finally:
+            kernel.ReleaseMutex(mutex)
+    finally:
+        kernel.CloseHandle(mutex)
+
+
+def _take_over_desktop(root: Path) -> bool:
+    local = os.environ.get("LOCALAPPDATA")
+    system = os.environ.get("SystemRoot")
+    if not local or not system or not (Path(local).is_absolute() and Path(system).is_absolute()):
+        raise UpdateError("포트의 기존 서버가 이 설치에 속하는지 확인할 수 없습니다.")
+    try:
+        _require_free_port()
+    except UpdateError:
+        helper = root / "scripts/windows_desktop_restart.ps1"
+        powershell = Path(system) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        with TemporaryFile() as details:
+            result = subprocess.run(
+                [str(powershell), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(helper),
+                 "-DesktopHome", str(Path(local) / "MI_Planner"), "-DataRoot", str(root), "-Port", str(PORT)],
+                cwd=root, stdin=subprocess.DEVNULL, stdout=details, stderr=subprocess.STDOUT, timeout=60,
+            )
+        if result.returncode:
+            raise UpdateError("포트를 사용하는 서버와 현재 설치의 소유 일치를 확인하거나 정상 종료하지 못했습니다.")
+        _require_free_port()
+        return True
+    return False
+
+
+def _restart_source(root: Path, state: Path, pointer: Path, *, desktop_handoff: bool) -> Path:
+    """Keep using the handed-off checkout while the old install selection remains."""
+    selected = active_name(pointer)
+    marker = state / "checkout-selection"
+    try:
+        if not stat.S_ISREG(recovery._mode(marker)):
+            raise UpdateError("로컬 체크아웃 선택 기록을 확인해 주세요.")
+        previous = marker.read_text(encoding="ascii")
+    except FileNotFoundError:
+        previous = None
+    if desktop_handoff and selected is not None:
+        replace_content(marker, selected.encode("ascii"))
+    elif previous != selected:
+        marker.unlink(missing_ok=True)
+    if desktop_handoff or (selected is not None and previous == selected):
+        return root
+    return selected_install(root)
 
 
 @contextmanager
@@ -464,6 +539,7 @@ def execute(
             raise UpdateError("업데이트 상태 폴더를 확인해 주세요.")
         with ExitStack() as startup_guard, ExitStack() as lifetime, ExitStack() as source_guard:
             restart_state = None
+            desktop_handoff = False
             if restart and action == "run":
                 restart_state = state / "local-run"
                 restart_state.mkdir(exist_ok=True)
@@ -471,13 +547,16 @@ def execute(
                     raise UpdateError("로컬 서버 실행 상태 폴더를 확인해 주세요.")
                 observed = _read_local_run(restart_state)
                 startup_guard.enter_context(_restart_startup_lock(restart_state))
+                if os.name == "nt":
+                    startup_guard.enter_context(_desktop_launch_lock())
                 current = _read_local_run(restart_state)
                 if current != observed and current is not None and current.owns_listener():
                     return 0
-                _request_local_restart(restart_state, current)
+                desktop_handoff = _request_local_restart(restart_state, current, root=root)
             # The old server releases this only after Uvicorn has drained and exited.
             lifetime.enter_context(content_write_lock(state))
-            source = selected_install(root)
+            source = (_restart_source(root, restart_state, pointer, desktop_handoff=desktop_handoff)
+                      if restart_state is not None else selected_install(root))
             _require_free_port()
             phase = "원격 버전 확인"
             change = (candidate or _target(source)) if action == "update" else None

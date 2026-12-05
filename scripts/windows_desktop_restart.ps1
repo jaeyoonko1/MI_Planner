@@ -1,19 +1,37 @@
 param(
-    [Parameter(Mandatory)][object]$Known,
-    [Parameter(Mandatory)][string]$StateRoot,
-    [Parameter(Mandatory)][string]$Service,
+    [Parameter(Mandatory, ParameterSetName='Known')][object]$Known,
+    [Parameter(Mandatory, ParameterSetName='Known')][string]$StateRoot,
+    [Parameter(Mandatory, ParameterSetName='Known')][string]$Service,
+    [Parameter(Mandatory, ParameterSetName='Installed')][string]$DesktopHome,
     [Parameter(Mandatory)][string]$DataRoot,
     [int]$Port = 8765
 )
 
 $ErrorActionPreference = 'Stop'
+function Get-OrdinaryItem([string]$Path, [bool]$Directory) {
+    $item = Get-Item -LiteralPath $Path
+    if ($item.PSIsContainer -ne $Directory -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'The managed service paths must be ordinary files and directories.'
+    }
+    return $item
+}
+if ($PSCmdlet.ParameterSetName -eq 'Installed') {
+    $homeDirectory = Get-OrdinaryItem $DesktopHome $true
+    $StateRoot = Join-Path $homeDirectory.FullName 'server-runs'
+    $Service = Join-Path $homeDirectory.FullName 'Planner-Service.py'
+    $record = Get-OrdinaryItem (Join-Path $StateRoot 'current.json') $false
+    $Known = Get-Content -LiteralPath $record.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+}
+$stateDirectory = Get-OrdinaryItem $StateRoot $true
+[void](Get-OrdinaryItem $Service $false)
 $run = Get-Item -LiteralPath $Known.run
 if (!$run.PSIsContainer -or $run.Name -cnotmatch '\A[0-9a-f]{32}\z' -or
-    $run.Parent.FullName -ne (Get-Item -LiteralPath $StateRoot).FullName -or
+    $run.Parent.FullName -ne $stateDirectory.FullName -or
     ($run.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
     throw 'The managed run directory does not match the launcher state.'
 }
-$identity = Get-Content -LiteralPath (Join-Path $run.FullName 'identity.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$identityFile = Get-OrdinaryItem (Join-Path $run.FullName 'identity.json') $false
+$identity = Get-Content -LiteralPath $identityFile.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
 foreach ($field in 'pid', 'code', 'db', 'vault', 'run') {
     if ($identity.$field -ne $Known.$field) { throw 'The running identity changed during preflight.' }
 }
@@ -27,14 +45,15 @@ $entry = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction Sile
 $process = Get-CimInstance Win32_Process -Filter "ProcessId = $serverPid"
 if ($entry.Count -ne 1 -or $entry[0].LocalAddress -ne '127.0.0.1' -or
     $entry[0].OwningProcess -ne $serverPid -or !$process.CommandLine -or
-    $process.CreationDate.ToUniversalTime() -gt (Get-Item -LiteralPath (Join-Path $run.FullName 'identity.json')).LastWriteTimeUtc) {
+    $process.CreationDate.ToUniversalTime() -gt $identityFile.LastWriteTimeUtc) {
     throw 'The port no longer belongs to the verified Planner server.'
 }
-foreach ($path in $Service, $identity.code, $DataRoot, $run.FullName) {
+$arguments = foreach ($path in $Service, $identity.code, $DataRoot, $run.FullName) {
     $argument = [regex]::Escape($path)
-    if ($process.CommandLine -notmatch ('(?:^|\s)(?:"' + $argument + '"|' + $argument + ')(?=\s|$)')) {
-        throw 'The listening process does not match the managed Planner command.'
-    }
+    '(?:"' + $argument + '"|' + $argument + ')'
+}
+if ($process.CommandLine -notmatch ('\A(?:"[^"]+"|\S+)\s+-I\s+-B\s+' + ($arguments -join '\s+') + '\s*\z')) {
+    throw 'The listening process does not match the managed Planner command.'
 }
 
 $request = Join-Path $run.FullName 'stop.request'

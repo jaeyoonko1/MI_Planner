@@ -6,7 +6,7 @@ import sqlite3
 import subprocess
 import sys
 import venv
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
 from threading import Event
 from urllib.error import HTTPError
@@ -116,12 +116,69 @@ def test_restart_coalesces_after_lock_only_when_replacement_owns_port(tmp_path, 
     reads = iter([old, new])
     monkeypatch.setattr(update, "_read_local_run", lambda state: next(reads))
     monkeypatch.setattr(update, "_listener_pid", lambda key: 42)
+    monkeypatch.setattr(update, "_desktop_launch_lock", nullcontext)
 
     def unexpected_start(*args, **kwargs):
         pytest.fail("a second replacement was requested")
 
     monkeypatch.setattr(update, "_request_local_restart", unexpected_start)
     assert update.execute(tmp_path, "run", browser=False, restart=True) == 0
+
+
+def test_desktop_handoff_keeps_checkout_until_a_new_install_is_selected(tmp_path, monkeypatch):
+    checkout = tmp_path / "checkout"
+    state = checkout / ".mi-update"
+    state.mkdir(parents=True)
+    active = state / "active"
+    old = tmp_path / ("MI_Planner-release-" + "a" * 32)
+    new = tmp_path / ("MI_Planner-release-" + "b" * 32)
+    old.mkdir()
+    new.mkdir()
+    active.write_text(old.name, encoding="ascii")
+    handoff = iter((True, False, False))
+    monkeypatch.setattr(update, "_request_local_restart", lambda *args, **kwargs: next(handoff))
+    monkeypatch.setattr(update, "_require_free_port", lambda: None)
+    monkeypatch.setattr(update, "_desktop_launch_lock", nullcontext)
+    sources = []
+
+    def serve(source, *args, **kwargs):
+        sources.append(source)
+        return 0
+
+    monkeypatch.setattr(update, "_serve_current", serve)
+    assert update.execute(checkout, "run", browser=False, restart=True) == 0
+    assert update.execute(checkout, "run", browser=False, restart=True) == 0
+    assert active.read_text(encoding="ascii") == old.name
+    active.write_text(new.name, encoding="ascii")
+    assert update.execute(checkout, "run", browser=False, restart=True) == 0
+    assert sources == [checkout, checkout, new]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows desktop start uses a named mutex")
+def test_restart_checks_even_a_free_port_under_the_desktop_mutex(tmp_path, monkeypatch):
+    held = False
+
+    @contextmanager
+    def desktop_lock():
+        nonlocal held
+        held = True
+        try:
+            yield
+        finally:
+            held = False
+
+    def require_free_port():
+        assert held
+
+    def serve(*args, **kwargs):
+        assert held
+        return 0
+
+    monkeypatch.setattr(update, "_desktop_launch_lock", desktop_lock)
+    monkeypatch.setattr(update, "_require_free_port", require_free_port)
+    monkeypatch.setattr(update, "_serve_current", serve)
+    assert update.execute(tmp_path, "run", browser=False, restart=True) == 0
+    assert not held
 
 
 def observed_browser(monkeypatch):
