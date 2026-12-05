@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from app.connectors.read import SAMPLE_DOCUMENTS, SAMPLE_RECORDS, SyntheticAdapter
+
 Status = Literal["available", "denied", "unverified"]
 Source = Literal["built_in", "catalog", "fixture"]
 
@@ -52,16 +54,19 @@ def _entry(
     )
 
 
-def discover(access: SyntheticAccess | None) -> Discovery:
+def discover(access: SyntheticAccess | None, read_adapter: SyntheticAdapter | None = None) -> Discovery:
     if access is None:
         return Discovery(mode="local", connectors=[
             _entry("skills", "built_in", True, (("list", "available"),)),
             _entry("document_service", "catalog", False, (("read", "unverified"), ("preview", "unverified"))),
         ])
 
-    sample = "sample_documents"
+    records_configured = read_adapter == SAMPLE_RECORDS
+    documents_configured = not records_configured
+    docs_read = access.status(SAMPLE_DOCUMENTS, "read") if documents_configured else "unverified"
+    docs_preview = access.status(SAMPLE_DOCUMENTS, "preview") if documents_configured else "unverified"
+    records_status = access.status(SAMPLE_RECORDS, "read") if records_configured else "unverified"
     return Discovery(mode="synthetic", connectors=[
-        _entry(sample, "fixture", True, (("read", access.status(sample, "read")),
-                                         ("preview", access.status(sample, "preview")))),
-        _entry("sample_records", "fixture", False, (("read", "unverified"),)),
+        _entry(SAMPLE_DOCUMENTS, "fixture", documents_configured, (("read", docs_read), ("preview", docs_preview))),
+        _entry(SAMPLE_RECORDS, "fixture", records_configured, (("read", records_status),)),
     ])
