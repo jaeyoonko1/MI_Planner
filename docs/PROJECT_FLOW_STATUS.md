@@ -2,9 +2,9 @@
 
 > 공개 GitHub 저장소의 `main`에서 읽는 개발 진행표입니다. HTML은 Actions 아티팩트로 제공하며 GitHub Pages에는 게시하지 않습니다. 실제 업무 데이터와 로컬 설정은 포함하지 않습니다.
 
-**최종 갱신:** 2026. 12. 05. 08:50 (KST)　·　**원본 FLOW:** 2026-12-05　·　**커밋:** [1aa1a38](https://github.com/jaeyoonko1/MI_Planner/commit/1aa1a38efa17ee978eef1f387ffed248f51d7419)
+**최종 갱신:** 2026. 12. 05. 09:03 (KST)　·　**원본 FLOW:** 2026-12-05　·　**커밋:** [1a3632e](https://github.com/jaeyoonko1/MI_Planner/commit/1a3632e25b9baeeece9d2f70f7312a57d8e316b0)
 
-**최신 작업:** [Confluence] Release read-only tree preview
+**최신 작업:** [Search] Release journal date and text results
 
 ## 전체 진행률
 
