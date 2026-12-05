@@ -2,9 +2,9 @@
 
 > 공개 GitHub 저장소의 `main`에서 읽는 개발 진행표입니다. HTML은 Actions 아티팩트로 제공하며 GitHub Pages에는 게시하지 않습니다. 실제 업무 데이터와 로컬 설정은 포함하지 않습니다.
 
-**최종 갱신:** 2026. 12. 05. 13:24 (KST)　·　**원본 FLOW:** 2026-12-05　·　**커밋:** [b9b9001](https://github.com/jaeyoonko1/MI_Planner/commit/b9b9001033f47c20580af78f6f709a0837b00925)
+**최종 갱신:** 2026. 12. 05. 13:37 (KST)　·　**원본 FLOW:** 2026-12-05　·　**커밋:** [a41ad36](https://github.com/jaeyoonko1/MI_Planner/commit/a41ad36b246e60f27bb38aebae69dd65800128a7)
 
-**최신 작업:** fix(windows): preserve the active workspace during desktop handoff
+**최신 작업:** [V-043] 선택한 휴대용 실행 파일 바로가기 지원
 
 ## 전체 진행률
 
