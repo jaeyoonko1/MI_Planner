@@ -146,6 +146,7 @@ def _journal_matches(page: dict, query: str) -> Iterator[tuple[tuple[int, int], 
 def search(
     vault: Vault, conn: sqlite3.Connection, query: str, limit: int, *,
     include_journal: bool = False, include_attachments: bool = False,
+    include_page_identity: bool = False,
 ) -> dict:
     results: dict[str, list[dict]] = {"pages": [], "tasks": []}
     if include_journal:
@@ -161,7 +162,7 @@ def search(
     attachment_hits: list[tuple[tuple[int, str, str], dict]] = []
     attachment_root = vault.root.resolve() if include_attachments else None
     linked: dict[int, tuple[str, str]] = {}
-    for page in _pages(vault.tree()):
+    for page in _pages(vault.tree(include_page_identity=include_page_identity)):
         path, title, kind = page["path"], page["title"], page["type"]
         record = _read_page(vault, path)
         body = _plain(record["content"] if record else "", kind)
@@ -177,7 +178,10 @@ def search(
         match = _match(title, path, body, query)
         if match:
             score, snippet = match
-            page_hits.append((score, {"title": title, "path": path, "type": kind, "snippet": snippet}))
+            hit = {"title": title, "path": path, "type": kind, "snippet": snippet}
+            if include_page_identity:
+                hit.update(page_uid=page["page_uid"], created=page["created"])
+            page_hits.append((score, hit))
 
     task_hits: list[tuple[int, dict]] = []
     for task in tasks.list_tasks(conn):

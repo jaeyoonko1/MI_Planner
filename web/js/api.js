@@ -36,7 +36,8 @@ export const api = {
     if (source !== undefined) params.set("source", source);
     return request("GET", "/api/search/references?" + params, undefined, signal);
   },
-  tree: () => request("GET", "/api/pages/tree").then((d) => d.tree),
+  tree: ({ includePageIdentity = false } = {}) => request("GET",
+    "/api/pages/tree" + (includePageIdentity ? "?include_page_identity=true" : "")).then((d) => d.tree),
   page: (path) => request("GET", `/api/pages${q(path)}`),
   writePage: (path, content, revision, expectedPageUid) => request("PUT", `/api/pages${q(path)}`, {
     content, content_revision: revision, expected_page_uid: expectedPageUid,

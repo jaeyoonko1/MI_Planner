@@ -80,6 +80,41 @@ def test_search_journal_returns_distinct_saved_days_and_keeps_legacy_shape(tmp_p
         assert month.read_text(encoding="utf-8") == before
 
 
+def test_search_and_tree_opt_in_to_page_identity_without_writing_legacy_metadata(tmp_path: Path) -> None:
+    app = create_app(tmp_path / "db.sqlite", tmp_path / "vault")
+    with TestClient(app) as client:
+        path = _page(client, "동일 경로 노트", "이전 원문")
+        original = client.get("/api/pages", params={"path": path}).json()["meta"]
+        legacy = app.state.vault.create("", "기존 식별 노트")["path"]
+        legacy_before = (tmp_path / "vault" / legacy / "_page.json").read_bytes()
+
+        def hit(title: str, identity: bool) -> dict:
+            response = client.get("/api/search", params={"q": title, "include_page_identity": identity})
+            assert response.is_success
+            return response.json()["pages"][0]
+
+        def tree_node(title: str, identity: bool) -> dict:
+            response = client.get("/api/pages/tree", params={"include_page_identity": identity})
+            assert response.is_success
+            return next(node for node in response.json()["tree"] if node["title"] == title)
+
+        result = hit(path, True)
+        assert result["page_uid"] == tree_node(path, True)["page_uid"] == original["page_uid"]
+        assert result["created"] == original["created"]
+        assert "page_uid" not in hit(path, False) and "created" not in hit(path, False)
+        assert "page_uid" not in tree_node(path, False)
+        legacy_hit = hit(legacy, True)
+        assert legacy_hit["page_uid"] is None
+        assert legacy_hit["created"] == tree_node(legacy, True)["created"]
+        assert (tmp_path / "vault" / legacy / "_page.json").read_bytes() == legacy_before
+
+        assert client.delete("/api/pages", params={"path": path}).is_success
+        assert _page(client, path, "새 원문") == path
+        replacement = client.get("/api/pages", params={"path": path}).json()["meta"]
+        assert result["page_uid"] != replacement["page_uid"]
+        assert hit(path, True)["page_uid"] == tree_node(path, True)["page_uid"] == replacement["page_uid"]
+
+
 def test_search_attachments_uses_managed_page_files_and_registered_names(tmp_path: Path, monkeypatch) -> None:
     from app.ppt_attach import PptStore
 

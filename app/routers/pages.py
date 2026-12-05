@@ -77,8 +77,8 @@ def _relink(request: Request, fn) -> None:
 
 
 @router.get("/tree")
-def tree(request: Request) -> dict:
-    return {"tree": _vault(request).tree()}
+def tree(request: Request, include_page_identity: bool = False) -> dict:
+    return {"tree": _vault(request).tree(include_page_identity=include_page_identity)}
 
 
 @router.get("")

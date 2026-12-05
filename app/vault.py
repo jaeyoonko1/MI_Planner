@@ -130,12 +130,12 @@ class Vault:
                     self._write_meta(child, {**meta, "journal_generation": uuid.uuid4().hex})
 
     # ---- operations ----------------------------------------------------
-    def tree(self, parent: Path | None = None) -> list[dict[str, Any]]:
+    def tree(self, parent: Path | None = None, *, include_page_identity: bool = False) -> list[dict[str, Any]]:
         parent = parent or self.root
         out = []
         for d in self._children(parent):
             meta = self._read_meta(d)
-            out.append({
+            node = {
                 "path": self._rel(d),
                 "title": meta.get("title", d.name),
                 "created": meta.get("created"),
@@ -144,8 +144,11 @@ class Vault:
                 "icon": meta.get("icon"),
                 "task_id": meta.get("task_id"),
                 "auto": bool(meta.get("auto")),
-                "children": self.tree(d),
-            })
+                "children": self.tree(d, include_page_identity=include_page_identity),
+            }
+            if include_page_identity:
+                node["page_uid"] = meta.get("page_uid")
+            out.append(node)
         return out
 
     def exists(self, rel: str) -> bool:

@@ -17,7 +17,7 @@ function journalHash(entry) {
   return `${pageHash(entry.path)}?${params}`;
 }
 
-export function mountSearchPalette({ commands, openIssue, openJournal, captureOpener }) {
+export function mountSearchPalette({ commands, openIssue, openJournal, openBeside, captureOpener }) {
   const trigger = document.getElementById("search-trigger");
   const modal = text("dialog", "search-palette");
   modal.id = "search-palette";
@@ -46,13 +46,20 @@ export function mountSearchPalette({ commands, openIssue, openJournal, captureOp
   list.id = "search-results";
   list.setAttribute("role", "listbox");
   list.setAttribute("aria-label", "검색 결과");
-  modal.append(field, status, list);
+  const actions = text("div", "search-actions");
+  actions.hidden = true;
+  const beside = text("button", "btn sm", "옆에 열기");
+  beside.type = "button";
+  beside.append(text("kbd", "", "Shift+Enter"));
+  actions.append(beside);
+  modal.append(field, status, list, actions);
   document.body.append(modal);
 
   let rows = [], flat = [], selected = 0, timer, generation = 0, previousFocus, handoffFocus;
 
   function select(index, scroll = false) {
     selected = index;
+    actions.hidden = !flat[index]?.besidePage;
     rows.forEach((button, i) => button.setAttribute("aria-selected", String(i === index)));
     const row = rows[index];
     if (row) {
@@ -61,12 +68,14 @@ export function mountSearchPalette({ commands, openIssue, openJournal, captureOp
     } else input.removeAttribute("aria-activedescendant");
   }
 
-  function run(index) {
+  function run(index, beside = false) {
     const result = flat[index];
-    if (!result) return;
+    if (!result || beside && !result.besidePage) return;
     modal.close();
-    result.run(handoffFocus);
+    if (beside) openBeside(result.besidePage, handoffFocus?.target ?? previousFocus);
+    else result.run(handoffFocus);
   }
+  beside.addEventListener("click", () => run(selected, true));
 
   function render(groups, message = "") {
     flat = [];
@@ -114,7 +123,7 @@ export function mountSearchPalette({ commands, openIssue, openJournal, captureOp
     timer = setTimeout(async () => {
       try {
         const { pages, tasks, journal = [], attachments = [] } = await api.search(query, {
-          include_journal: true, include_attachments: true,
+          include_journal: true, include_attachments: true, include_page_identity: Boolean(openBeside),
         });
         if (generation !== stamp || !modal.open) return;
         render([
@@ -122,7 +131,9 @@ export function mountSearchPalette({ commands, openIssue, openJournal, captureOp
             title: entry.date, snippet: entry.snippet, detail: "월간 일지", run: () => openJournal(journalHash(entry)),
           }))],
           ["페이지", pages.map(page => ({
-            ...page, detail: page.path, run: () => { location.hash = pageHash(page.path); },
+            ...page, detail: page.path,
+            besidePage: openBeside && page.type === "note" && (page.page_uid || page.created) ? page : null,
+            run: () => { location.hash = pageHash(page.path); },
           }))],
           ["할일", tasks.map(task => ({
             ...task, detail: "#" + task.id, run: () => openIssue(task.id),
@@ -169,7 +180,7 @@ export function mountSearchPalette({ commands, openIssue, openJournal, captureOp
       select(Math.max(0, Math.min(rows.length - 1, selected + (event.key === "ArrowDown" ? 1 : -1))), true);
     } else if (event.key === "Enter") {
       event.preventDefault();
-      run(selected);
+      run(selected, event.shiftKey);
     }
   });
   document.addEventListener("keydown", event => {

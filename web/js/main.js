@@ -25,6 +25,7 @@ import { closeInspector, flushInspectorMemo, openInspector } from "./inspector.j
 import { errorState, todayISO } from "./ui.js";
 import { flash, initShell, setCrumb } from "./shell.js";
 import { mountSearchPalette } from "./search-palette.js";
+import { mountWorkspaceSplit } from "./workspace-split.js";
 import { captureLauncherFocus, mountLauncher } from "./launcher.js";
 import { mayTakeFocus, saveLastView, startTarget, treeHas } from "./last-view.js";
 import { createRecentViews } from "./launcher-recent.js";
@@ -216,12 +217,15 @@ async function trashPage(node) {
 }
 
 async function refreshTree() {
-  const [tree, settings, stuck] = await Promise.all([api.tree(), api.settings().catch(() => ({})), api.treeBlockers().catch(() => ({}))]);
+  const [tree, settings, stuck] = await Promise.all([
+    api.tree({ includePageIdentity: true }), api.settings().catch(() => ({})), api.treeBlockers().catch(() => ({})),
+  ]);
   treeData = tree;
   blocked = stuck || {};
   try { rootTitles = JSON.parse(settings.root_titles || "{}"); } catch { rootTitles = {}; }
   setWikiPages(treeData);
   paintTree();
+  workspaceSplit.prune(splitNoteAt);
 }
 
 function showEvaluationWizard(parent, name) {
@@ -619,6 +623,11 @@ mountPublishDefaults(document.getElementById("btn-confluence-defaults"));
 installContextMenu();
 mountAiRequest();
 mountConnectorHub();
+const workspaceSplit = mountWorkspaceSplit(viewEl.parentElement, document.getElementById("search-trigger"));
+function splitNoteAt(path) {
+  const node = findNode(treeData, path);
+  return node?.type === "note" ? node : null;
+}
 const openLauncher = mountLauncher({
   loadRecent: async () => recentViews.list(recentViews.needsTree ? await api.tree().catch(() => undefined) : undefined),
 });
@@ -638,6 +647,7 @@ mountSearchPalette({
     if (location.hash === hash) return route();
     location.hash = hash;
   },
+  openBeside: workspaceSplit.open,
   captureOpener: captureLauncherFocus,
   commands: [
     { title: "새 할일 페이지", detail: "Ctrl+N · Alt+N", run: newTaskPage },
@@ -690,6 +700,7 @@ function focusEditorOnStart(shown) {
 
 refreshTree().then(() => {
   if (transitionAttempt !== 0) return;
+  workspaceSplit.restore(splitNoteAt);
   const target = startTarget(localStorage, location.hash, (path) => treeHas(treeData, path));
   if (target) replaceHash(target);
   return route().then(focusEditorOnStart);
