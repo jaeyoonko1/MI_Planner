@@ -543,17 +543,19 @@ function showPage(page, visit, source) {
   revealPageQuote(body, page, source);
 }
 
-function showAddForm(parent) {
+function showAddForm(parent, focusOnCancel) {
   replaceHash(settledHash);
-  return transition(settledHash, () => renderAddForm(parent));
+  return transition(settledHash, () => renderAddForm(parent, focusOnCancel));
 }
 
-function renderAddForm(parent) {
+function renderAddForm(parent, focusOnCancel) {
   const box = el("div", "card");
   box.append(el("h3", "", parent ? `하위 페이지 추가 — ${parent}` : "트리 추가"));
   const input = document.createElement("input");
   input.type = "text";
   input.placeholder = "제목";
+  let savedTitle;
+  setLeaveGuard(() => input.value !== savedTitle && input.value.trim() !== "");
   const titleField = el("label", "field", "제목");
   titleField.append(input);
   const types = chipGroup(TYPES, "note");
@@ -562,15 +564,20 @@ function renderAddForm(parent) {
   const err = el("div", "error");
   const ok = el("button", "btn", "만들기");
   const cancel = el("button", "btn ghost", "취소");
-  cancel.addEventListener("click", route);
+  cancel.addEventListener("click", async () => {
+    await route();
+    if (document.activeElement === document.body) focusOnCancel?.focus({ preventScroll: true });
+  });
   async function submit() {
     if (ok.disabled) return;
     if (types.getValue() === "board") return showEvaluationWizard(parent, input.value);
     const submittedAt = transitionAttempt;
     const submittedHash = location.hash;
+    const title = input.value;
     ok.disabled = true;
     try {
-      const page = await api.create(parent, input.value, types.getValue());
+      const page = await api.create(parent, title, types.getValue());
+      savedTitle = title;
       await refreshTree();
       if (box.isConnected && submittedAt === transitionAttempt && submittedHash === location.hash) {
         location.hash = toHash(page.path);
@@ -582,7 +589,9 @@ function renderAddForm(parent) {
     }
   }
   ok.addEventListener("click", submit);
-  input.addEventListener("keydown", (e) => e.key === "Enter" && submit());
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) submit();
+  });
   const actions = el("div", "actions");
   actions.append(ok, cancel);
   box.append(titleField, ...(parent ? [typeField] : []), err, actions);
@@ -612,6 +621,10 @@ const openLauncher = mountLauncher({
   loadRecent: async () => recentViews.list(recentViews.needsTree ? await api.tree().catch(() => undefined) : undefined),
 });
 const go = (path) => () => { location.hash = path; };
+function openTodayJournal() {
+  if (location.hash === "#/today") return route();
+  location.hash = "#/today";
+}
 const cycle = (target) => () => {
   const buttons = [...document.querySelectorAll(target + " button")];
   const at = buttons.findIndex((button) => button.getAttribute("aria-pressed") === "true");
@@ -626,6 +639,8 @@ mountSearchPalette({
   captureOpener: captureLauncherFocus,
   commands: [
     { title: "새 할일 페이지", detail: "Ctrl+N · Alt+N", run: newTaskPage },
+    { title: "오늘 일지 열기", detail: "오늘 날짜", run: openTodayJournal },
+    { title: "새 페이지 만들기", detail: "최상위 노트", run: () => showAddForm("", document.getElementById("search-trigger")) },
     { title: "구조 보기", detail: "", run: go("#/structure") },
     { title: "항목 관리", detail: "", run: go("#/structure/classes") },
     { title: "페이지 위치 규칙", detail: "", run: go("#/structure/rules") },
