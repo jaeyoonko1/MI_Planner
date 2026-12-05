@@ -8,10 +8,12 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, model_validator
 
 from app import db, issue_pages, memo, placement, top_trees
+from app.routers import canvas
 from app.routers.confluence_publish import ordinary_page_meta
 from app.vault import Vault, VaultError, content_revision
 
 router = APIRouter(prefix="/api/pages")
+router.include_router(canvas.router)
 
 
 def _vault(request: Request) -> Vault:

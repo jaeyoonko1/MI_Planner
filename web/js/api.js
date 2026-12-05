@@ -20,6 +20,9 @@ async function rawUpload(method, url, blob) {
 }
 
 const q = (path) => `?path=${encodeURIComponent(path)}`;
+const canvasQuery = ({ path, page_uid }, name) => new URLSearchParams({
+  path, page_uid, ...(name === undefined ? {} : { name }),
+});
 
 export const api = {
   connectorDiscovery: (signal) => request("GET", "/api/connectors/v1/discover", undefined, signal, "no-store"),
@@ -38,6 +41,11 @@ export const api = {
   writePage: (path, content, revision, expectedPageUid) => request("PUT", `/api/pages${q(path)}`, {
     content, content_revision: revision, expected_page_uid: expectedPageUid,
   }),
+  canvas: (owner) => request("GET", "/api/pages/canvas?" + canvasQuery(owner)),
+  saveCanvas: (owner, data) => request("PUT", "/api/pages/canvas?" + canvasQuery(owner), data),
+  canvasSource: (source) => request("GET", "/api/pages/canvas/source?" + canvasQuery(source)),
+  canvasImages: (source) => request("GET", "/api/pages/canvas/images?" + canvasQuery(source)).then(data => data.names),
+  canvasImageUrl: (source, name) => "/api/pages/canvas/image?" + canvasQuery(source, name),
   externalRefs: (path) => request("GET", `/api/pages/external-refs${q(path)}`),
   getState: (path) => request("GET", `/api/pages/state${q(path)}`),
   putState: (path, state) => request("PUT", `/api/pages/state${q(path)}`, { state }),

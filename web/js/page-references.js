@@ -1,4 +1,5 @@
 import { api } from "./api.js";
+import { mountCanvasButton } from "./page-canvas.js";
 import { mountPageGraph } from "./page-graph.js";
 import { el } from "./ui.js";
 
@@ -9,6 +10,7 @@ export function sameSource(previous, current) {
 }
 
 export async function verifyReference(page, kind, entry) {
+  if (kind === "canvas") return api.canvasSource(entry);
   const result = await api.references(page.path, page.meta.page_uid, entry.path || page.path);
   if (kind === "issues") return result.issues.find(issue => issue.issue_uid === entry.issue_uid);
   const lines = result[kind].filter(line => sameSource(entry, line) && line.date === entry.date
@@ -31,6 +33,7 @@ export function mountReferences(host, page, onOpen) {
   if (title) title.after(details);
   else host.prepend(details);
   mountPageGraph(details, page);
+  mountCanvasButton(details, page, onOpen);
   let request;
   let opening = false;
 

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { matchesRevision, sameSource, verifyReference } from "../js/page-references.js";
+
+globalThis.window = new EventTarget();
+const { matchesRevision, sameSource, verifyReference } = await import("../js/page-references.js");
 
 const target = { path: "대상", meta: { page_uid: "target" } };
 const entry = { path: "일지/2026/2026-12", created: "first", date: "2026-12-05", line_key: "line", line: 3 };
@@ -33,4 +35,13 @@ const original = "- [[대상]]";
 const revision = createHash("sha256").update(original).digest("hex");
 assert.equal(await matchesRevision(original, revision), true);
 assert.equal(await matchesRevision(`\`\`\`\n${original}\n\`\`\``, revision), false);
-console.log("page references: verified source identity, location, duplicate quotes, issue ID reuse and revision");
+
+globalThis.fetch = async (url) => {
+  const source = new URL(url, "http://localhost");
+  assert.equal(source.pathname, "/api/pages/canvas/source");
+  assert.equal(source.searchParams.get("path"), moved.path);
+  assert.equal(source.searchParams.get("page_uid"), moved.page_uid);
+  return Response.json({ error: "페이지가 이동했거나 바뀌었어요." }, { status: 404 });
+};
+await assert.rejects(verifyReference(target, "canvas", moved), { status: 404 });
+console.log("page references: verified source identity, location, duplicate quotes, issue ID reuse, revision and Canvas");

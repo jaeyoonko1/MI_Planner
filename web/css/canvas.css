@@ -1,0 +1,62 @@
+.canvas-launch { display: block; margin: 0 0 8px; }
+.canvas-launch.btn {
+  background: var(--panel); border-color: var(--line); color: var(--text-2);
+  font-size: var(--fs-min); min-height: 28px; box-shadow: none;
+}
+.canvas-launch.btn:hover { background: var(--sel-bg); color: var(--sel-fg); }
+.sheet.canvas-sheet {
+  width: min(1260px, calc(100vw - 36px)); max-width: none;
+}
+.canvas-sheet .sheet-b { display: grid; gap: 10px; padding-block: 12px; }
+.canvas-sheet .sheet-f { align-items: center; flex-wrap: wrap; }
+.canvas-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.canvas-tools .btn, .canvas-pick .btn { background: var(--panel-2); border-color: var(--line-2); color: var(--text); }
+.canvas-tools .btn[aria-pressed="true"] { background: var(--sel-bg); border-color: var(--sel-bd); color: var(--sel-fg); }
+.canvas-tools .btn:disabled { opacity: .45; }
+.canvas-feedback { min-height: 20px; margin: 0; color: var(--muted); font-size: var(--fs-min); }
+.canvas-feedback.error { color: var(--red); }
+.canvas-viewport {
+  overflow: auto; height: clamp(245px, 58vh, 680px);
+  border: 1px solid var(--line-2); border-radius: 11px; background: var(--bg);
+}
+.canvas-stage {
+  position: relative; background-image: radial-gradient(circle, var(--line-2) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+.canvas-arrows, .canvas-cards { position: absolute; inset: 0; }
+.canvas-arrows { width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.canvas-cards { pointer-events: none; }
+.canvas-arrow { color: var(--blue); }
+.canvas-arrow .canvas-stroke { stroke: currentColor; stroke-width: 2; fill: none; }
+.canvas-arrow .canvas-hit { stroke: transparent; fill: none; stroke-width: 15; pointer-events: stroke; cursor: pointer; }
+.canvas-arrow:focus-visible, .canvas-arrow.selected { color: var(--accent); outline: none; }
+.canvas-arrow:focus-visible .canvas-stroke, .canvas-arrow.selected .canvas-stroke { stroke-width: 4; }
+.canvas-marker { fill: var(--blue); }
+.canvas-card {
+  position: absolute; width: 210px; height: 150px; box-sizing: border-box;
+  display: grid; grid-template-rows: 33px minmax(0, 1fr); overflow: hidden;
+  border: 1px solid var(--line-2); border-radius: 10px; background: var(--panel); color: var(--text);
+  box-shadow: 0 4px 14px rgb(0 0 0 / .14); pointer-events: auto;
+}
+.canvas-card.selected { border-color: var(--accent); outline: 1px solid var(--accent); z-index: 1; }
+.canvas-grip {
+  padding: 4px 9px; text-align: start; font: inherit; font-size: var(--fs-min); font-weight: 650;
+  color: var(--text-2); background: var(--panel-2); border: 0; border-bottom: 1px solid var(--line);
+  touch-action: none; cursor: grab; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.canvas-grip:active { cursor: grabbing; }
+.canvas-grip:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.canvas-card-content { display: grid; min-height: 0; gap: 6px; padding: 8px; overflow: auto; overflow-wrap: anywhere; }
+.canvas-card img { display: block; max-width: 100%; width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+.canvas-card textarea, .canvas-pick input {
+  border: 1px solid var(--line); border-radius: 7px; padding: 7px; font: inherit;
+  color: var(--text); background: var(--panel-2);
+}
+.canvas-card textarea { width: 100%; min-height: 0; resize: none; }
+.canvas-card .btn { align-self: end; justify-self: start; }
+.canvas-path { font-size: var(--fs-min); color: var(--muted); }
+.canvas-pick { display: grid; gap: 10px; }
+.canvas-pick-list { display: grid; gap: 5px; max-height: 45vh; overflow: auto; }
+.canvas-pick-list .btn { justify-content: flex-start; height: auto; min-height: 34px; text-align: start; white-space: normal; }
+.canvas-pick-image { display: flex; gap: 8px; align-items: center; }
+.canvas-pick-image img { width: 52px; height: 38px; object-fit: contain; background: var(--bg); }
