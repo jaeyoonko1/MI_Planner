@@ -20,6 +20,7 @@
 }
 .publish-form { width: 100%; }
 .publish-body > [hidden] { display: none; }
+.publish-form > [hidden] { display: none; }
 .publish-fields { display: grid; justify-items: start; gap: 8px; border: 0; padding: 0; margin: 0; min-width: 0; }
 .publish-label { font-size: var(--fs-min); font-weight: 650; }
 .publish-choices { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -36,3 +37,12 @@
 }
 .publish-status, .publish-hint { margin: 0; color: var(--muted); font-size: var(--fs-min); }
 .publish-status:empty { display: none; }
+.publish-preview {
+  max-height: min(240px, 35vh);
+  overflow: auto;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

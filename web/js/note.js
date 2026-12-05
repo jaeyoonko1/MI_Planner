@@ -34,6 +34,12 @@ export async function flushNote() {
   return current ? current.flush() : true;
 }
 
+export async function flushNoteForPublish(path) {
+  const note = current;
+  if (note?.path !== path || !await note.flush() || current !== note) return null;
+  return note.getRevision();
+}
+
 export function closeNote() {
   const c = current;
   current = null;
@@ -939,7 +945,7 @@ export function renderNote(host, page) {
       return saved.content_revision;
     },
   });
-  current = { flush: ctl.flush, destroy: ctl.destroy };
+  current = { path, flush: ctl.flush, getRevision: ctl.getRevision, destroy: ctl.destroy };
   host.replaceChildren(ctl.el);
   const attachments = mountPptPanel(path);
   if (ctl.toolsBody) {

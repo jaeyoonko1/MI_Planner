@@ -1,8 +1,13 @@
 import { chipGroup } from "./chips.js";
+import { flushNoteForPublish } from "./note.js";
+import { button, confirmSheet, openSheet } from "./sheet.js";
 import { el } from "./ui.js";
 
+const apiPath = "/api/pages/confluence-publish";
 const modes = { inherit: "앱 기본값", on: "켜기", off: "끄기" };
 const schedules = { manual: "수동", on_save: "저장 직후", idle_5m: "변경 후 5분", daily: "매일" };
+const results = { created: "Confluence에 새 페이지를 게시했어요.", updated: "Confluence 페이지를 갱신했어요.",
+  unchanged: "현재 저장본은 이미 게시됐어요." };
 
 function choices(label, values, initial) {
   const options = Object.entries(values).map(([value, label]) => ({ value, label }));
@@ -18,9 +23,20 @@ function stateLabel(state) {
   return `${state.target} · ${schedules[state.schedule]}`;
 }
 
-async function requestPolicy(url, update) {
+function targetPicker(targets, value, fallback) {
+  const label = el("label", "publish-target", "목적지");
+  const select = el("select");
+  select.add(new Option(fallback, ""));
+  for (const name of targets) select.add(new Option(name, name));
+  if (value && !targets.includes(value)) select.add(new Option(`${value} (등록 해제됨)`, value));
+  select.value = value || "";
+  label.append(select);
+  return { label, select };
+}
+
+async function requestPolicy(url, update, method = update ? "PUT" : "GET") {
   const response = await fetch(url, {
-    method: update ? "PUT" : "GET",
+    method,
     mode: "same-origin",
     headers: { "X-MI-Publish-Policy": "1", ...(update && { "Content-Type": "application/json" }) },
     body: update ? JSON.stringify(update) : undefined,
@@ -45,47 +61,92 @@ export function mountPublishPolicy(view, page) {
   details.append(summary, body);
   anchor.after(details);
   const query = new URLSearchParams({ path: page.path, page_uid: page.meta.page_uid });
-  const url = "/api/pages/confluence-publish?" + query;
+  const url = apiPath + "?" + query;
 
   function render(state, feedback = "") {
     summary.textContent = `Confluence 게시 설정 · ${stateLabel(state)}`;
     const form = el("form", "publish-form");
     const fields = el("fieldset", "publish-fields");
     const mode = choices("게시 여부", modes, state.policy.mode);
-    const schedule = choices("게시 주기", { "": "앱 기본값", ...schedules }, state.policy.schedule || "");
-    const targetLabel = el("label", "publish-target", "목적지");
-    const target = el("select");
-    target.add(new Option("앱 기본값", ""));
-    for (const name of state.targets) target.add(new Option(name, name));
-    if (state.policy.target && !state.targets.includes(state.policy.target)) {
-      target.add(new Option(`${state.policy.target} (등록 해제됨)`, state.policy.target));
-    }
-    target.value = state.policy.target || "";
-    const save = el("button", "btn sm pri", "설정 저장");
+    const schedule = choices("게시 주기", { "": "페이지 기본값", ...schedules }, state.policy.schedule || "");
+    const target = targetPicker(state.targets, state.policy.target, "페이지 기본값");
+    const save = el("button", state.can_publish ? "btn sm ghost" : "btn sm pri", "설정 저장");
+    save.type = "submit";
+    const publish = button("지금 게시", state.can_publish ? "sm pri" : "sm ghost", submitPublish);
+    publish.disabled = !state.can_publish;
+    const actions = el("div", "publish-choices");
+    actions.append(save, publish);
+    const hint = !state.enabled ? "게시하려면 설정에서 켜기를 선택해 주세요."
+      : !state.ready ? "등록된 게시 목적지를 먼저 선택해 주세요."
+      : !state.can_publish ? "이 목적지에 승인된 게시 연결이 필요해요."
+      : "지금 게시를 실행하면 노트를 저장하고 선택한 목적지에 게시해요.";
     const reload = el("button", "btn sm", "다시 불러오기");
     reload.type = "button";
     reload.hidden = true;
     reload.addEventListener("click", load);
-    targetLabel.append(target);
     fields.append(
       el("div", "publish-label", "게시 여부"), mode,
-      targetLabel,
+      target.label,
       el("div", "publish-label", "게시 주기"), schedule,
-      el("p", "publish-hint", "설정만 저장돼요. 실제 게시 연결은 준비 중이에요."), save,
+      el("p", "publish-hint", state.schedule !== "manual" && state.enabled
+        ? `${hint} 자동 실행은 준비 중이에요.` : hint), actions,
     );
     form.append(fields);
     status.textContent = feedback;
     body.replaceChildren(form, reload, status);
+    const selectedPolicy = () => ({ mode: mode.getValue(), target: target.select.value || null,
+      schedule: schedule.getValue() || null });
+
+    async function submitPublish() {
+      const policy = selectedPolicy();
+      if (policy.mode !== state.policy.mode || policy.target !== (state.policy.target || null)
+          || policy.schedule !== (state.policy.schedule || null)) {
+        status.textContent = "게시 설정을 먼저 저장해 주세요.";
+        return;
+      }
+      fields.disabled = true;
+      status.textContent = "게시할 저장본을 준비하는 중…";
+      try {
+        const revision = await flushNoteForPublish(page.path);
+        if (!revision) throw new Error("노트를 저장하지 못했어요. 편집 화면에서 저장을 확인해 주세요.");
+        if (!details.isConnected) return;
+        const pending = await requestPolicy(apiPath + "/prepare?" + query,
+          { expected: state.policy, target: state.target, binding_revision: state.binding_revision,
+            content_revision: revision }, "POST");
+        if (!details.isConnected) return;
+        status.textContent = "";
+        const preview = el("pre", "publish-preview", pending.markdown || "(빈 본문)");
+        preview.tabIndex = 0;
+        preview.setAttribute("aria-label", "게시할 저장본");
+        const confirmed = await confirmSheet({
+          title: "Confluence에 지금 게시",
+          sub: `목적지 ${pending.alias} · ID ${pending.destination_id}`,
+          content: [el("p", "", pending.title), el("p", "publish-status", `저장본 ${pending.revision}`), preview],
+          confirmLabel: "이 저장본 게시",
+        });
+        if (!confirmed || !details.isConnected) return;
+        status.textContent = "확인한 저장본을 게시하는 중…";
+        const response = await requestPolicy(apiPath + "/now?" + query, { approval: pending.approval }, "POST");
+        status.textContent = results[response.result] || "게시 결과를 확인할 수 없어요.";
+      } catch (error) {
+        status.textContent = error.message;
+        reload.hidden = error.status !== 409;
+      } finally {
+        fields.disabled = false;
+        if (details.isConnected) publish.focus();
+      }
+    }
+
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      const policy = { mode: mode.getValue(), target: target.value || null, schedule: schedule.getValue() || null };
+      const policy = selectedPolicy();
       fields.disabled = true;
       status.textContent = "설정 저장 중…";
       try {
         const saved = await requestPolicy(url, { expected: state.policy, policy });
         if (details.isConnected) {
           render(saved, "게시 설정을 저장했어요.");
-          body.querySelector('button.btn.pri').focus();
+          body.querySelector('button[type="submit"]').focus();
         }
       } catch (error) {
         if (details.isConnected) {
@@ -115,5 +176,63 @@ export function mountPublishPolicy(view, page) {
 
   details.addEventListener("toggle", () => {
     if (details.open && !body.hasChildNodes()) load();
+  });
+}
+
+export function mountPublishDefaults(trigger) {
+  trigger.addEventListener("click", () => {
+    let pending = false;
+    const sheet = openSheet({ title: "Confluence 게시 기본값", sub: "앞으로 만드는 일반 노트에 적용돼요.",
+      canClose: () => !pending });
+    const status = el("p", "publish-status");
+    status.setAttribute("role", "status");
+    sheet.foot.append(button("닫기", "", () => { if (!pending) sheet.close(); }));
+    const url = apiPath + "/defaults";
+
+    async function load() {
+      status.textContent = "앱 기본값을 불러오는 중…";
+      sheet.body.replaceChildren(status);
+      try {
+        const state = await requestPolicy(url);
+        if (!sheet.dlg.open) return;
+        const form = el("form", "publish-form");
+        const fields = el("fieldset", "publish-fields");
+        const mode = choices("게시 여부", { on: "켜기", off: "끄기" }, state.defaults.enabled ? "on" : "off");
+        const target = targetPicker(state.targets, state.defaults.target, "선택 안 함");
+        const schedule = choices("게시 주기", schedules, state.defaults.schedule);
+        const save = el("button", "btn pri", "기본값 저장");
+        fields.append(el("div", "publish-label", "게시 여부"), mode, target.label,
+          el("div", "publish-label", "게시 주기"), schedule, save);
+        const reload = button("다시 불러오기", "sm", load);
+        reload.hidden = true;
+        status.textContent = "";
+        form.append(fields, reload, status);
+        sheet.body.replaceChildren(form);
+        form.addEventListener("submit", async (event) => {
+          event.preventDefault();
+          if (pending) return;
+          pending = fields.disabled = true;
+          status.textContent = "앱 기본값을 저장하는 중…";
+          try {
+            const defaults = { enabled: mode.getValue() === "on", target: target.select.value || null,
+              schedule: schedule.getValue() };
+            const saved = await requestPolicy(url, { expected: state.defaults, defaults });
+            state.defaults = saved.defaults;
+            reload.hidden = true;
+            status.textContent = "새 노트의 기본값을 저장했어요.";
+          } catch (error) {
+            status.textContent = error.message;
+            reload.hidden = error.status !== 409;
+          } finally {
+            pending = fields.disabled = false;
+            save.focus();
+          }
+        });
+      } catch (error) {
+        status.textContent = error.message;
+        sheet.body.append(button("다시 시도", "sm", load));
+      }
+    }
+    load();
   });
 }

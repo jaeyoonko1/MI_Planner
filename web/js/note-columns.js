@@ -715,6 +715,7 @@ export function mountNoteColumns(mountEditor, cfg) {
       else next.editor.focus();
     },
     isBusy,
+    getRevision: () => revision,
     contains: node => root.contains(node),
     focus: () => columns[currentColumn].editor.focus(),
     async flush() {

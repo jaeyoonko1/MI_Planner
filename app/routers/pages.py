@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, model_validator
 
 from app import db, issue_pages, memo, placement, top_trees
-from app.confluence_publish import initial_meta
+from app.routers.confluence_publish import ordinary_page_meta
 from app.vault import Vault, VaultError, content_revision
 
 router = APIRouter(prefix="/api/pages")
@@ -137,7 +137,10 @@ def create_page(request: Request, body: PageCreate) -> dict:
             title = top_trees.check_name(_vault(request), body.title, names=top_trees.display_names(conn))
         finally:
             conn.close()
-    return _vault(request).create(body.parent, title, body.type, extra_meta=initial_meta(body.parent, body.type))
+    vault = _vault(request)
+    with vault.content_lock():
+        meta = ordinary_page_meta(request, body.parent, body.type)
+        return vault.create(body.parent, title, body.type, extra_meta=meta)
 
 
 @router.get("/tree-blockers")

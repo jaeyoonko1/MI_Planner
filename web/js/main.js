@@ -1,6 +1,6 @@
 import { api } from "./api.js";
 import { mountConfluenceImport } from "./confluence-import.js";
-import { mountPublishPolicy } from "./confluence-publish.js";
+import { mountPublishDefaults, mountPublishPolicy } from "./confluence-publish.js";
 import { chipGroup } from "./chips.js";
 import { renderTree, SYSTEM_ROOTS } from "./tree.js";
 import { loadJournal, renderJournal } from "./journal.js";
@@ -604,6 +604,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 initShell();
+mountPublishDefaults(document.getElementById("btn-confluence-defaults"));
 installContextMenu();
 mountAiRequest();
 mountConnectorHub();
