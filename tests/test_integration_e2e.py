@@ -144,8 +144,11 @@ def test_index_html_uses_only_local_assets() -> None:
 
 
 def test_run_bat_and_paths_are_windows_friendly() -> None:
+    from app.windows_update import HOST, PORT
+
     bat = (ROOT / "run.bat").read_text(encoding="utf-8")
-    assert "127.0.0.1" in bat and "0.0.0.0" not in bat and "8765" in bat
+    assert '-m app.windows_update run' in bat
+    assert HOST == "127.0.0.1" and PORT == 8765
     reqs = (ROOT / "requirements.txt").read_text(encoding="utf-8").lower()
     assert "fastapi" in reqs and "uvicorn" in reqs
     cfg = json.loads((ROOT / ".claude" / "launch.json").read_text(encoding="utf-8")) if (ROOT / ".claude" / "launch.json").exists() else {}

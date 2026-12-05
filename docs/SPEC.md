@@ -561,7 +561,7 @@ data/recipes/.trash/                           정리된 blob (바로 지우지 
 
 ### 4.8 전체화면 바로가기 (V-018, D-51)
 
-> 배포·업데이트: 저장소 루트의 `update.bat`(서버 종료 확인 → `git fetch` → 이력이 이어지지 않으면 중단·새 clone 안내 → `git pull --ff-only` → requirements 변경 시 의존성 갱신(`wheels` 폴더가 있으면 오프라인 설치) → `run.bat` 재시작 → 현재 버전 출력). `data`·`vault`·`config`는 건드리지 않는다.
+> 배포·업데이트: `update.bat`은 정상 종료를 확인하고 이어지는 원격 `main`을 검증한다. 직전 백업으로 새 설치에 데이터를 복원하고 실행 환경과 앱 시작을 검사한 뒤 선택된 설치를 전환한다. [Windows 업데이트와 복구](WINDOWS_RECOVERY.md)
 
 - Git에서 제외되는 `config/local.json`의 `launcher` 섹션에 활성화, 허용 링크 오리진과 등록된 항목을 저장한다. 브라우저에는 고정 ID와 순서만 별도로 저장한다. SQLite 스키마 변경은 없다. 설정값을 공유·검색·내보내기·로그에 포함하지 않는다.
 - `GET /api/launcher`는 `{items, invalid}`를 반환한다. 항목은 ID, 표시명, 별칭, 유형, 사용 가능 여부, 검증된 링크 URL(링크일 때만)을 가진다. 비활성·오류는 런처 범위에서 처리한다.

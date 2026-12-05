@@ -3,6 +3,7 @@ data/*.db
 data/*.db-*
 data/doi/
 backups/
+.mi-update/
 vault/
 recipe_cache/
 config/local.json

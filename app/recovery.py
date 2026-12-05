@@ -17,9 +17,11 @@ from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
+from uuid import uuid4
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
 
 from app import db
+from app.install_state import InstallStateError, selected_install
 from app.vault_content import content_write_lock
 
 SEOUL = timezone(timedelta(hours=9))
@@ -159,6 +161,17 @@ def _check_archive(path: Path, marker: bytes) -> None:
 def daily(db_path: Path, vault: Path, folder: Path, *, day: date | None = None) -> Path:
     """Publish at most one completed archive per Seoul date, using the writer's lock order."""
     day = day or datetime.now(SEOUL).date()
+    return _backup(db_path, vault, folder / f"mi-planner-{day.isoformat()}.zip")
+
+
+def before_update(db_path: Path, vault: Path, folder: Path) -> Path:
+    """Always capture this attempt, even when a daily archive already exists."""
+    stamp = datetime.now(SEOUL).strftime("%Y%m%d-%H%M%S")
+    return _backup(db_path, vault, folder / f"mi-planner-before-update-{stamp}-{uuid4().hex}.zip")
+
+
+def _backup(db_path: Path, vault: Path, target: Path) -> Path:
+    folder = target.parent
     if folder.resolve().is_relative_to(vault.resolve()) or folder.resolve().is_relative_to(db_path.parent.resolve()):
         raise RecoveryError("백업 폴더를 원본 DB와 보관함 밖에 지정해 주세요.")
     if not (stat.S_ISDIR(_mode(vault)) and stat.S_ISDIR(_mode(db_path.parent)) and stat.S_ISREG(_mode(db_path))):
@@ -166,7 +179,6 @@ def daily(db_path: Path, vault: Path, folder: Path, *, day: date | None = None) 
     folder.mkdir(parents=True, exist_ok=True)
     if not stat.S_ISDIR(_mode(folder)):
         raise RecoveryError("백업 폴더를 확인해 주세요.")
-    target = folder / f"mi-planner-{day.isoformat()}.zip"
     source_key = "\0".join(os.path.normcase(path.resolve()) for path in (db_path, vault))
     marker = MARKER + b" " + sha256(source_key.encode("utf-8")).hexdigest().encode("ascii")
     if os.path.lexists(target):
@@ -246,7 +258,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="MI_Planner 백업 및 복구")
     commands = parser.add_subparsers(dest="command", required=True)
     backup = commands.add_parser("daily", help="오늘의 백업 ZIP 생성")
-    backup.add_argument("--root", type=Path, default=db.ROOT, help="원본 MI_Planner 폴더")
+    backup.add_argument("--root", type=Path, help="원본 MI_Planner 폴더 (기본값 현재 실행 버전)")
     backup.add_argument("--backup-dir", type=Path, help="백업 저장 폴더 (기본값 backups)")
     recover = commands.add_parser("restore", help="새 폴더에 ZIP 복구")
     recover.add_argument("archive", type=Path)
@@ -254,10 +266,11 @@ def main() -> int:
     args = parser.parse_args()
     try:
         if args.command == "daily":
-            result = daily(args.root / DATABASE, args.root / "vault", args.backup_dir or args.root / "backups")
+            root = args.root or selected_install(db.ROOT)
+            result = daily(root / DATABASE, root / "vault", args.backup_dir or root / "backups")
         else:
             result = restore(args.archive, args.destination)
-    except RecoveryError as exc:
+    except (RecoveryError, InstallStateError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
     except (OSError, sqlite3.Error, BadZipFile, NotImplementedError, EOFError, zlib.error) as exc:
