@@ -2,9 +2,9 @@
 
 > 공개 GitHub 저장소의 `main`에서 읽는 개발 진행표입니다. HTML은 Actions 아티팩트로 제공하며 GitHub Pages에는 게시하지 않습니다. 실제 업무 데이터와 로컬 설정은 포함하지 않습니다.
 
-**최종 갱신:** 2026. 12. 05. 09:59 (KST)　·　**원본 FLOW:** 2026-12-05　·　**커밋:** [830011a](https://github.com/jaeyoonko1/MI_Planner/commit/830011a6b432a4057168176cfdf49acd9f9b5c73)
+**최종 갱신:** 2026. 12. 05. 10:04 (KST)　·　**원본 FLOW:** 2026-12-05　·　**커밋:** [55c4856](https://github.com/jaeyoonko1/MI_Planner/commit/55c4856ad8fabcc249bd0f3d1e9400d80302bd57)
 
-**최신 작업:** fix: guard journal edits by day revision
+**최신 작업:** feat: verify Windows updates and recover on startup
 
 ## 전체 진행률
 
