@@ -9,7 +9,7 @@ import { getFolds, setFolds } from "./foldstore.js";
 import { keyAction } from "./lineeditor-core.js";
 import { bindNoteTables } from "./note-table.js";
 import { isInlineDoc, planPaste } from "./paste-doc.js";
-import { createNotePaste } from "./note-paste.js";
+import { createNotePaste, isPhotoPosition } from "./note-paste.js";
 import { editorKeys } from "./lineeditor.js";
 import { paragraphDepth, plainLine, runNoteLineAction } from "./note-lines.js";
 import { mountNoteColumns } from "./note-columns.js";
@@ -29,6 +29,7 @@ const SAVE_DELAY_MS = 700;
 const WIDTH_CHOICES = [["auto", "자동"], ["small", "소형"], ["480", "480"], ["720", "720"], ["orig", "원본"]];
 
 let current = null; // {flush} of the note page being edited
+let photoDrag = null;
 
 export async function flushNote() {
   return current ? current.flush() : true;
@@ -477,6 +478,42 @@ export function mountEditor(cfg) {
   const notePaste = createNotePaste({ ed, fileUrl: cfg.fileUrl, upload: cfg.upload, noteTables, setStatus, schedule, applyFolds });
   cleanups.push(notePaste.destroy);
   let composing = false; // IME guard: a paste during composition stays plain text
+  if (cfg.upload) {
+    const insertPhoto = el("button", "nb txt", "이미지 삽입");
+    insertPhoto.type = "button";
+    const picker = el("input");
+    picker.type = "file";
+    picker.accept = "image/png,image/jpeg,image/gif,image/webp,image/bmp";
+    picker.multiple = true;
+    picker.hidden = true;
+    bar.insertBefore(insertPhoto, foldBtn);
+    bar.append(picker);
+    let lastCaret = null;
+    let pendingCaret = null;
+    // The shared toolbar and the native picker can take focus from the active column.
+    ed.addEventListener("focusout", () => { lastCaret = notePaste.bookmark(); });
+    insertPhoto.addEventListener("mousedown", () => {
+      if (document.activeElement === ed) lastCaret = notePaste.bookmark();
+    });
+    insertPhoto.addEventListener("click", () => {
+      if (composing) return;
+      pendingCaret = document.activeElement === ed ? notePaste.bookmark() : lastCaret;
+      if (!pendingCaret) {
+        toast("본문에서 이미지를 넣을 위치를 선택해 주세요.");
+        return;
+      }
+      picker.value = "";
+      picker.click();
+    });
+    picker.addEventListener("cancel", () => { pendingCaret = null; });
+    picker.addEventListener("change", (e) => {
+      const target = pendingCaret;
+      pendingCaret = null;
+      const files = imagesOf(picker);
+      picker.value = "";
+      if (files.length && target?.restore()) notePaste.pasteFiles(files, () => guardFolded(e, selectionRange(), true));
+    });
+  }
   ed.addEventListener("compositionstart", () => {
     composing = true;
     // A selection that reaches folded sub-lines would be replaced by the first composed character, and a composition
@@ -521,22 +558,62 @@ export function mountEditor(cfg) {
       toast(doc.notes[0], { error: true }); // nothing could be taken over: say why
     }
   });
+  const dragScope = cfg.documentMarkdown || ed;
+  const isPhotoMove = () => photoDrag?.scope === dragScope;
+  ed.addEventListener("dragstart", (e) => {
+    if (composing || !e.target.matches('img[data-file]') || e.target.closest('[contenteditable="false"]')) return;
+    // Dragging a photo over an existing text selection must use only the photo as its source.
+    selectPhoto(e.target);
+    e.dataTransfer.clearData();
+    e.dataTransfer.setData("text/html", e.target.outerHTML);
+    e.dataTransfer.effectAllowed = "move";
+    photoDrag = { image: e.target, editor: ed, scope: dragScope };
+    hideBar(true);
+  });
+  const clearPhotoDrag = () => { if (photoDrag?.editor === ed) photoDrag = null; };
+  const guardOutsideDrop = e => {
+    if (photoDrag?.editor === ed && !e.target.closest(".note-editor")) e.preventDefault();
+  };
+  document.addEventListener("dragend", clearPhotoDrag, true);
+  document.addEventListener("drop", guardOutsideDrop, true);
+  cleanups.push(() => {
+    document.removeEventListener("dragend", clearPhotoDrag, true);
+    document.removeEventListener("drop", guardOutsideDrop, true);
+    clearPhotoDrag();
+  });
+  const dropRange = e => {
+    if (composing || !isPhotoPosition(e.target)) return null;
+    const range = document.caretRangeFromPoint(e.clientX, e.clientY);
+    return range && ed.contains(range.startContainer) && isPhotoPosition(range.startContainer) ? range : null;
+  };
   ed.addEventListener("dragover", (e) => {
+    if (photoDrag) {
+      if (!isPhotoMove() || !dropRange(e)) {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "none";
+      }
+      return;
+    }
     // In protected mode the browser exposes item types before it exposes any File objects.
     if ([...e.dataTransfer.items].some(item => item.kind === "file" && item.type.startsWith("image/"))) e.preventDefault();
   });
   ed.addEventListener("drop", async (e) => {
+    if (photoDrag) {
+      const range = dropRange(e);
+      // Reject before the browser deletes the source, including beforeinput's folded-line guard.
+      if (!isPhotoMove() || !range || !photoDrag.editor.contains(photoDrag.image)) e.preventDefault();
+      else guardFolded(e, range);
+      return;
+    }
     const imgs = imagesOf(e.dataTransfer);
     if (!imgs.length) return;
     e.preventDefault();
-    if (composing || e.target.closest('[contenteditable="false"]')) return;
-    const range = document.caretRangeFromPoint(e.clientX, e.clientY);
+    const range = dropRange(e);
+    if (!range) return;
     ed.focus({ preventScroll: true });
-    if (range && ed.contains(range.startContainer)) {
-      const sel = getSelection();
-      sel.removeAllRanges();
-      sel.addRange(range);
-    }
+    const sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
     await notePaste.pasteFiles(imgs, () => guardFolded(e, selectionRange(), true));
   });
 
@@ -629,20 +706,23 @@ export function mountEditor(cfg) {
     if (!quiet) schedule();
   }
   ed.addEventListener("mouseover", (e) => {
-    if (pinned) return; // a clicked/selected image keeps its bar until something else is done
+    if (pinned || isPhotoMove()) return; // the size toolbar must not cover the drop caret
     if (e.target.tagName === "IMG") showBar(e.target);
     else hideSoon();
   });
   ed.addEventListener("mouseleave", hideSoon);
   ib.addEventListener("mouseleave", hideSoon);
+  function selectPhoto(image) {
+    ed.focus({ preventScroll: true });
+    const range = document.createRange();
+    range.selectNode(image);
+    const sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
   ed.addEventListener("click", (e) => {
     if (e.target.matches('img[data-file]') && !e.target.closest('[contenteditable="false"]') && !e.shiftKey) {
-      ed.focus({ preventScroll: true });
-      const range = document.createRange();
-      range.selectNode(e.target);
-      const sel = getSelection();
-      sel.removeAllRanges();
-      sel.addRange(range);
+      selectPhoto(e.target);
       showBar(e.target, true);
     }
     else if (pinned) hideBar(true);
@@ -675,6 +755,7 @@ export function mountEditor(cfg) {
     handle.addEventListener("pointercancel", up);
   });
   const onSel = () => { // an image selected with the keyboard (Shift+arrow) shows the bar too
+    if (isPhotoMove()) return;
     const s = getSelection();
     if (!s.rangeCount || !ed.contains(s.anchorNode)) return;
     const r = s.getRangeAt(0);
@@ -773,6 +854,19 @@ export function mountEditor(cfg) {
       range = document.createRange();
       range.setStart(target.startContainer, target.startOffset);
       range.setEnd(target.endContainer, target.endOffset);
+    }
+    if (isPhotoMove() && t === "deleteByDrag") {
+      const source = photoDrag.image;
+      const moved = range?.cloneContents();
+      if (photoDrag.editor !== ed || !range?.intersectsNode(source) || moved.textContent
+          || moved.querySelectorAll("img").length !== 1 || moved.querySelector("ul, ol, br")) {
+        e.preventDefault();
+        return;
+      }
+    }
+    if (isPhotoMove() && t === "insertFromDrop" && photoDrag.image.isConnected) {
+      e.preventDefault();
+      return;
     }
     guardFolded(e, range, t === "insertParagraph" || t === "insertLineBreak");
   }, true);

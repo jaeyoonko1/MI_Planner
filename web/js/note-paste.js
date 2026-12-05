@@ -9,6 +9,11 @@ import { toast } from "./toast.js";
 const IMAGE_EXT = { "image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp", "image/bmp": ".bmp" };
 const SOURCE_ATTRS = ["data-gap", "data-i", "data-pre", "data-end", "data-sig"];
 
+export function isPhotoPosition(node) {
+  const element = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
+  return Boolean(element && !element.closest('a, code, pre, [contenteditable="false"]'));
+}
+
 /** Reads every picture the HTML refers to that the browser may read and stores it. Returns { refs, failed }. */
 export async function storeImages(images, { upload, fileUrl, origin = globalThis.location?.origin, onProgress, read = fetch }) {
   const refs = new Map();
@@ -63,24 +68,41 @@ export function createNotePaste(ctx) {
   const eol = () => ed.dataset.eol || "\n";
   let editVersion = 0;
   const edited = () => { editVersion++; };
-  document.addEventListener("input", edited, true);
+  const onInput = e => { if (e.target.closest?.(".note-editor")) edited(); };
+  document.addEventListener("input", onInput, true);
 
-  // Uploads finish after the clipboard event. Never apply them to a different selection, column or reopened note.
-  function imageDestination() {
+  function bookmark() {
     const sel = getSelection();
     if (!sel.rangeCount || !ed.contains(sel.getRangeAt(0).commonAncestorContainer)) return null;
     const { startContainer, startOffset, endContainer, endOffset } = sel.getRangeAt(0);
     const element = startContainer.nodeType === Node.ELEMENT_NODE ? startContainer : startContainer.parentElement;
     if (element.closest('[contenteditable="false"]')) return null;
     const version = editVersion;
-    return () => {
-      const r = sel.rangeCount && sel.getRangeAt(0);
-      if (ed.isConnected && ed.contains(document.activeElement) && ed.contains(startContainer)
-          && version === editVersion && r.startContainer === startContainer && r.startOffset === startOffset
-          && r.endContainer === endContainer && r.endOffset === endOffset) return true;
+    return {
+      restore() {
+        if (!valid()) return moved();
+        const range = document.createRange();
+        range.setStart(startContainer, startOffset);
+        range.setEnd(endContainer, endOffset);
+        ed.focus({ preventScroll: true });
+        sel.removeAllRanges();
+        sel.addRange(range);
+        return true;
+      },
+      current() {
+        const r = sel.rangeCount && sel.getRangeAt(0);
+        if (valid() && ed.contains(document.activeElement) && r && r.startContainer === startContainer && r.startOffset === startOffset
+            && r.endContainer === endContainer && r.endOffset === endOffset) return true;
+        return moved();
+      },
+    };
+    function valid() {
+      return ed.isConnected && version === editVersion && ed.contains(startContainer) && ed.contains(endContainer);
+    }
+    function moved() {
       if (ed.isConnected) setStatus("이미지 삽입 위치가 바뀌었어요. 다시 붙여넣어 주세요.", true);
       return false;
-    };
+    }
   }
 
   function caretTop() {
@@ -168,8 +190,13 @@ export function createNotePaste(ctx) {
   }
 
   async function pasteFiles(files, guard) {
-    const current = imageDestination();
-    if (!current || guard()) return;
+    const destination = bookmark();
+    if (!destination) return;
+    if (!isPhotoPosition(getSelection().getRangeAt(0).startContainer)) {
+      setStatus("이미지는 링크·코드 밖의 본문에 넣어 주세요.", true);
+      return;
+    }
+    if (guard()) return;
     const pictures = [];
     setStatus("이미지 저장 중…");
     try {
@@ -183,16 +210,8 @@ export function createNotePaste(ctx) {
         image.alt = "";
         pictures.push(image.outerHTML);
       }
-      if (!current() || guard()) return;
-      const range = getSelection().getRangeAt(0);
-      const top = caretTop();
-      let html = pictures.join(" ");
-      if (range.collapsed && top && top.matches("div:not([data-raw],[data-indent]),p") && !emptyLine(top)) {
-        range.selectNodeContents(top);
-        range.collapse(false);
-        html = pictures.map(picture => `<div>${picture}</div>`).join("") + "<div><br></div>";
-      }
-      if (!document.execCommand("insertHTML", false, html)) throw new Error("본문에 삽입할 수 없어요.");
+      if (!destination.current() || guard()) return;
+      if (!document.execCommand("insertHTML", false, pictures.join(" "))) throw new Error("본문에 삽입할 수 없어요.");
       setStatus("이미지 붙여넣음 · 눌러서 크기 변경");
     } catch (error) {
       setStatus("이미지 실패: " + error.message, true);
@@ -204,13 +223,17 @@ export function createNotePaste(ctx) {
     const hadSelection = sel?.rangeCount && !sel.isCollapsed && ed.contains(sel.anchorNode);
     let stored = { refs: new Map(), failed: {} };
     if (block.images.length) {
-      const current = imageDestination();
-      if (!current || guardBulletPaste()) return { done: true, notes: [] };
+      if (!isPhotoPosition(sel?.rangeCount && sel.getRangeAt(0).startContainer)) {
+        setStatus("이미지는 링크·코드 밖의 본문에 넣어 주세요.", true);
+        return { done: true, notes: [] };
+      }
+      const destination = bookmark();
+      if (!destination || guardBulletPaste()) return { done: true, notes: [] };
       stored = await storeImages(block.images, {
         upload, fileUrl,
         onProgress: (done, total) => setStatus("그림 저장 중… " + done + "/" + total),
       });
-      if (!current() || guardBulletPaste()) return { done: true, notes: [] };
+      if (!destination.current() || guardBulletPaste()) return { done: true, notes: [] };
       if (stored.failed.error) {
         if (hasBitmap && !docHasContent(block, stored.refs)) return { done: false, notes: docNotes(block, stored.failed) };
         setStatus("이미지를 읽거나 저장하지 못했어요. 다시 붙여넣어 주세요.", true);
@@ -240,6 +263,13 @@ export function createNotePaste(ctx) {
     const caret = range?.startContainer;
     const target = caret?.nodeType === Node.ELEMENT_NODE ? caret : caret?.parentElement;
     const bullets = block.items.every(item => item.k === "li") && nodes.every(node => node.matches("ul"));
+    // A single copied photo line fits in the current item just like a clipboard bitmap.
+    const photoItem = block.items.length === 1 && block.items[0].k === "li" && nodes[0].firstElementChild;
+    if (block.images.length && photoItem && target?.closest("li")
+        && !target.closest('[contenteditable="false"]') && !photoItem.hasAttribute("data-m")) {
+      nativePhotoPaste(block, refs, notes, value => (value ? nodes : render(false))[0].firstElementChild.innerHTML);
+      return { done: true, notes };
+    }
     // The converter already rebases a copied list to its shallowest item. Let the native edit splice it at
     // the caret's depth and keep the split and insertion together in one undo/redo transaction.
     if (bullets && (range?.collapsed || block.images.length) && target && ed.contains(target)
@@ -337,6 +367,6 @@ export function createNotePaste(ctx) {
     return { done: true, notes };
   }
 
-  return { pasteDoc, pasteFiles, hide: hidePasteChip, invalidate: edited,
-    destroy() { edited(); document.removeEventListener("input", edited, true); } };
+  return { pasteDoc, pasteFiles, bookmark, hide: hidePasteChip, invalidate: edited,
+    destroy() { edited(); document.removeEventListener("input", onInput, true); } };
 }

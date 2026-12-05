@@ -118,7 +118,7 @@ function listHtml(nodes, inl, forceType) {
       const n = nodes[i++];
       const body = inl(n.text);
       const kids = n.kids.length ? listHtml(n.kids, inl) : "";
-      items += `<li${n.mark !== null && t === "ul" ? ` data-m="${n.mark}"` : ""}>${body || (kids ? "" : "<br>")}${kids}</li>`;
+      items += `<li${n.mark !== null && t === "ul" ? ` data-m="${n.mark}"` : ""}>${body || "<br>"}${kids}</li>`;
     }
     out += `<${t}>${items}</${t}>`;
   }

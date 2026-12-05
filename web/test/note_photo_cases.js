@@ -74,6 +74,32 @@ export async function checkNotePhotos(ok) {
     note.setMd(saved);
     checkMd(before, "reopen after deletion");
 
+    const blank = "- root\n  -\n    - child\n  - sibling\n";
+    note.setMd(blank);
+    const blankItem = ed.querySelectorAll("li")[1];
+    at(blankItem);
+    await paste("", [file]);
+    const filled = blank.replace("  -\n", "  - " + picture + "\n");
+    checkMd(filled, "blank parent gets the bitmap above its child");
+    ok(ed.querySelector("img")?.closest("li") === blankItem, "photo: bitmap keeps the active list item");
+    history(blank, filled, "empty parent bitmap");
+
+    note.setMd("plain paragraph\n");
+    at(line("plain").firstChild, 5);
+    await paste("", [file]);
+    checkMd("plain" + picture + " paragraph\n", "bitmap follows the caret in a paragraph");
+
+    for (const offset of [0, 3, 11]) {
+      note.setMd(before);
+      const item = line("target");
+      at(item.firstChild, offset);
+      await paste("<ul><li>" + tag + "</li></ul>");
+      checkMd(before.slice(0, 2 + offset) + picture + before.slice(2 + offset), "single copied photo stays inline");
+      ok(ed.querySelector("img")?.closest("li") === item, "photo: pasted image stays on the parent");
+    }
+
+    note.setMd(before);
+
     at(line("target").firstChild, 3);
     await paste("<p>left" + tag + "right</p>");
     checkMd(before.replace("target", "tarleft" + picture + "rightget"), "caption with picture in one line");
