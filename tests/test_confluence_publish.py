@@ -13,6 +13,7 @@ def app_client(tmp_path: Path):
     app = create_app(tmp_path / "test.db", tmp_path / "vault")
     assert "/api/pages/confluence-publish" in app.openapi()["paths"]
     app.state.confluence_config = tmp_path / "config.json"
+    app.state.confluence_run_worker = False
     with TestClient(app, base_url="http://127.0.0.1:8765", client=("127.0.0.1", 12345)) as client:
         yield app, client
 
@@ -237,7 +238,7 @@ def test_edit_defaults_only_applies_to_new_notes_and_preserves_overrides(app_cli
     enable_write(app)
     existing = create_note(client, title="Previously created")
     initial = defaults(client).json()["defaults"]
-    updated = {"enabled": True, "target": "example", "schedule": "daily"}
+    updated = {"enabled": True, "target": "example", "schedule": "daily", "daily_time": "14:25"}
     assert defaults(client, expected=initial, defaults=updated).json()["defaults"] == updated
     assert defaults(client, expected=initial, defaults=updated).status_code == 409
     assert policy(client, existing).json()["enabled"] is False
@@ -246,7 +247,8 @@ def test_edit_defaults_only_applies_to_new_notes_and_preserves_overrides(app_cli
     assert (state["enabled"], state["target"], state["schedule"]) == (True, "example", "daily")
     off = policy(client, new, expected=state["policy"], policy={"mode": "off"}).json()
     assert defaults(client, expected=updated, defaults=initial).is_success
-    assert policy(client, new).json() == off
+    assert off["inherit_target"] == "example"
+    assert policy(client, new).json() == {**off, "inherit_target": initial["target"]}
     assert policy(client, create_note(client, title="Created after switch off")).json()["enabled"] is False
 
 

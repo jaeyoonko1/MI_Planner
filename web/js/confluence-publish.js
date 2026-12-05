@@ -70,6 +70,10 @@ export function mountPublishPolicy(view, page) {
     const mode = choices("게시 여부", modes, state.policy.mode);
     const schedule = choices("게시 주기", { "": "페이지 기본값", ...schedules }, state.policy.schedule || "");
     const target = targetPicker(state.targets, state.policy.target, "페이지 기본값");
+    const dailyTime = el("input");
+    dailyTime.type = "time";
+    dailyTime.setAttribute("aria-label", "매일 게시 시각 (한국 시간)");
+    dailyTime.value = state.policy.daily_time || "";
     const save = el("button", state.can_publish ? "btn sm ghost" : "btn sm pri", "설정 저장");
     save.type = "submit";
     const publish = button("지금 게시", state.can_publish ? "sm pri" : "sm ghost", submitPublish);
@@ -87,20 +91,22 @@ export function mountPublishPolicy(view, page) {
     fields.append(
       el("div", "publish-label", "게시 여부"), mode,
       target.label,
-      el("div", "publish-label", "게시 주기"), schedule,
+      el("div", "publish-label", "게시 주기"), schedule, dailyTime,
       el("p", "publish-hint", state.schedule !== "manual" && state.enabled
-        ? `${hint} 자동 실행은 준비 중이에요.` : hint), actions,
+        ? `${hint} ${state.automatic_ready ? "자동 게시가 설정되어 있어요." : "자동 게시를 연결하려면 설정을 저장해 주세요."}`
+        : hint), actions,
     );
     form.append(fields);
     status.textContent = feedback;
     body.replaceChildren(form, reload, status);
     const selectedPolicy = () => ({ mode: mode.getValue(), target: target.select.value || null,
-      schedule: schedule.getValue() || null });
+      schedule: schedule.getValue() || null, daily_time: dailyTime.value || null });
 
     async function submitPublish() {
       const policy = selectedPolicy();
       if (policy.mode !== state.policy.mode || policy.target !== (state.policy.target || null)
-          || policy.schedule !== (state.policy.schedule || null)) {
+          || policy.schedule !== (state.policy.schedule || null)
+          || policy.daily_time !== (state.policy.daily_time || null)) {
         status.textContent = "게시 설정을 먼저 저장해 주세요.";
         return;
       }
@@ -143,9 +149,13 @@ export function mountPublishPolicy(view, page) {
       fields.disabled = true;
       status.textContent = "설정 저장 중…";
       try {
-        const saved = await requestPolicy(url, { expected: state.policy, policy });
+        const useNewDefaults = policy.mode === "inherit" && state.policy.mode !== "inherit";
+        const alias = policy.target || (useNewDefaults ? state.inherit_target : state.default_target);
+        const bindingRevision = alias && Object.hasOwn(state.target_binding_revisions, alias)
+          ? state.target_binding_revisions[alias] : undefined;
+        const saved = await requestPolicy(url, { expected: state.policy, policy, binding_revision: bindingRevision });
         if (details.isConnected) {
-          render(saved, "게시 설정을 저장했어요.");
+          render(saved, saved.publish_queue_error || "게시 설정을 저장했어요.");
           body.querySelector('button[type="submit"]').focus();
         }
       } catch (error) {
@@ -200,9 +210,14 @@ export function mountPublishDefaults(trigger) {
         const mode = choices("게시 여부", { on: "켜기", off: "끄기" }, state.defaults.enabled ? "on" : "off");
         const target = targetPicker(state.targets, state.defaults.target, "선택 안 함");
         const schedule = choices("게시 주기", schedules, state.defaults.schedule);
+        const dailyTime = el("input");
+        dailyTime.type = "time";
+        dailyTime.setAttribute("aria-label", "기본 매일 게시 시각 (한국 시간)");
+        dailyTime.value = state.defaults.daily_time;
+        dailyTime.required = true;
         const save = el("button", "btn pri", "기본값 저장");
         fields.append(el("div", "publish-label", "게시 여부"), mode, target.label,
-          el("div", "publish-label", "게시 주기"), schedule, save);
+          el("div", "publish-label", "게시 주기"), schedule, dailyTime, save);
         const reload = button("다시 불러오기", "sm", load);
         reload.hidden = true;
         status.textContent = "";
@@ -215,7 +230,7 @@ export function mountPublishDefaults(trigger) {
           status.textContent = "앱 기본값을 저장하는 중…";
           try {
             const defaults = { enabled: mode.getValue() === "on", target: target.select.value || null,
-              schedule: schedule.getValue() };
+              schedule: schedule.getValue(), daily_time: dailyTime.value };
             const saved = await requestPolicy(url, { expected: state.defaults, defaults });
             state.defaults = saved.defaults;
             reload.hidden = true;

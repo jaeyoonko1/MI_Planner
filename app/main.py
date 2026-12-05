@@ -68,7 +68,11 @@ def create_app(
             rcp_collect.reap_stale(conn)  # a run left running by a restart can never finish (P6-02)
         finally:
             conn.close()
-        yield
+        stop_publish = confluence_publish.start_publish_worker(app)
+        try:
+            yield
+        finally:
+            stop_publish()
 
     app = FastAPI(title="MI_Planner", version=APP_VERSION, lifespan=lifespan)
     app.state.db_path = db_path

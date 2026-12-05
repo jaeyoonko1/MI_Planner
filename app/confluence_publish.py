@@ -16,8 +16,10 @@ META_KEY = "confluence_publish"
 DEFAULTS_KEY = "confluence_publish_defaults"
 Target = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")]
 Schedule = Literal["manual", "on_save", "idle_5m", "daily"]
+DailyTime = Annotated[str, Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")]
 _target = TypeAdapter(Target)
 _schedule = TypeAdapter(Schedule)
+_daily_time = TypeAdapter(DailyTime)
 
 
 class Policy(BaseModel):
@@ -26,6 +28,7 @@ class Policy(BaseModel):
     mode: Literal["inherit", "on", "off"]
     target: Target | None = None
     schedule: Schedule | None = None
+    daily_time: DailyTime | None = None
 
 
 class Defaults(BaseModel):
@@ -34,6 +37,7 @@ class Defaults(BaseModel):
     enabled: bool = False
     target: Target | None = None
     schedule: Schedule = "manual"
+    daily_time: DailyTime = "09:00"
 
 
 def in_journal(path: Path) -> bool:
@@ -79,6 +83,7 @@ def read_config(config_path: Path) -> tuple[Defaults, list[str]]:
         enabled=section.get("default_enabled") is True,
         target=_option(_target, section.get("default_target"), None),
         schedule=_option(_schedule, section.get("default_schedule"), "manual"),
+        daily_time=_option(_daily_time, section.get("default_daily_time"), "09:00"),
     ), targets
 
 
@@ -134,4 +139,8 @@ def resolve_policy(config_path: Path, policy: Policy, meta: dict[str, Any] | Non
         "target": target,
         "targets": targets,
         "schedule": schedule,
+        "daily_time": policy.daily_time or defaults.daily_time,
+        "default_target": defaults.target,
+        "default_schedule": defaults.schedule,
+        "default_daily_time": defaults.daily_time,
     }

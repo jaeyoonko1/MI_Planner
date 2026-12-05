@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from app import db, issue_pages, memo, placement, top_trees
 from app.routers import canvas
-from app.routers.confluence_publish import ordinary_page_meta
+from app.routers.confluence_publish import ordinary_page_meta, record_saved
 from app.vault import Vault, VaultError, content_revision
 
 router = APIRouter(prefix="/api/pages")
@@ -126,6 +126,7 @@ def write_page(request: Request, path: str, body: PageContent) -> dict:
                 memo.after_page_write(conn, tid, body.content)
         finally:
             conn.close()
+        record_saved(request, page)
     return {**page, "content_revision": content_revision(page["content"])}
 
 

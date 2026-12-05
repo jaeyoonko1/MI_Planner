@@ -10,6 +10,7 @@ from pydantic import BaseModel, StrictInt
 
 from app import db, issue_pages, journal, journal_links, memo, search
 from app.repositories import structure_free, tasks as repo
+from app.routers.confluence_publish import record_linked_saved
 from app.vault import VaultError, content_revision
 
 router = APIRouter(prefix="/api/todos")
@@ -240,6 +241,9 @@ def patch_todo(request: Request, task_id: int, body: TodoPatch, conn=Depends(get
         rollback.pop_all()
         if "note" in data:
             task["note_revision"] = content_revision(task.get("note"))
+            queue_error = record_linked_saved(request, before)
+            if queue_error:
+                task["publish_queue_error"] = queue_error
     # the linked journal line follows the task (title, check, mark, planned day)
     return {**task, "journal_days": days}
 

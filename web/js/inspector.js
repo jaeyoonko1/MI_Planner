@@ -554,6 +554,7 @@ function paint() {
       upload: (file, name) => api.uploadTodoFile(id, file, name),
       save: async (md, revision) => {
         const task = await hub.patchTask(id, { note: md.trim() ? md : null, note_revision: revision });
+        if (task.publish_queue_error) toast(task.publish_queue_error, { error: true });
         return task.note_revision;
       },
       onError: (e, retry) => {

@@ -942,6 +942,7 @@ export function renderNote(host, page) {
     save: async (md, revision) => {
       const saved = await req("PUT", `/api/pages?path=${qs}`, { content: md, content_revision: revision });
       if (taskId != null) hub.emit({ kind: "task", id: taskId, from: "page" });
+      if (saved.publish_queue_error) toast(saved.publish_queue_error, { error: true });
       return saved.content_revision;
     },
   });
