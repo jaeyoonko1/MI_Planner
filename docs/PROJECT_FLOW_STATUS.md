@@ -2,9 +2,9 @@
 
 > 공개 GitHub 저장소의 `main`에서 읽는 개발 진행표입니다. HTML은 Actions 아티팩트로 제공하며 GitHub Pages에는 게시하지 않습니다. 실제 업무 데이터와 로컬 설정은 포함하지 않습니다.
 
-**최종 갱신:** 2026. 12. 05. 10:15 (KST)　·　**원본 FLOW:** 2026-12-05　·　**커밋:** [00cca98](https://github.com/jaeyoonko1/MI_Planner/commit/00cca98c79d734525d92c30fb7d6feaad0b36c83)
+**최종 갱신:** 2026. 12. 05. 10:18 (KST)　·　**원본 FLOW:** 2026-12-05　·　**커밋:** [b0e524f](https://github.com/jaeyoonko1/MI_Planner/commit/b0e524fd7b04691dd5f201717feb81d933f30dc7)
 
-**최신 작업:** feat: preserve source identity in document canvases
+**최신 작업:** feat: open identified notes in split workspace tabs
 
 ## 전체 진행률
 
