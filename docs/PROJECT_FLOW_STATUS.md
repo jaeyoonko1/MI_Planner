@@ -2,9 +2,9 @@
 
 > 공개 GitHub 저장소의 `main`에서 읽는 개발 진행표입니다. HTML은 Actions 아티팩트로 제공하며 GitHub Pages에는 게시하지 않습니다. 실제 업무 데이터와 로컬 설정은 포함하지 않습니다.
 
-**최종 갱신:** 2026. 12. 05. 11:08 (KST)　·　**원본 FLOW:** 2026-12-05　·　**커밋:** [8960182](https://github.com/jaeyoonko1/MI_Planner/commit/89601820a85550cbd7b7fe0b16a06de69e16eb58)
+**최종 갱신:** 2026. 12. 05. 11:31 (KST)　·　**원본 FLOW:** 2026-12-05　·　**커밋:** [d76772f](https://github.com/jaeyoonko1/MI_Planner/commit/d76772f448fa22e34ce1b53a7779fc2e29957dc1)
 
-**최신 작업:** feat: authorize evaluation history at note save
+**최신 작업:** fix(windows): restart the managed planner from existing launchers
 
 ## 전체 진행률
 
