@@ -23,7 +23,7 @@ from app.routers import eval_templates, evaluations
 from app.routers import doi as doi_router
 from app.routers import doi_import as doi_import_router
 from app.routers import doi_package as doi_package_router
-from app.routers import html_pages
+from app.routers import confluence_publish, html_pages
 from app.routers import launcher
 from app.routers import plans as plans_router
 from app.routers import recipes as recipes_router
@@ -72,6 +72,7 @@ def create_app(
     app.include_router(pages.router)
     app.state.confluence_preview = confluence_preview
     app.include_router(confluence_import.router)
+    app.include_router(confluence_publish.router)
     app.include_router(journal_router.router)
     app.include_router(task_pages.router)  # before tasks (/page-preview, /{id}/page)
     app.include_router(task_fields_router.router)  # before tasks (/fields vs /{task_id})

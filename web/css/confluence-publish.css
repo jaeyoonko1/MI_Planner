@@ -1,0 +1,38 @@
+.publish-policy { margin: 0 0 8px; color: var(--text); }
+.publish-policy > summary {
+  width: fit-content;
+  padding: 4px 8px;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: var(--fs-min);
+}
+.publish-policy > summary:hover { color: var(--text); }
+.publish-policy > summary:focus-visible { outline: 2px solid var(--accent); }
+.publish-body {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  width: min(100%, 560px);
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+.publish-form { width: 100%; }
+.publish-body > [hidden] { display: none; }
+.publish-fields { display: grid; justify-items: start; gap: 8px; border: 0; padding: 0; margin: 0; min-width: 0; }
+.publish-label { font-size: var(--fs-min); font-weight: 650; }
+.publish-choices { display: flex; flex-wrap: wrap; gap: 6px; }
+.publish-target { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: var(--fs-min); }
+.publish-target select {
+  max-width: 100%;
+  min-height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+}
+.publish-status, .publish-hint { margin: 0; color: var(--muted); font-size: var(--fs-min); }
+.publish-status:empty { display: none; }

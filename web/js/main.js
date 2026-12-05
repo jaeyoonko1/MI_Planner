@@ -1,5 +1,6 @@
 import { api } from "./api.js";
 import { mountConfluenceImport } from "./confluence-import.js";
+import { mountPublishPolicy } from "./confluence-publish.js";
 import { chipGroup } from "./chips.js";
 import { renderTree, SYSTEM_ROOTS } from "./tree.js";
 import { loadJournal, renderJournal } from "./journal.js";
@@ -473,6 +474,7 @@ async function renderRoute(source) {
     if (source && page.content_revision !== source.content_revision) source = { ...source, quote: null };
     showPage(page, visit, source);
     mountReferences(view, page, (kind, entry, active) => openReference(page, kind, entry, active));
+    mountPublishPolicy(view, page);
   } catch (err) {
     view.replaceChildren(el("p", "error", err.message));
   }
