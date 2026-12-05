@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from app import db, search
+from app import db, markdown_transfer, search
 from app.repositories import evaluations as ev
 from app.repositories import issue_levels
 from app.repositories import tasks as tk
@@ -115,6 +115,13 @@ def build_parser() -> argparse.ArgumentParser:
     sr = groups.add_parser("search")
     sr.add_argument("query")
     sr.add_argument("--limit", type=int, default=20)
+    transfer = groups.add_parser("markdown").add_subparsers(dest="cmd", required=True)
+    import_ = transfer.add_parser("import")
+    import_.add_argument("source", type=Path)
+    import_.add_argument("--name", required=True)
+    export = transfer.add_parser("export")
+    export.add_argument("page")
+    export.add_argument("destination", type=Path)
     return parser
 
 
@@ -239,6 +246,15 @@ def _eval(conn, args: argparse.Namespace) -> Any:
 
 def run(argv: list[str]) -> Any:
     args = build_parser().parse_args(argv)
+    if args.group == "markdown":
+        try:
+            if args.cmd == "import":
+                return markdown_transfer.import_folder(args.vault, args.source, args.name)
+            return markdown_transfer.export_folder(args.vault, args.page, args.destination)
+        except UnicodeError as error:
+            raise CliError("Markdown 본문을 UTF-8로 열 수 없어요.") from error
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            raise CliError("자료를 읽거나 새 폴더에 쓸 수 없어요. 경로, 권한 및 파일 형식을 확인해 주세요.") from error
     db.init_db(args.db)
     conn = db.connect(args.db)
     try:

@@ -31,3 +31,12 @@
 - 할일은 `task list [--open --overdue --due-within N --status todo --eval-id N --q 글자]`, `task show ID`, `task add "제목" [--priority 1..3 --due YYYY-MM-DD --planned … --requester … --eval-id N --note … --level 이름]`, `task set ID --status doing --due none [--level 이름]`, `task done ID`.
 - 평가·상태 시스템은 `eval list`, `eval show ID [--full]`, `eval stalled`, `eval set-stage ID --cells 1,2,3 --stage 단계키 [--at YYYY-MM-DDTHH:mm]`, `eval set-cell CELL --value 항목=값 --note 메모`, `eval history CELL`. 항목은 key나 label로 입력한다. 값은 필드 형식에 맞춰 변환한다.
 - 검색은 `search 글자`. 노트·일지는 `vault/`의 일반 파일로 다룬다. `none`으로 값을 비운다. RCP 쓰기 명령은 없다(D-11).
+
+### Markdown 폴더와 첨부
+
+```powershell
+py -3.11 -m app.cli --vault vault markdown import "자료 폴더" --name "가져온 자료"
+py -3.11 -m app.cli --vault vault markdown export "가져온 자료" "내보낼 새 폴더"
+```
+
+가져오면 앱의 페이지 트리에서 지정한 이름을 연다. 내보내는 폴더의 상위 폴더는 미리 존재해야 한다. 두 명령은 기존 대상을 덮어쓰지 않으며 결과 JSON의 `warnings`에 해석이 모호하거나 연결할 수 없는 항목을 문서 경로와 함께 표시한다. 상대 링크와 위키링크 구문, 이미지 및 첨부의 범위는 [제품 명세](SPEC.md#markdown-폴더-이동)를 참고한다.
