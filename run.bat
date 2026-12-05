@@ -10,7 +10,7 @@ if not exist ".venv\Scripts\python.exe" (
   pause
   exit /b 1
 )
-".venv\Scripts\python.exe" -m app.windows_update run
+".venv\Scripts\python.exe" -m app.windows_update run --restart %*
 set "RESULT=%errorlevel%"
 pause
 exit /b %RESULT%

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hmac
 import json
 import os
 import re
@@ -18,6 +19,7 @@ import zlib
 from collections.abc import Callable
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
+from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 from tempfile import TemporaryFile
 from typing import BinaryIO
@@ -27,7 +29,7 @@ from zipfile import BadZipFile
 
 from app import db, recovery
 from app.install_state import InstallStateError, active_name, selected_install
-from app.vault_content import content_write_lock, replace_content
+from app.vault_content import ContentLockBusy, content_write_lock, replace_content
 
 PORT = 8765
 HOST = "127.0.0.1"
@@ -37,13 +39,15 @@ Runtime = tuple[Path, Path | None]
 
 # While switching installations, only the private health probe may reach the candidate.
 SERVER = r"""
+import hmac
+import re
 import sys
 import os
 import socket
 import threading
 from pathlib import Path
 
-root, site_packages, host, port, pointer, name, token, pending = sys.argv[1:]
+root, site_packages, host, port, pointer, name, token, pending, stop_path, proof_key = sys.argv[1:]
 sys.path.insert(0, root)
 if site_packages:
     sys.path.insert(1, site_packages)
@@ -69,10 +73,18 @@ async def gate(scope, receive, send):
             activated = Path(pointer).read_text(encoding="utf-8").strip() == name
         except (OSError, UnicodeError):
             pass
-    if scope["type"] == "http" and scope["method"] == "GET" and scope["path"] == "/api/health" and identity in scope["headers"]:
+    is_health = scope["type"] == "http" and scope["method"] == "GET" and scope["path"] == "/api/health"
+    if is_health and (activated or identity in scope["headers"]):
+        headers = dict(scope["headers"])
+        challenge = headers.get(b"x-mi-run-challenge", b"")
         async def identify(message):
             if message["type"] == "http.response.start":
-                message["headers"].append(identity)
+                if identity in scope["headers"]:
+                    message["headers"].append(identity)
+                if proof_key and re.fullmatch(rb"[0-9a-f]{32}", challenge):
+                    pid = str(os.getpid()).encode("ascii")
+                    proof = hmac.digest(proof_key.encode("ascii"), challenge + b":" + pid, "sha256").hex()
+                    message["headers"].append((b"x-mi-run-proof", pid + b":" + proof.encode("ascii")))
             await send(message)
         await app(scope, receive, identify)
     elif activated:
@@ -86,10 +98,21 @@ async def gate(scope, receive, send):
 server = uvicorn.Server(uvicorn.Config(gate, proxy_headers=False, lifespan="on", access_log=False))
 
 def wait_for_shutdown():
-    sys.stdin.buffer.read()
+    # A restart can finish while the parent still holds the pipe open.
+    # Raw reads leave no buffered stream lock held during interpreter shutdown.
+    while os.read(sys.stdin.fileno(), 1):
+        pass
     server.should_exit = True
 
 threading.Thread(target=wait_for_shutdown, daemon=True).start()
+if stop_path:
+    def wait_for_restart():
+        import time
+        while not Path(stop_path).exists():
+            time.sleep(0.2)
+        server.should_exit = True
+
+    threading.Thread(target=wait_for_restart, daemon=True).start()
 with listener:
     server.run(sockets=[listener])
 raise SystemExit(0 if server.started else 1)
@@ -241,7 +264,7 @@ def _require_free_port() -> None:
 @contextmanager
 def _server(
     root: Path, pointer: Path, token: str, runtime: Runtime, *,
-    pending: bool = False, log: BinaryIO | None = None,
+    pending: bool = False, log: BinaryIO | None = None, stop_path: Path | None = None, proof_key: str = "",
 ):
     python, site_packages = runtime
     if not stat.S_ISREG(python.stat().st_mode):
@@ -252,7 +275,7 @@ def _server(
         [
             str(python), "-E", "-s", "-X", "utf8", "-c", SERVER,
             str(root), str(site_packages) if site_packages is not None else "",
-            HOST, str(PORT), str(pointer), root.name, token, "1" if pending else "0",
+            HOST, str(PORT), str(pointer), root.name, token, "1" if pending else "0", str(stop_path or ""), proof_key,
         ],
         cwd=root, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT,
     ) as process:
@@ -302,14 +325,99 @@ def _notify_ready(root: Path, callback: Callable[[Path], None] | None) -> None:
 
 def _serve_current(
     source: Path, pointer: Path, runtime: Runtime, on_ready: Callable[[Path], None] | None, *, browser: bool,
+    restart_state: Path | None = None, startup_guard: ExitStack | None = None,
 ) -> int:
     token = uuid4().hex
-    with _server(source, pointer, token, runtime) as process:
-        _wait_ready(process, token)
-        _notify_ready(source, on_ready)
-        if browser:
-            _open_browser()
-        return process.wait()
+    stop_path = restart_state / f"stop-{token}" if restart_state else None
+    proof_key = uuid4().hex if restart_state else ""
+    current = restart_state / "current" if restart_state else None
+    try:
+        with _server(source, pointer, token, runtime, stop_path=stop_path, proof_key=proof_key) as process:
+            _wait_ready(process, token)
+            if current is not None:
+                pid = _listener_pid(proof_key)
+                if pid is None:
+                    raise UpdateError("시작된 서버의 소유 확인에 실패했습니다.")
+                replace_content(current, f"{token}:{pid}:{proof_key}".encode("ascii"))
+            _notify_ready(source, on_ready)
+            if browser:
+                _open_browser()
+            if startup_guard is not None:
+                startup_guard.close()
+            return process.wait()
+    finally:
+        if stop_path is not None:
+            stop_path.unlink(missing_ok=True)
+
+
+def _listener_pid(key: str) -> int | None:
+    # The probe goes directly to the listening socket. The secret is never sent to it.
+    challenge = uuid4().hex
+    with closing(HTTPConnection(HOST, PORT, timeout=2)) as connection:
+        try:
+            connection.request("GET", "/api/health", headers={"X-MI-Run-Challenge": challenge})
+            response = connection.getresponse()
+            proof = response.getheader("X-MI-Run-Proof", "")
+        except (OSError, HTTPException):
+            return None
+    match = re.fullmatch(r"([1-9][0-9]*):([0-9a-f]{64})", proof)
+    if response.status == 200 and match:
+        pid, signature = match.groups()
+        expected = hmac.digest(key.encode("ascii"), f"{challenge}:{pid}".encode("ascii"), "sha256").hex()
+        if hmac.compare_digest(signature, expected):
+            return int(pid)
+    return None
+
+
+@dataclass(frozen=True)
+class LocalRun:
+    token: str
+    pid: int | None = None
+    proof_key: str = ""
+
+    def owns_listener(self) -> bool:
+        return self.pid is not None and _listener_pid(self.proof_key) == self.pid
+
+
+def _read_local_run(state: Path) -> LocalRun | None:
+    current = state / "current"
+    try:
+        if not stat.S_ISREG(recovery._mode(current)):
+            raise UpdateError("현재 서버의 실행 기록을 확인해 주세요.")
+        record = current.read_text(encoding="ascii")
+    except FileNotFoundError:
+        return None
+    match = re.fullmatch(r"([0-9a-f]{32}):([1-9][0-9]*):([0-9a-f]{32})", record)
+    if match:
+        token, pid, key = match.groups()
+        return LocalRun(token, int(pid), key)
+    if re.fullmatch(r"[0-9a-f]{32}", record):
+        return LocalRun(record)  # Older records identify a generation but cannot prove ownership.
+    raise UpdateError("현재 서버의 실행 기록을 확인해 주세요.")
+
+
+def _request_local_restart(state: Path, run: LocalRun | None) -> None:
+    if run is None or not run.owns_listener():
+        _require_free_port()
+        return
+    try:
+        (state / f"stop-{run.token}").touch(exist_ok=False)
+    except FileExistsError:
+        pass  # A previous start has already requested this generation's graceful exit.
+
+
+@contextmanager
+def _restart_startup_lock(state: Path):
+    deadline = time.monotonic() + 45
+    with ExitStack() as guard:
+        while True:
+            try:
+                guard.enter_context(content_write_lock(state))
+                break
+            except ContentLockBusy:
+                if time.monotonic() >= deadline:
+                    raise
+        yield
 
 
 def _open_browser() -> None:
@@ -343,6 +451,7 @@ def execute(
     prepare_runtime: Callable[[Path], Runtime] | None = None,
     on_ready: Callable[[Path], None] | None = None,
     browser: bool = True,
+    restart: bool = False,
 ) -> int:
     state = root / ".mi-update"
     pointer = state / "active"
@@ -353,14 +462,31 @@ def execute(
         state.mkdir(exist_ok=True)
         if not stat.S_ISDIR(recovery._mode(state)):
             raise UpdateError("업데이트 상태 폴더를 확인해 주세요.")
-        with content_write_lock(state), ExitStack() as source_guard:
+        with ExitStack() as startup_guard, ExitStack() as lifetime, ExitStack() as source_guard:
+            restart_state = None
+            if restart and action == "run":
+                restart_state = state / "local-run"
+                restart_state.mkdir(exist_ok=True)
+                if not stat.S_ISDIR(recovery._mode(restart_state)):
+                    raise UpdateError("로컬 서버 실행 상태 폴더를 확인해 주세요.")
+                observed = _read_local_run(restart_state)
+                startup_guard.enter_context(_restart_startup_lock(restart_state))
+                current = _read_local_run(restart_state)
+                if current != observed and current is not None and current.owns_listener():
+                    return 0
+                _request_local_restart(restart_state, current)
+            # The old server releases this only after Uvicorn has drained and exited.
+            lifetime.enter_context(content_write_lock(state))
             source = selected_install(root)
             _require_free_port()
             phase = "원격 버전 확인"
             change = (candidate or _target(source)) if action == "update" else None
             if change is None:
                 phase = "현재 버전 실행"
-                return _serve_current(source, pointer, _prepare_runtime(source, prepare_runtime), on_ready, browser=browser)
+                return _serve_current(
+                    source, pointer, _prepare_runtime(source, prepare_runtime), on_ready,
+                    browser=browser, restart_state=restart_state, startup_guard=startup_guard,
+                )
             _validate(source, change)
             phase = "업데이트 직전 백업"
             source_guard.enter_context(content_write_lock(source / "vault"))
@@ -423,9 +549,10 @@ def main() -> int:
     command = rf".\{restart.name}" + (" -NoBrowser" if restart.name == "START.bat" else "")
     parser = argparse.ArgumentParser(epilog=f"실행 복귀 시 처음 설치한 폴더에서 {command}를 실행해 주세요.")
     parser.add_argument("action", choices=["run", "update"])
-    parser.add_argument("--no-browser", action="store_true", help="브라우저 없이 앱 실행")
+    parser.add_argument("--no-browser", "-NoBrowser", action="store_true", help="브라우저 없이 앱 실행")
+    parser.add_argument("--restart", action="store_true", help=argparse.SUPPRESS)
     options = parser.parse_args()
-    return execute(db.ROOT, options.action, browser=not options.no_browser)
+    return execute(db.ROOT, options.action, browser=not options.no_browser, restart=options.restart)
 
 
 if __name__ == "__main__":

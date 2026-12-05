@@ -97,6 +97,33 @@ def get(url):
         return json.load(response)
 
 
+def test_restart_does_not_mark_unverified_previous_generation(tmp_path, monkeypatch):
+    token = "a" * 32
+    (tmp_path / "current").write_text(f"{token}:42:{'b' * 32}", encoding="ascii")
+    monkeypatch.setattr(update, "_listener_pid", lambda key: 41)
+    with socket.socket() as foreign:
+        foreign.bind((update.HOST, 0))
+        foreign.listen()
+        monkeypatch.setattr(update, "PORT", foreign.getsockname()[1])
+        with pytest.raises(update.UpdateError, match="포트"):
+            update._request_local_restart(tmp_path, update._read_local_run(tmp_path))
+        assert not (tmp_path / f"stop-{token}").exists()
+
+
+def test_restart_coalesces_after_lock_only_when_replacement_owns_port(tmp_path, monkeypatch):
+    old = update.LocalRun("a" * 32, 41, "b" * 32)
+    new = update.LocalRun("c" * 32, 42, "d" * 32)
+    reads = iter([old, new])
+    monkeypatch.setattr(update, "_read_local_run", lambda state: next(reads))
+    monkeypatch.setattr(update, "_listener_pid", lambda key: 42)
+
+    def unexpected_start(*args, **kwargs):
+        pytest.fail("a second replacement was requested")
+
+    monkeypatch.setattr(update, "_request_local_restart", unexpected_start)
+    assert update.execute(tmp_path, "run", browser=False, restart=True) == 0
+
+
 def observed_browser(monkeypatch):
     sessions = []
     underlying = update._server
