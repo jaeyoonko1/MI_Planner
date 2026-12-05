@@ -41,27 +41,30 @@ export function buildDraft(sample) {
   return { evidence, markdown };
 }
 
-function savedKeys(content) {
-  const keys = new Set();
+export function reviewRecords(content) {
+  const records = [];
   for (const { kind, src } of segment(content).blocks) {
     if (kind !== "code") continue;
     const lines = src.split(/\r\n|\r|\n/);
     if (lines[0] !== EVIDENCE_FENCE) continue;
     try {
       if (lines.at(-1) !== "```") throw new Error("Unclosed evidence block");
-      keys.add(evidenceKey(JSON.parse(lines.slice(1, -1).join("\n"))));
+      const evidence = JSON.parse(lines.slice(1, -1).join("\n"));
+      records.push({ key: evidenceKey(evidence), evidence });
     } catch {
       throw new Error("노트에 손상된 근거 블록이 있어요. 해당 노트를 확인해 주세요.");
     }
   }
-  return keys;
+  return records;
 }
 
 export function appendDraft(content, draft) {
   const key = evidenceKey(draft.evidence);
-  if (savedKeys(content).has(key)) return null;
+  if (reviewRecords(content).some((record) => record.key === key)) return null;
   const { eol } = segment(content);
   const updated = (content ? content + eol + eol : "") + draft.markdown.replaceAll("\n", eol);
-  if (!savedKeys(updated).has(key)) throw new Error("노트 끝의 열린 코드 블록이나 주석을 닫고 다시 시도해 주세요.");
+  if (!reviewRecords(updated).some((record) => record.key === key)) {
+    throw new Error("노트 끝의 열린 코드 블록이나 주석을 닫고 다시 시도해 주세요.");
+  }
   return updated;
 }

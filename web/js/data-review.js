@@ -35,7 +35,10 @@ function renderPreview(preview, { evidence }) {
 }
 
 function checkDestination(page) {
-  if (page.meta.type !== "note" || page.meta.task_id != null || page.linked_issues.length
+  if (page.linked_issues.length) {
+    throw new Error("이 노트는 이슈에 연결되어 있어요. 연결되지 않은 일반 노트를 선택해 주세요.");
+  }
+  if (page.meta.type !== "note" || page.meta.task_id != null
     || !page.meta.page_uid || !page.content_revision) {
     throw new Error("현재 저장할 수 있는 일반 노트를 선택해 주세요.");
   }
@@ -60,7 +63,7 @@ export async function openDataReview() {
   searchField.append(search);
   searchField.hidden = true;
   const targets = el("div", "sample-review-targets");
-  const destination = el("p", "muted", "저장할 일반 노트를 선택해 주세요.");
+  const destination = el("p", "muted", "이슈에 연결되지 않은 일반 노트를 선택해 주세요.");
   const status = el("p", "ferr");
   status.setAttribute("role", "alert");
   const close = button("닫기", "", sheet.close);
@@ -109,7 +112,7 @@ export async function openDataReview() {
     } catch (error) {
       if (request !== sequence || !sheet.dlg.open) return;
       control.setAttribute("aria-pressed", "false");
-      destination.textContent = "저장할 일반 노트를 선택해 주세요.";
+      destination.textContent = "저장할 노트를 다시 선택해 주세요.";
       status.textContent = error.message;
     } finally {
       if (request === sequence) {
@@ -137,9 +140,8 @@ export async function openDataReview() {
       target = null;
       updated = null;
       targets.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
-      destination.textContent = "같은 노트를 다시 선택하면 현재 저장 결과를 확인할 수 있어요.";
-      status.textContent = error.status === 409
-        ? "노트가 바뀌었어요. 노트를 다시 선택하고 초안을 검토해 주세요." : error.message;
+      destination.textContent = "저장할 노트를 다시 선택해 주세요.";
+      status.textContent = error.message;
     } finally {
       busy = false;
       sync();

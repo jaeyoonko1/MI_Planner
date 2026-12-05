@@ -8,6 +8,7 @@ import { renderExcerptSource } from "./journal-excerpts.js";
 import { journalSourceLink } from "./journal-excerpt-links.js";
 import { renderHtmlPage } from "./htmlpage.js";
 import { closeNote, flushNote, renderNote } from "./note.js";
+import { mountReviewFollowups } from "./review-followups.js";
 import { renderTodos } from "./todos.js";
 import { renderToday } from "./today.js";
 import { renderWeek } from "./week.js";
@@ -515,6 +516,7 @@ function showPage(page, visit, source) {
   if (page.meta.type === "note") {
     body.className = "note-host";
     renderNote(body, page);
+    mountReviewFollowups(meta, page, { flush: flushNote, openTask: (task) => openInspector(task.id, { expectedUid: task.issue_uid }) });
     revealPageQuote(body, page, source);
     visit({ kind: "note", path: page.path, created: page.meta.created || "" });
     return;

@@ -28,6 +28,7 @@ from app.routers import confluence_publish, html_pages
 from app.routers import launcher
 from app.routers import plans as plans_router
 from app.routers import recipes as recipes_router
+from app.routers import review_followups
 from app.routers import search as search_router
 from app.routers import settings as settings_router
 from app.routers import skills as skills_router
@@ -78,6 +79,7 @@ def create_app(
     app.include_router(journal_router.router)
     app.include_router(task_pages.router)  # before tasks (/page-preview, /{id}/page)
     app.include_router(task_fields_router.router)  # before tasks (/fields vs /{task_id})
+    app.include_router(review_followups.router)
     app.include_router(tasks_router.router)
     app.include_router(structure_router.router)
     app.include_router(settings_router.router)

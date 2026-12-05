@@ -95,6 +95,7 @@ export const api = {
   structureClasses: () => request("GET", "/api/structure/classes").then((d) => d.items),
   classImpact: (key) => request("GET", `/api/structure/classes/${key}/impact`),
   addTodo: (data) => request("POST", "/api/todos", data),
+  addReviewFollowup: (data) => request("POST", "/api/todos/review-followups", data),
   patchTodo: (id, data) => request("PATCH", `/api/todos/${id}`, data),
   uploadTodoFile: async (id, file, name) => {
     const res = await fetch(`/api/todos/${id}/files?name=${encodeURIComponent(name)}`, { method: "POST", body: file });

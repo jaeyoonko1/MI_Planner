@@ -12,6 +12,11 @@
 .sample-review-preview dl { display: grid; grid-template-columns: minmax(6em, auto) 1fr; gap: 4px 12px; }
 .sample-review-preview dt { color: var(--muted); }
 .sample-review-preview dd { margin: 0; overflow-wrap: anywhere; }
+.sample-followup-entry { margin-inline-start: 8px; }
+.sample-followup-sheet .sheet-b { display: grid; align-content: start; gap: 12px; }
+.sample-followup-sheet .sheet-b p { margin: 0; }
+.sample-followup-sheet select { min-width: 0; padding: 8px; color: var(--text); background: var(--panel-2); border: 1px solid var(--line-2); }
+.sample-followup-parent { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; overflow-wrap: anywhere; }
 .eval-list { display: grid; gap: 8px; }
 .eval-row { display: grid; gap: 10px; min-width: 0; text-decoration: none; color: var(--text); }
 .eval-row[href]:hover { border-color: var(--accent); background: var(--panel-2); }
