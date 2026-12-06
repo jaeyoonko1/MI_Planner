@@ -980,7 +980,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     return pointerMayOpen(document, shortcutComposing);
   }
 
-  function updateDockHover() {
+  function updateDockHover(closeDelay = 260) {
     if (edgeInside || pointerInside) {
       clearTimeout(dockTimer);
       dockTimer = undefined;
@@ -996,7 +996,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
       dockTimer = setTimeout(() => {
         dockTimer = undefined;
         if (!dock.contains(document.activeElement)) dismissDock();
-      }, 260);
+      }, closeDelay);
     }
   }
 
@@ -1008,9 +1008,18 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     edgeInside = inEdge;
     updateDockHover();
   }, { passive: true });
-  document.documentElement.addEventListener("pointerleave", () => {
+  document.documentElement.addEventListener("pointerleave", event => {
     edgeInside = pointerInside = false;
-    updateDockHover();
+    const crossedBottom = event.pointerType === "mouse" && !event.buttons
+      && event.clientY >= window.innerHeight
+      && event.clientX >= 0 && event.clientX < window.innerWidth;
+    if (crossedBottom && dock.dataset.open !== "true" && hoverAllowed()) {
+      // A fast exit can skip the edge strip or end before its hover delay.
+      showDock();
+      updateDockHover(500);
+    } else {
+      updateDockHover();
+    }
   });
   dock.addEventListener("pointerenter", event => {
     if (event.pointerType === "touch" || event.buttons || !hoverAllowed()) return;
