@@ -2,9 +2,9 @@
 
 > 공개 GitHub 저장소의 `main`에서 읽는 개발 진행표입니다. HTML은 Actions 아티팩트로 제공하며 GitHub Pages에는 게시하지 않습니다. 실제 업무 데이터와 로컬 설정은 포함하지 않습니다.
 
-**최종 갱신:** 2026. 12. 06. 12:40 (KST)　·　**원본 FLOW:** 2026-12-06　·　**커밋:** [c4d53c9](https://github.com/jaeyoonko1/MI_Planner/commit/c4d53c9ad076bb1dc8a833594aab37f6443c80a3)
+**최종 갱신:** 2026. 12. 06. 12:58 (KST)　·　**원본 FLOW:** 2026-12-06　·　**커밋:** [05de324](https://github.com/jaeyoonko1/MI_Planner/commit/05de324695a329bc21882d47b1089b37d3a19d6e)
 
-**최신 작업:** [V-068] 사진 노트 최종 출고 검증
+**최신 작업:** [V-045] 하단 가장자리 빠른 통과에서 도크 펼치기
 
 ## 전체 진행률
 
