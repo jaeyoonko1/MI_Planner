@@ -198,6 +198,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
   let catalogRequest, activeRequest, statusOwner, viewRevision = 0;
   let composing = false, shortcutComposing = false, hoverTimer, dockTimer, scanTimer, scanning;
   let previous, pointerFocus, pointerInside = false, edgeInside = false, session = 0;
+  let openedAtLastRow = false;
   let recent = [], recentLoading = false, recentLoaded = false, drawingDock = false, catalogText = "";
   let running = new Set(), runningTimer, resetMagnify;
   let closeArmed = false, closeTimer, browsingNow = false;
@@ -272,6 +273,7 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     clearTimeout(hoverTimer);
     clearTimeout(dockTimer);
     hoverTimer = dockTimer = undefined;
+    openedAtLastRow = false;
     if (dock.dataset.open === "true") invalidateView();
     setDock(false);
   }
@@ -1004,6 +1006,13 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     const inEdge = event.pointerType === "mouse" && !event.buttons
       && event.clientY >= window.innerHeight - BOTTOM_EDGE && event.clientY < window.innerHeight
       && hoverAllowed();
+    const atLastRow = inEdge && event.clientY >= window.innerHeight - 1;
+    // A fullscreen pointer can reach the last visible row without ever leaving the document.
+    if (!atLastRow) openedAtLastRow = false;
+    else if (event.movementY > 0 && dock.dataset.open !== "true") {
+      showDock();
+      openedAtLastRow = true;
+    }
     if (edgeInside === inEdge) return;
     edgeInside = inEdge;
     updateDockHover();
@@ -1013,9 +1022,14 @@ export function mountLauncher({ loadRecent = async () => [] } = {}) {
     const crossedBottom = event.pointerType === "mouse" && !event.buttons
       && event.clientY >= window.innerHeight
       && event.clientX >= 0 && event.clientX < window.innerWidth;
-    if (crossedBottom && dock.dataset.open !== "true" && hoverAllowed()) {
+    const allowBottomReturn = crossedBottom && (openedAtLastRow || dock.dataset.open !== "true") && hoverAllowed();
+    openedAtLastRow = false;
+    if (allowBottomReturn) {
       // A fast exit can skip the edge strip or end before its hover delay.
       showDock();
+      // A child pointerleave can already have scheduled the shorter close.
+      clearTimeout(dockTimer);
+      dockTimer = undefined;
       updateDockHover(500);
     } else {
       updateDockHover();
