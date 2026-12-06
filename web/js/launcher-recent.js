@@ -13,16 +13,18 @@ const tabs = { tree: "이슈 구조", classes: "분류 관리", rules: "페이�
 function target(entry) {
   switch (entry?.kind) {
     case "note": return validPath(entry.path) && typeof entry.created === "string" && entry.created.length <= 64
-      ? { kind: "note", path: entry.path, created: entry.created } : null;
+      ? { kind: "note", path: entry.path, created: entry.created,
+        ...(typeof entry.page_uid === "string" && { page_uid: entry.page_uid }) } : null;
     case "today": return { kind: "today" };
     case "week": return validDate(entry.start) ? { kind: "week", start: entry.start } : null;
-    case "month": return validMonth(entry.month) ? { kind: "month", month: entry.month } : null;
+    case "month": return validMonth(entry.month) ? { kind: "month", month: entry.month,
+      ...(validPath(entry.path) && { path: entry.path, page_uid: entry.page_uid, created: entry.created }) } : null;
     case "structure": return typeof entry.tab === "string" && Object.hasOwn(tabs, entry.tab) ? { kind: "structure", tab: entry.tab } : null;
     default: return null;
   }
 }
 
-const key = entry => [entry.kind, entry.path || entry.start || entry.month || ""].join(":");
+const key = entry => [entry.kind, entry.month || entry.path || entry.start || ""].join(":");
 const containsPath = (path, parent) => path === parent || path.startsWith(parent + "/");
 
 export function createRecentViews(storage, now = Date.now) {
@@ -57,6 +59,7 @@ export function createRecentViews(storage, now = Date.now) {
   }
 
   return {
+    snapshot: read,
     visit(entry) {
       const value = target(entry);
       if (value) write([{ ...value, at: now() }, ...read()]);

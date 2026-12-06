@@ -222,11 +222,11 @@ def get_board(
 
 
 def stalled_cells(
-    conn: sqlite3.Connection, limit: int = 8, now: datetime | None = None,
+    conn: sqlite3.Connection, limit: int | None = 8, now: datetime | None = None,
 ) -> dict[str, Any]:
     """Cells over their stage's warn_hours across active evaluations, longest wait first (P4-08, D-09).
 
-    `total` counts every warned cell; `items` holds at most `limit`. Nothing is stored: the same
+    `total` counts every warned cell; `items` holds at most `limit` unless it is None. Nothing is stored: the same
     `get_board` rules (P4-06) run per evaluation.
     """
     now = now or eval_wait.now_seoul()
@@ -250,7 +250,7 @@ def stalled_cells(
                 "wait_h": cell["wait_h"], "warn": cell["warn"], "warn_hours": stage.get("warn_hours"), "at": cell["at"],
             })
     found.sort(key=lambda item: (-item["warn"], -item["wait_h"], item["cell_id"]))
-    return {"total": len(found), "items": found[:max(0, limit)],
+    return {"total": len(found), "items": found if limit is None else found[:max(0, limit)],
             "levels": {"1": sum(1 for i in found if i["warn"] == 1), "2": sum(1 for i in found if i["warn"] == 2)}}
 
 

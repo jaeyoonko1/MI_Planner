@@ -1,15 +1,15 @@
 from __future__ import annotations
 
 import calendar
-from datetime import date as Date
+from datetime import date as Date, datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from app import db, journal, journal_carry, journal_excerpts, journal_links, journal_recovery, top_trees
+from app import db, journal, journal_carry, journal_excerpts, journal_links, journal_pulse, journal_recovery, top_trees
 from app.routers import settings
 from app.vault import MAX_UPLOAD_BYTES, Vault, VaultError, content_revision
 
@@ -21,8 +21,48 @@ class DayContent(BaseModel):
     expected_revision: str | None = None
 
 
+PulseHash = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+
+class PulseMemo(BaseModel):
+    source: PulseHash
+    request_id: UUID
+    captured_at: datetime
+    text: Annotated[str, Field(min_length=1, max_length=journal_pulse.MAX_MEMO)]
+    expected_revision: PulseHash | None
+
+
 def _vault(request: Request) -> Vault:
     return request.app.state.vault
+
+
+def _local_pulse(request: Request, response: Response) -> None:
+    server = request.scope.get("server")
+    headers = request.headers
+    if not (server and server[0] == "127.0.0.1" and request.client and request.client.host == "127.0.0.1"
+            and request.url.scheme == "http"
+            and headers.getlist("host") == ["127.0.0.1" if server[1] == 80 else f"127.0.0.1:{server[1]}"]
+            and headers.getlist("x-mi-pulse") == ["1"]
+            and not any(key in {"origin", "forwarded"} or key.startswith(("sec-fetch-", "x-forwarded-"))
+                        for key in headers)):
+        raise VaultError("빠른 메모는 이 PC의 Pulse에서 연결할 수 있어요.", 403)
+    response.headers["Cache-Control"] = "no-store"
+
+
+@router.get("/pulse/preview/{day}", dependencies=[Depends(_local_pulse)])
+def pulse_preview(request: Request, day: Date, source: PulseHash) -> dict:
+    return journal_pulse.preview(_vault(request), request.app.state.db_path, source, day)
+
+
+@router.get("/pulse/receipt/{request_id}", dependencies=[Depends(_local_pulse)])
+def pulse_receipt(request: Request, request_id: UUID, source: PulseHash) -> dict:
+    return journal_pulse.find_receipt(_vault(request), request.app.state.db_path, source, request_id)
+
+
+@router.post("/pulse", dependencies=[Depends(_local_pulse)])
+def pulse_append(request: Request, body: PulseMemo) -> dict:
+    return journal_pulse.append(_vault(request), request.app.state.db_path, body.source, body.request_id,
+                                body.captured_at, body.text, body.expected_revision)
 
 
 class CarryPick(BaseModel):

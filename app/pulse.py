@@ -1,0 +1,305 @@
+"""Windows Pulse. Start with `pythonw -m app.pulse`."""
+from __future__ import annotations
+
+import argparse
+import errno
+import logging
+import os
+import tkinter as tk
+from dataclasses import replace
+from http.client import HTTPException
+from pathlib import Path
+from queue import Empty, SimpleQueue
+from threading import Thread
+from tkinter import messagebox
+
+from app import db, journal
+from app.eval_wait import now_seoul
+from app.journal_pulse import MAX_MEMO
+from app.pulse_client import Draft, DraftStore, PulseClient, SubmitError, mark_pending
+from app.vault import DEFAULT_VAULT_PATH
+
+BG = "#22344c"
+FIELD = "#192a40"
+TEXT = "#f6f8ff"
+MUTED = "#c5d9ef"
+ACCENT = "#bde2ff"
+WARN = "#ffe0a6"
+
+
+class QuickMemo:
+    def __init__(self, root: tk.Tk | tk.Toplevel, focus, store: DraftStore, client: PulseClient, draft: Draft) -> None:
+        from app.pulse_windows import ancestor
+
+        self.root, self.focus, self.store, self.client, self.draft = root, focus, store, client, draft
+        self.preview: dict | None = None
+        self.retry_ready = False
+        self.busy = False
+        self.saved = False
+        self.unwritten = False
+        self.results = SimpleQueue()
+        self.after_id: str | None = None
+        root.title("MI Pulse · 빠른 메모")
+        root.configure(bg=BG)
+        root.resizable(False, False)
+        self.scale = root.winfo_fpixels("1i") / 96
+        width = round(330 * self.scale)
+        self.position("top-right")
+        root.columnconfigure(0, weight=1)
+        root.rowconfigure(4, weight=1)
+        root.protocol("WM_DELETE_WINDOW", self.dismiss)
+        root.bind("<Escape>", self.dismiss)
+
+        self._label("MI Pulse   ·   빠른 메모", TEXT, 13, bold=True).grid(row=0, sticky="w", padx=14, pady=(13, 3))
+        self._label(f"{draft.day}  ·  서울 일지", MUTED, 9).grid(row=1, sticky="w", padx=14)
+        self._label("저장된 일지", MUTED, 9).grid(row=2, sticky="w", padx=14, pady=(9, 2))
+        self.original = self._text(2, MUTED)
+        self.original.grid(row=3, sticky="ew", padx=14)
+        self._show_preview(None)
+        self.editor = self._text(4, TEXT, border=ACCENT)
+        self.editor.grid(row=4, sticky="nsew", padx=14, pady=(9, 0))
+        self.editor.insert("1.0", draft.text)
+        self.editor.edit_modified(False)
+        self.editor.bind("<<Modified>>", self._input)
+        self.editor.bind("<Control-Return>", self.action)
+        root.bind("<Control-Return>", self.action)
+        self.status = self._label("", MUTED, 9, wrap=width - 28)
+        self.status.grid(row=5, sticky="ew", padx=14, pady=(6, 3))
+        footer = tk.Frame(root, bg=BG)
+        footer.grid(row=6, sticky="ew", padx=14, pady=(0, 12))
+        self._label("Ctrl+Enter  ·  Esc", MUTED, 9, parent=footer).pack(side="left")
+        self.button = tk.Button(footer, command=self.action, bg=ACCENT, fg=FIELD,
+                                activebackground=TEXT, activeforeground=FIELD, disabledforeground="#53677c",
+                                relief="flat", padx=12, pady=4, font=("Malgun Gothic", 10, "bold"),
+                                highlightthickness=1, highlightbackground=BG, highlightcolor=TEXT)
+        self.button.pack(side="right")
+
+        root.update_idletasks()
+        self.hwnd = ancestor(root.winfo_id(), 2)
+        if self.focus:
+            self.focus.monitor(self.hwnd)
+        self._controls()
+        if draft.pending:
+            self._status("이전 메모의 저장 여부를 확인해 주세요.", warning=True)
+            self.button.focus_set()
+        else:
+            self.editor.focus_set()
+            self._start("preview")
+
+    def position(self, position: str) -> None:
+        vertical, horizontal = position.split("-")
+        self.root.geometry(f"{round(330 * self.scale)}x{round(347 * self.scale)}"
+                           f"{'-' if horizontal == 'right' else '+'}{round(24 * self.scale)}"
+                           f"{'-' if vertical == 'bottom' else '+'}{round(40 * self.scale)}")
+
+    def _label(self, text: str, color: str, size: int, *, bold=False, wrap=0, parent=None) -> tk.Label:
+        weight = "bold" if bold else "normal"
+        return tk.Label(parent or self.root, text=text, bg=BG, fg=color, font=("Malgun Gothic", size, weight),
+                        anchor="w", justify="left", wraplength=wrap)
+
+    def _text(self, height: int, color: str, *, border=FIELD) -> tk.Text:
+        return tk.Text(self.root, height=height, width=1, bg=FIELD, fg=color, insertbackground=TEXT,
+                       selectbackground="#496f99", selectforeground=TEXT, wrap="word", undo=height > 2,
+                       padx=9, pady=6, relief="flat", font=("Malgun Gothic", 10),
+                       highlightthickness=1, highlightbackground=FIELD, highlightcolor=border)
+
+    def _status(self, message: str, *, warning=False) -> None:
+        self.status.configure(text=message, fg=WARN if warning else MUTED)
+
+    def _controls(self) -> None:
+        self.editor.configure(state="disabled" if self.draft.pending or self.saved else "normal")
+        label = "닫기" if self.saved else (
+            "저장 확인" if self.draft.pending and not self.retry_ready else (
+                "다시 연결" if self.preview is None else "일지에 추가"
+            )
+        )
+        self.button.configure(text=label, state="disabled" if self.busy else "normal")
+
+    def _show_preview(self, preview: dict | None) -> None:
+        self.preview = preview
+        self.original.configure(state="normal")
+        self.original.delete("1.0", "end")
+        self.original.insert("1.0", (preview["content"] or "저장된 내용이 없어요.") if preview else "확인 대기 중")
+        self.original.configure(state="disabled")
+
+    def _input(self, _event=None) -> None:
+        if self.editor.edit_modified():
+            self.editor.edit_modified(False)
+            self._persist_edit()
+
+    def _persist_edit(self) -> bool:
+        if self.draft.pending or self.saved:
+            return True
+        text = self.editor.get("1.0", "end-1c")
+        if text == self.draft.text and not self.unwritten:
+            return True
+        updated = replace(self.draft, text=text)
+        try:
+            if text.strip():
+                self.store.save(updated)
+            else:
+                self.store.clear()
+        except OSError:
+            self.unwritten = True
+            self._status("이 PC에 초안을 저장할 수 없어요. 다시 시도해 주세요.", warning=True)
+            return False
+        self.draft, self.unwritten = updated, False
+        if not self.busy:
+            self._status("이 PC에 초안을 보관했어요." if text.strip() else "")
+        return True
+
+    def action(self, _event=None) -> str:
+        if self.saved:
+            self.dismiss()
+        elif not self.busy and self._persist_edit():
+            if self.draft.pending and not self.retry_ready:
+                self._start("receipt")
+            elif self.preview is None:
+                self._start("preview")
+            elif not self.draft.text.strip() or len(self.draft.text) > MAX_MEMO:
+                self._status(f"메모를 1~{MAX_MEMO:,}자로 입력해 주세요.", warning=True)
+            else:
+                try:
+                    self.draft = mark_pending(self.store, self.draft, True)
+                except OSError:
+                    self._status("이 PC에 초안을 저장할 수 없어요. 다시 시도해 주세요.", warning=True)
+                else:
+                    self.retry_ready = False
+                    self.button.focus_set()
+                    self._start("append")
+        return "break"
+
+    def _start(self, operation: str) -> None:
+        draft = self.draft
+        revision = self.preview["revision"] if self.preview is not None else None
+        self.busy = True
+        self._controls()
+        self._status("저장 중…" if operation == "append" else "일지 확인 중…")
+
+        def work() -> None:
+            try:
+                if operation == "append":
+                    result = self.client.append(draft, revision)
+                elif operation == "receipt":
+                    receipt = self.client.receipt(draft)
+                    result = (receipt, None if receipt else self.client.preview(draft))
+                else:
+                    result = self.client.preview(draft)
+            except (OSError, ValueError, KeyError, TypeError, HTTPException, SubmitError) as error:
+                result = error
+            self.results.put((operation, result))
+
+        Thread(target=work, daemon=True).start()
+        self.after_id = self.root.after(30, self._complete)
+
+    def _complete(self) -> None:
+        self.after_id = None
+        try:
+            operation, result = self.results.get_nowait()
+        except Empty:
+            self.after_id = self.root.after(30, self._complete)
+            return
+        self.busy = False
+        if isinstance(result, SubmitError) and result.status == 409 and "latest" in result.detail:
+            self._show_preview(result.detail["latest"])
+            self.retry_ready = True
+            self._status("일지가 바뀌었어요. 위 원문을 확인하고 다시 추가해 주세요.", warning=True)
+        elif isinstance(result, SubmitError) and result.status == 412:
+            self._show_preview(None)
+            self._status("메모를 시작한 보관함에 다시 연결해 주세요.", warning=True)
+        elif isinstance(result, SubmitError) and operation == "append" and result.status == 400:
+            try:
+                self.draft = mark_pending(self.store, self.draft, False)
+            except OSError:
+                self._status("이 PC의 초안을 수정할 수 없어요.", warning=True)
+            else:
+                self._status(str(result), warning=True)
+        elif isinstance(result, Exception):
+            self._show_preview(None)
+            message = ("저장 여부를 확인할 수 없어요. 다시 확인해 주세요." if self.draft.pending else
+                       "일지에 연결할 수 없어요. 초안은 이 PC에 보관돼요.")
+            self._status(message, warning=True)
+        elif operation == "preview":
+            self._show_preview(result)
+            self._status("Ctrl+Enter로 이 날짜에 메모를 추가합니다.")
+        elif operation == "receipt" and result[0] is None:
+            self._show_preview(result[1])
+            self.retry_ready = True
+            self._status("저장 기록이 없어요. 위 원문을 확인하고 다시 추가해 주세요.", warning=True)
+        else:
+            receipt = result[0] if operation == "receipt" else result
+            if self.draft.matches(receipt):
+                try:
+                    self.store.clear()
+                except OSError:
+                    self._status("일지에 저장했어요. 초안 정리를 다시 시도해 주세요.", warning=True)
+                else:
+                    self.saved = True
+                    self._status("일지에 메모를 추가했어요.")
+                    self._controls()
+                    self.after_id = self.root.after(220, self.dismiss)
+                    return
+            else:
+                self._status("이 메모의 저장을 확인할 수 없어요.", warning=True)
+        self._controls()
+
+    def dismiss(self, _event=None) -> str:
+        if self._persist_edit():
+            if self.focus and self.focus.restore(self.hwnd) is False:
+                self._status("이전 창으로 돌아갈 수 없어요. Esc로 닫습니다.", warning=True)
+            else:
+                if self.after_id:
+                    self.root.after_cancel(self.after_id)
+                    self.after_id = None
+                self.root.destroy()
+        return "break"
+
+
+def main() -> int:
+    if os.name != "nt":
+        raise SystemExit("MI Pulse requires Windows")
+    import msvcrt
+
+    from app.pulse_windows import FocusReturn
+
+    parser = argparse.ArgumentParser(description="MI Pulse · 빠른 메모")
+    parser.add_argument("--db", type=Path, default=db.DEFAULT_DB_PATH)
+    parser.add_argument("--vault", type=Path, default=DEFAULT_VAULT_PATH)
+    parser.add_argument("--port", type=int, default=8765, choices=range(1, 65536), metavar="PORT")
+    parser.add_argument("--draft-dir", type=Path, default=Path(os.environ["LOCALAPPDATA"]) / "MI Planner" / "Pulse")
+    parser.add_argument("--memo", action="store_true", help="캡슐 대신 빠른 메모 바로 열기")
+    args = parser.parse_args()
+    focus = FocusReturn()
+    started = now_seoul()
+    try:
+        source = journal.source_identity(args.vault, args.db)
+        store = DraftStore(args.draft_dir, source)
+        store.path.parent.mkdir(parents=True, exist_ok=True)
+        with store.path.with_suffix(".lock").open("a+b") as lock:
+            lock.seek(0)
+            try:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError as error:
+                if getattr(error, "winerror", None) != 33 and error.errno != errno.EACCES:
+                    raise
+                messagebox.showinfo("MI Pulse", "이 보관함에 연결된 Pulse가 이미 열려 있어요.")
+                return 1
+            root = tk.Tk()
+            if args.memo:
+                QuickMemo(root, focus, store, PulseClient(args.port), store.load(started))
+            else:
+                from app.pulse_capsule import Capsule
+
+                Capsule(root, store, PulseClient(args.port), focus)
+            root.mainloop()
+    except (OSError, ValueError, TypeError, tk.TclError):
+        logging.getLogger(__name__).exception("Pulse could not start")
+        messagebox.showerror("MI Pulse", "Pulse를 시작할 수 없어요. 일지 보관함과 로컬 설정을 확인해 주세요.")
+        return 1
+    finally:
+        focus.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

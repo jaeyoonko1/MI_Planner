@@ -11,6 +11,7 @@ from app import build_info, db, issue_pages, journal, memo, rcp_collect
 from app.confluence_import import ConfluencePreview
 from app.confluence_import_advice import ApprovedConfluenceAdvice
 from app.launcher import LaunchTickets
+from app.pulse_bridge import BrowserBridge
 from fastapi.exceptions import RequestValidationError
 
 from app.repositories.eval_templates import TemplateError
@@ -36,6 +37,7 @@ from app.routers import skills as skills_router
 from app.routers import journal as journal_router
 from app.routers import confluence_import, pages
 from app.routers import ppt as ppt_router
+from app.routers import pulse
 from app.routers import structure as structure_router
 from app.routers import task_pages
 from app.routers import task_fields as task_fields_router
@@ -78,7 +80,9 @@ def create_app(
     app.state.db_path = db_path
     app.state.vault = Vault(vault_path, db_path=db_path)
     app.state.launcher_tickets = LaunchTickets()
+    app.state.pulse_bridge = BrowserBridge()
     app.include_router(launcher.router)
+    app.include_router(pulse.router)
     app.include_router(ppt_router.router)
     app.include_router(html_pages.router)  # before pages.router (/state vs "")
     app.include_router(pages.router)

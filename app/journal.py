@@ -149,7 +149,11 @@ def _snapshot(vault: Vault, page: dict, month: str) -> dict:
 
 
 def draft_source(vault: Vault, db_path: Path) -> str:
-    paths = [vault.root.resolve(), db_path.resolve()]
+    return source_identity(vault.root, db_path)
+
+
+def source_identity(vault_path: Path, db_path: Path) -> str:
+    paths = [vault_path.resolve(), db_path.resolve()]
     return content_revision(json.dumps([(str(path), path.stat().st_ino) for path in paths]))
 
 
@@ -158,9 +162,13 @@ class DayConflict(VaultError):
         message = ("일지가 변경됐어요. 최신 원문과 미저장 초안을 확인하세요." if status == 409
                    else "이 앱 버전은 일지를 저장할 수 없어요. 입력 내용을 복사한 뒤 새로고침하세요.")
         super().__init__(message, status)
-        days = snapshot["days"] if snapshot else {}
-        self.latest = {"date": day, "content": days.get(day, ""), "exists": day in days,
-                       "revision": snapshot["revisions"][day] if snapshot else None}
+        self.latest = day_state(snapshot, day)
+
+
+def day_state(snapshot: dict | None, day: str) -> dict:
+    days = snapshot["days"] if snapshot else {}
+    return {"date": day, "content": days.get(day, ""), "exists": day in days,
+            "revision": snapshot["revisions"][day] if snapshot else None}
 
 
 def require_day_revision(vault: Vault, day: str, expected: str | None) -> str:

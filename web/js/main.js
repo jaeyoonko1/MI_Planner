@@ -31,6 +31,7 @@ import { captureLauncherFocus, mountLauncher } from "./launcher.js";
 import { allowHoverUntilEditing } from "./launcher-hover.js";
 import { mayTakeFocus, saveLastView, startTarget, treeHas } from "./last-view.js";
 import { createRecentViews } from "./launcher-recent.js";
+import { createPulseBridge, pulseDestination, pulseTicket } from "./pulse-bridge.js";
 import { mountAiRequest } from "./ai-request.js";
 import { mountConnectorHub } from "./connector-hub.js";
 import { installContextMenu } from "./contextmenu.js";
@@ -70,6 +71,7 @@ function currentPath(hash = location.hash) {
 }
 
 const recentViews = createRecentViews();
+const pulse = createPulseBridge();
 let treeData = [];
 let blocked = {}; // top-level trees that hold issue / evaluation pages: they cannot be deleted
 let rootTitles = {}; // display names of the system trees (settings.root_titles); folders keep their real names
@@ -114,6 +116,7 @@ async function movePage(from, parent, where) {
     }
     const moved = await api.movePage(from, { parent, order: at });
     recentViews.move(from, moved.path);
+    pulse.move(from, moved.path);
     await Promise.all(rest.map((n, i) => {
       const pos = i < at ? i : i + 1;
       return n.order === pos ? null : api.movePage(n.path, { order: pos });
@@ -150,6 +153,7 @@ async function renamePage(path, title) {
     }
     const page = await api.movePage(path, { title });
     recentViews.move(path, page.path);
+    pulse.move(path, page.path);
     const active = currentPath();
     await refreshTree();
     if (active && (active === path || active.startsWith(path + "/"))) location.hash = toHash(page.path + active.slice(path.length));
@@ -258,7 +262,7 @@ async function openMonth(month, isCurrent = () => true) {
   }
 }
 
-let settledHash = location.hash;
+let settledHash = pulseTicket.test(location.hash) ? "#/" : location.hash;
 let transitionAttempt = 0;
 let leaveConfirmation = null;
 let dismissTransitionToast = null;
@@ -337,7 +341,38 @@ async function transition(targetHash, render, prepare) {
 }
 
 function route() {
+  const ticket = pulseTicket.exec(location.hash);
+  if (ticket) return openPulseTarget(ticket[1]);
   return transition(location.hash, renderRoute);
+}
+
+async function openPulseTarget(ticket) {
+  replaceHash(settledHash);
+  const from = location.hash;
+  const attempt = transitionAttempt;
+  try {
+    const target = await pulse.redeem(ticket);
+    if (attempt !== transitionAttempt || from !== location.hash) return;
+    pulse.sync();
+    let page;
+    const verify = async (current) => {
+      if (!target.path) return true;
+      try {
+        page = await api.page(target.path);
+        const type = { note: "note", month: "journal", evaluation: "board" }[target.kind];
+        if (page.path === target.path && page.meta.type === type && sameSource(target, page.meta)
+          && (type !== "board" || page.meta.eval_id === target.evaluation_id)) return current();
+      } catch { /* The document may have moved while the browser was opening. */ }
+      if (current()) toast("Pulse 문서가 바뀌었어요. Pulse에서 다시 선택해 주세요.", { error: true });
+      return false;
+    };
+    return transition(pulseDestination(target), () => renderRoute(undefined, page), verify);
+  } catch (error) {
+    if (attempt === transitionAttempt && from === location.hash) {
+      if (!attempt) showHome();
+      toast(error.message, { error: true });
+    }
+  }
 }
 
 async function openReference(page, kind, entry, active) {
@@ -410,7 +445,7 @@ function pageCrumbs(path) {
   return parts;
 }
 
-async function renderRoute(source) {
+async function renderRoute(source, suppliedPage) {
   const view = viewEl;
   const hash = location.hash;
   saveLastView(localStorage, hash);
@@ -418,6 +453,7 @@ async function renderRoute(source) {
   const visit = entry => {
     if (recorded || !view.isConnected || location.hash !== hash) return;
     recentViews.visit(entry);
+    pulse.visit(entry);
     recorded = true;
   };
   const path = currentPath();
@@ -490,7 +526,7 @@ async function renderRoute(source) {
       if (!(day in page.days)) throw new Error("원문 날짜가 이동했거나 바뀌었어요.");
       source = { ...source, journal: data };
     } else {
-      page = await api.page(path);
+      page = suppliedPage ?? await api.page(path);
     }
     if (!view.isConnected) return;
     if (source && !sameSource(source, page.meta)) {
@@ -535,7 +571,7 @@ function showPage(page, visit, source) {
     renderNote(body, page);
     mountReviewFollowups(meta, page, { flush: flushNote, openTask: (task) => openInspector(task.id, { expectedUid: task.issue_uid }) });
     revealPageQuote(body, page, source);
-    visit({ kind: "note", path: page.path, created: page.meta.created || "" });
+    visit({ kind: "note", path: page.path, page_uid: page.meta.page_uid, created: page.meta.created || "" });
     return;
   }
   if (page.meta.type === "html") {
@@ -555,7 +591,8 @@ function showPage(page, visit, source) {
     body.className = "journal";
     viewEl.replaceChildren(body); // the month screen has its own hero
     renderJournal(body, month, (next) => openMonth(next, () => body.isConnected),
-      () => visit({ kind: "month", month }), jump, jump?.journal)
+      () => visit({ kind: "month", month, path: page.path, page_uid: page.meta.page_uid, created: page.meta.created }),
+      jump, jump?.journal)
       .catch((e) => body.replaceChildren(errorState(e.message, route)));
     return;
   }
