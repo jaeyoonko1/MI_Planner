@@ -50,6 +50,8 @@ let filter = "all";
 let selected = 0;
 let current = {};
 let composition = false;
+let compositionCommit;
+let saveAfterComposition = false;
 let toastTimer;
 let pointerSnapshot;
 const surface = $("surface");
@@ -283,7 +285,7 @@ function renderSettings() {
 function renderMemo(memo) {
   if (!memo) return;
   if (memo.reset && draft.value !== memo.text) draft.value = memo.text;
-  draft.readOnly = memo.locked;
+  draft.readOnly = memo.locked || acknowledgedFlush;
   $("memoDate").textContent = memo.date;
   $("memoStatus").textContent = memo.status;
   $("saveMemo").textContent = memo.action;
@@ -294,6 +296,15 @@ function renderMemo(memo) {
 }
 
 let currentPreviewReview = false;
+let flushTicket = null;
+let acknowledgedFlush = false;
+
+function acknowledgeDraft() {
+  if (!flushTicket || composition || compositionCommit !== undefined || acknowledgedFlush) return;
+  acknowledgedFlush = true;
+  draft.readOnly = true;
+  send("draftFlushed", { ticket: flushTicket, text: draft.value });
+}
 
 $("searchIcon").append(icon("search"));
 $("prefs").append(icon("settings"));
@@ -301,7 +312,7 @@ $("prefs").onclick = () => { navigate("settings"); send("recent"); };
 $("options").onclick = () => navigate("optionsPanel");
 $("pair").onclick = () => send("target", { target: { kind: "connect" } });
 $("defaults").onclick = () => send("defaults");
-$("quit").onclick = () => send("quit", { text: draft.value });
+$("quit").onclick = () => send("quit");
 $("toggle").onclick = () => expand(widget.classList.contains("mini"));
 $("focus").onclick = () => {
   focusMode = !focusMode;
@@ -309,18 +320,50 @@ $("focus").onclick = () => {
   $("focus").setAttribute("aria-pressed", focusMode);
   renderAlerts();
 };
-for (const node of document.querySelectorAll("[data-back]")) node.onclick = back;
+for (const node of document.querySelectorAll("[data-back]")) {
+  node.onclick = () => route === "memo" ? $("cancelMemo").click() : back();
+}
 for (const node of document.querySelectorAll("[data-action]")) node.onclick = () => shortcut(node.dataset.action);
 for (const node of document.querySelectorAll("[data-filter]")) node.onclick = () => {
   filter = node.dataset.filter;
   for (const tab of document.querySelectorAll("[data-filter]")) tab.classList.toggle("sel", tab === node);
   renderAlerts();
 };
-$("cancelMemo").onclick = () => send("cancelMemo", { text: draft.value });
-$("saveMemo").onclick = () => send("saveMemo", { text: draft.value });
-draft.oncompositionstart = () => { composition = true; };
-draft.oncompositionend = () => { composition = false; send("draft", { text: draft.value }); };
-draft.oninput = () => { if (!composition) send("draft", { text: draft.value }); };
+$("cancelMemo").onclick = () => send("cancelMemo");
+$("saveMemo").onclick = () => {
+  if (composition || flushTicket) return;
+  if (compositionCommit !== undefined) {
+    saveAfterComposition = true;
+    return;
+  }
+  draft.readOnly = true;
+  send("saveMemo", { text: draft.value });
+};
+function settleComposition() {
+  clearTimeout(compositionCommit);
+  // A final input can follow compositionend. Keep the textarea writable through delivery.
+  compositionCommit = setTimeout(() => {
+    compositionCommit = undefined;
+    acknowledgeDraft();
+    const save = saveAfterComposition;
+    saveAfterComposition = false;
+    if (save && route === "memo") $("saveMemo").click();
+  }, 32);
+}
+draft.addEventListener("compositionstart", () => {
+  clearTimeout(compositionCommit);
+  compositionCommit = undefined;
+  saveAfterComposition = false;
+  composition = true;
+});
+draft.addEventListener("compositionend", () => {
+  composition = false;
+  settleComposition();
+});
+draft.oninput = () => {
+  send("draft", { text: draft.value });
+  if (compositionCommit !== undefined) settleComposition();
+};
 query.oninput = () => { selected = 0; renderSearch(); send("search", { query: query.value }); };
 query.onkeydown = (event) => {
   if (event.isComposing) return;
@@ -336,7 +379,7 @@ query.onkeydown = (event) => {
   }
 };
 document.addEventListener("keydown", (event) => {
-  if (event.isComposing || composition) return;
+  if (event.isComposing || composition || flushTicket) return;
   if (event.ctrlKey && (event.code === "Space" || event.key === " ")) {
     event.preventDefault();
     if (!event.repeat) {
@@ -345,14 +388,35 @@ document.addEventListener("keydown", (event) => {
     }
   } else if (route === "memo" && event.ctrlKey && event.key === "Enter") {
     event.preventDefault();
-    $("saveMemo").click();
+    if (!event.repeat) $("saveMemo").click();
   } else if (event.key === "Escape") {
     event.preventDefault();
     if (route === "memo") $("cancelMemo").click();
     else back();
   }
 });
+document.addEventListener("click", (event) => {
+  if (flushTicket) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+}, true);
 window.chrome.webview.addEventListener("message", ({ data }) => {
+  if (data.type === "flushDraft") {
+    flushTicket = data.ticket;
+    acknowledgedFlush = false;
+    saveAfterComposition = false;
+    acknowledgeDraft();
+    return;
+  }
+  if (data.type === "resumeDraft") {
+    if (flushTicket === data.ticket) {
+      flushTicket = null;
+      acknowledgedFlush = false;
+      draft.readOnly = !!current?.memo?.locked;
+    }
+    return;
+  }
   if (data.first) {
     document.documentElement.style.setProperty("--available", Math.max(115, screen.availHeight - 165) + "px");
     lastBounds = "";
@@ -399,6 +463,7 @@ window.chrome.webview.addEventListener("message", ({ data }) => {
   }
   if (!data.preferences.alerts) $("toast").hidden = true;
   fit();
+  if (data.first) send("pageReady");
 });
 let lastBounds = "";
 function fit() {

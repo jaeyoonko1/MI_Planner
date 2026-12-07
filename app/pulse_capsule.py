@@ -236,11 +236,13 @@ class Capsule:
         def clear(event):
             if event.widget is window:
                 self.memo = None
+                self.memo_editor = None
                 if focus:
                     focus.close()
 
         window.bind("<Destroy>", clear)
         editor = QuickMemo(window, focus, self.store, self.client, draft)
+        self.memo_editor = editor
         editor.position(self.prefs.position)
         window.lift()
         if activate:
@@ -752,6 +754,17 @@ class Capsule:
         status.pack(fill="x", pady=(0, 5))
         self._button(window, "MI Planner 브라우저 연결", lambda: self.open_target({"kind": "connect"})).pack(anchor="w")
         draw()
+
+    def close_for_server(self) -> bool:
+        if self.memo:
+            # The append worker starts only after the pending receipt key has been saved.
+            if not self.memo_editor._persist_edit():
+                return False
+            if self.memo_editor.after_id:
+                self.memo.after_cancel(self.memo_editor.after_id)
+            self.memo.destroy()
+        self.close()
+        return True
 
     def close(self) -> None:
         if self.memo:

@@ -2,6 +2,7 @@
 // localStorage for flash-free boot (boot.js) and persisted server-side in `settings` (theme, density).
 import { api } from "./api.js";
 import { icon } from "./icons.js";
+import { initPulseSettings } from "./pulse-settings.js";
 
 const THEMES = [["system", "sys", "시스템 설정 따름"], ["light", "sun", "라이트"], ["dark", "moon", "다크"]];
 const DENSITIES = [["compact", "d-compact", "컴팩트"], ["normal", "d-normal", "기본"], ["cozy", "d-cozy", "여유"]];
@@ -68,6 +69,7 @@ function setRail(off) {
 const toggleRail = () => setRail(root.dataset.rail !== "off");
 
 export async function initShell() {
+  initPulseSettings();
   segment(document.getElementById("seg-theme"), THEMES, "theme", "테마");
   segment(document.getElementById("seg-density"), DENSITIES, "density", "밀도");
   // adopt what boot.js applied from the cache, then reconcile with the server

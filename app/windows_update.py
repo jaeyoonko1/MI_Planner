@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import hmac
 import json
+import logging
 import os
 import re
 import shutil
@@ -40,6 +41,7 @@ Runtime = tuple[Path, Path | None]
 # While switching installations, only the private health probe may reach the candidate.
 SERVER = r"""
 import hmac
+import logging
 import re
 import sys
 import os
@@ -47,7 +49,7 @@ import socket
 import threading
 from pathlib import Path
 
-root, site_packages, host, port, pointer, name, token, pending, stop_path, proof_key = sys.argv[1:]
+root, site_packages, host, port, pointer, name, token, pending, stop_path, proof_key, pulse_error = sys.argv[1:]
 sys.path.insert(0, root)
 if site_packages:
     sys.path.insert(1, site_packages)
@@ -62,17 +64,26 @@ from app.main import app
 
 activated = pending == "0"
 identity = b"x-mi-update", token.encode("ascii")
+pulse_start = (int(port), Path(site_packages) if site_packages else None)
+pulse_control = getattr(getattr(app, "state", None), "pulse_control", None)
+if activated and pulse_control is not None:
+    app.state.pulse_start = pulse_start
+
+def check_activation():
+    global activated
+    if not activated:
+        try:
+            selected = Path(pointer).read_text(encoding="utf-8").strip() == name
+        except (OSError, UnicodeError):
+            return
+        if selected:
+            activated = True
 
 async def gate(scope, receive, send):
     if scope["type"] == "lifespan":
         await app(scope, receive, send)
         return
-    global activated
-    if not activated:
-        try:
-            activated = Path(pointer).read_text(encoding="utf-8").strip() == name
-        except (OSError, UnicodeError):
-            pass
+    check_activation()
     is_health = scope["type"] == "http" and scope["method"] == "GET" and scope["path"] == "/api/health"
     if is_health and (activated or identity in scope["headers"]):
         headers = dict(scope["headers"])
@@ -105,6 +116,27 @@ def wait_for_shutdown():
     server.should_exit = True
 
 threading.Thread(target=wait_for_shutdown, daemon=True).start()
+if not activated:
+    def wait_for_activation():
+        import time
+        while not activated and not server.should_exit:
+            check_activation()
+            if not activated:
+                time.sleep(0.2)
+        if activated and not server.should_exit and pulse_control is not None:
+            try:
+                try:
+                    handoff_error = Path(root, ".mi-pulse-handoff-error").read_text(encoding="ascii")
+                except OSError:
+                    handoff_error = pulse_error
+                if handoff_error:
+                    pulse_control.start(*pulse_start, handoff_error)
+                else:
+                    pulse_control.start(*pulse_start)
+            except Exception:
+                logging.getLogger(__name__).exception("Pulse controller failed after Planner activation")
+
+    threading.Thread(target=wait_for_activation, daemon=True).start()
 if stop_path:
     def wait_for_restart():
         import time
@@ -264,7 +296,8 @@ def _require_free_port() -> None:
 @contextmanager
 def _server(
     root: Path, pointer: Path, token: str, runtime: Runtime, *,
-    pending: bool = False, log: BinaryIO | None = None, stop_path: Path | None = None, proof_key: str = "",
+    pending: bool = False, log: BinaryIO | None = None, stop_path: Path | None = None,
+    proof_key: str = "", pulse_error: str = "",
 ):
     python, site_packages = runtime
     if not stat.S_ISREG(python.stat().st_mode):
@@ -275,7 +308,8 @@ def _server(
         [
             str(python), "-E", "-s", "-X", "utf8", "-c", SERVER,
             str(root), str(site_packages) if site_packages is not None else "",
-            HOST, str(PORT), str(pointer), root.name, token, "1" if pending else "0", str(stop_path or ""), proof_key,
+            HOST, str(PORT), str(pointer), root.name, token, "1" if pending else "0", str(stop_path or ""),
+            proof_key, pulse_error,
         ],
         cwd=root, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT,
     ) as process:
@@ -521,6 +555,32 @@ def _restart_batch(root: Path, *, from_start: bool = False) -> Path:
     return root / "run.bat"
 
 
+def _inherit_pulse_choice(source: Path, staged: Path) -> str:
+    if os.name != "nt":
+        return ""
+    from app.pulse_control import failure_reason
+
+    try:
+        from app import pulse_rendezvous as ipc
+
+        previous = ipc.Scope(source / recovery.DATABASE, source / "vault", PORT, root=source)
+        successor = ipc.Scope(staged / recovery.DATABASE, staged / "vault", PORT, root=staged)
+        predecessors = {**previous.predecessors(), previous.key: previous.source}
+        active, legacy = successor.predecessor_activity(predecessors)
+        saved_draft = any((successor.drafts / original / "memo.json").is_file()
+                          for original in predecessors.values() if original != successor.source)
+        ipc.write(successor.lineage, predecessors=predecessors, confirm=bool(active or legacy or saved_draft))
+        enabled = ipc.read(previous.preference).get("enabled")
+        if isinstance(enabled, bool):
+            ipc.write(successor.preference, enabled=enabled)
+    except Exception as exc:
+        # The validated update can proceed even if the local Pulse choice could not be copied.
+        logging.getLogger(__name__).warning("Pulse selection transfer failed (%s, errno=%s)",
+                                           type(exc).__name__, getattr(exc, "errno", None))
+        return failure_reason(exc)
+    return ""
+
+
 def execute(
     root: Path, action: str, *, candidate: UpdateCandidate | None = None,
     prepare_runtime: Callable[[Path], Runtime] | None = None,
@@ -589,6 +649,12 @@ def execute(
                     _validate(source, change)
                     if current_db.execute("PRAGMA data_version").fetchone() != version:
                         raise UpdateError("백업 뒤 기존 DB가 변경됐습니다. 다시 업데이트해 주세요.")
+                    pulse_error = _inherit_pulse_choice(source, staged)
+                    if pulse_error:
+                        try:
+                            replace_content(staged / ".mi-pulse-handoff-error", pulse_error.encode("ascii"))
+                        except OSError:
+                            logging.getLogger(__name__).warning("Pulse handoff status could not be recorded")
                     replace_content(pointer, (staged.name + "\n").encode("utf-8"))
                     source_guard.close()
                     print(f"실행 버전 {change.target[:12]}  {staged}", flush=True)

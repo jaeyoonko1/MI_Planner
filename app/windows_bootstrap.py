@@ -254,17 +254,23 @@ def load_app(code_root: str, site: str):
     return app
 
 
-def start_pulse(root: Path, python: Path, site: Path | None, port: int, memo: bool,
-                db_path: Path | None, vault_path: Path | None) -> int:
-    renderer = root / "vendor/pulse"
-    runtime = renderer / "runtime"
-    if not (renderer / "PulseWindow.exe").is_file() or not (runtime / "msedgewebview2.exe").is_file():
-        raise SetupError("Pulse 오프라인 렌더러가 없습니다. 배포 ZIP을 모두 풀어 주세요.")
+def prepare_pulse_runtime(runtime: Path) -> None:
     plain(runtime)
     if sys.getwindowsversion().build < 22000:
         # Fixed Version on Windows 10 uses AppContainer to run the renderer.
-        run_quiet(["icacls.exe", str(runtime), "/grant", "*S-1-15-2-1:(OI)(CI)(RX)", "*S-1-15-2-2:(OI)(CI)(RX)"],
-                  15, "이 배포 폴더의 Pulse 렌더러 읽기 권한을 설정할 수 없습니다.")
+        icacls = Path(os.environ["SystemRoot"]) / "System32" / "icacls.exe"
+        try:
+            run_quiet([str(icacls), str(runtime), "/grant", "*S-1-15-2-1:(OI)(CI)(RX)", "*S-1-15-2-2:(OI)(CI)(RX)"],
+                      5, "이 배포 폴더의 Pulse 렌더러 읽기 권한을 설정할 수 없습니다.")
+        except SetupError as error:
+            raise PermissionError(str(error)) from error
+
+
+def start_pulse(root: Path, python: Path, site: Path | None, port: int, memo: bool,
+                db_path: Path | None, vault_path: Path | None) -> int:
+    renderer = root / "vendor/pulse"
+    if not (renderer / "PulseWindow.exe").is_file() or not (renderer / "runtime/msedgewebview2.exe").is_file():
+        raise SetupError("Pulse 오프라인 렌더러가 없습니다. 배포 ZIP을 모두 풀어 주세요.")
     args = ["--port", str(port)] + (["--memo"] if memo else [])
     if db_path is not None:
         args.extend(("--db", str(db_path.resolve())))
@@ -284,6 +290,7 @@ def serve(code_root: str, site: str, token: str, port: str) -> int:
         except OSError:
             return 3
         app = load_app(code_root, site)
+        app.state.pulse_start = (int(port), Path(site) if site else None)
         import uvicorn
 
         async def identified(scope, receive, send):

@@ -201,6 +201,37 @@ def observed_browser(monkeypatch):
     return seen
 
 
+@pytest.mark.skipif(os.name != "nt", reason="requires Windows Pulse profiles")
+def test_update_copies_only_previous_install_pulse_choice(installation, tmp_path, monkeypatch):
+    from app import pulse_rendezvous as ipc
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "pulse-profile"))
+    origin, source, _ = installation
+    commit(origin, "new")
+    old = ipc.Scope(source / recovery.DATABASE, source / "vault", update.PORT, root=source)
+    ipc.write(old.preference, enabled=False)
+    other = ipc.Scope(source / recovery.DATABASE, source / "vault", update.PORT, root=origin)
+    ipc.write(other.preference, enabled=False)
+    plan = update.check_update(source, str(origin))
+    assert plan is not None
+    observed_browser(monkeypatch)
+
+    def prepare_with_latest_choice(root):
+        ipc.write(old.preference, enabled=True)
+        return prepare_synthetic_runtime(root)
+
+    assert update.execute(source, "update", candidate=plan, prepare_runtime=prepare_with_latest_choice) == 0
+    staged = update.selected_install(source)
+    new = ipc.Scope(staged / recovery.DATABASE, staged / "vault", update.PORT, root=staged)
+    assert staged != source and new.source != old.source
+    assert new.preference != old.preference and new.event("owner", "slot") != old.event("owner", "slot")
+    assert ipc.read(new.preference) == ipc.read(old.preference) == {"enabled": True}
+    assert new.predecessors() == {old.key: old.source}
+    assert ipc.read(other.preference) == {"enabled": False}
+    other_port = 1 if update.PORT != 1 else 2
+    assert ipc.read(ipc.Scope(staged / recovery.DATABASE, staged / "vault", other_port, root=staged).preference) == {}
+
+
 def test_update_checks_against_local_origin_and_keeps_old_installation(installation, monkeypatch):
     origin, source, old = installation
     target = commit(origin, "new")

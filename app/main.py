@@ -10,12 +10,14 @@ from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import Headers
 from starlette.staticfiles import NotModifiedResponse
 from starlette.types import Scope
+from starlette.concurrency import run_in_threadpool
 
 from app import build_info, db, issue_pages, journal, memo, rcp_collect
 from app.confluence_import import ConfluencePreview
 from app.confluence_import_advice import ApprovedConfluenceAdvice
 from app.launcher import LaunchTickets
 from app.pulse_bridge import BrowserBridge
+from app.pulse_control import PulseControl
 from fastapi.exceptions import RequestValidationError
 
 from app.repositories.eval_templates import TemplateError
@@ -93,15 +95,23 @@ def create_app(
             conn.close()
         stop_publish = confluence_publish.start_publish_worker(app)
         try:
+            config = app.state.pulse_start
+            if config is not None:
+                await run_in_threadpool(app.state.pulse_control.start, *config)
             yield
         finally:
-            stop_publish()
+            try:
+                await run_in_threadpool(app.state.pulse_control.close)
+            finally:
+                stop_publish()
 
     app = FastAPI(title="MI_Planner", version=APP_VERSION, lifespan=lifespan)
     app.state.db_path = db_path
     app.state.vault = Vault(vault_path, db_path=db_path)
     app.state.launcher_tickets = LaunchTickets()
     app.state.pulse_bridge = BrowserBridge()
+    app.state.pulse_control = PulseControl(db_path, vault_path)
+    app.state.pulse_start = None
     app.include_router(launcher.router)
     app.include_router(pulse.router)
     app.include_router(ppt_router.router)

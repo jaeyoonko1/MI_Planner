@@ -6,7 +6,8 @@ from datetime import date
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from pydantic import BaseModel, Field, model_validator
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 from app import db, journal, journal_pulse, search
 from app.pulse_bridge import BrowserBridge, destination, safe_path
@@ -61,6 +62,11 @@ class RecentSnapshot(BaseModel):
     visits: Annotated[list[Target], Field(max_length=8)]
 
 
+class ControlRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: StrictBool
+    version: Annotated[str, Field(pattern=r"^[0-9a-f]{32}\.[0-9]{1,18}$")]
+
 class BrowserProfile(BaseModel):
     source: Digest
     profile: Token
@@ -94,6 +100,30 @@ def _browser(request: Request, response: Response) -> None:
             and headers.getlist("x-mi-pulse-bridge") == ["1"]):
         raise VaultError("같은 MI Planner에서만 Pulse를 연결할 수 있어요.", 403)
     response.headers["Cache-Control"] = "no-store"
+
+
+def _control(request: Request, response: Response):
+    _browser(request, response)
+    if request.method == "PUT" and request.headers.getlist("content-type") != ["application/json"]:
+        raise VaultError("MI Pulse 설정은 JSON 요청만 받아요.", 415)
+    control = request.app.state.pulse_control
+    if control.port is not None and request.scope["server"][1] != control.port:
+        raise VaultError("현재 MI Planner에서만 Pulse를 제어할 수 있어요.", 403)
+    return control
+
+
+@router.post("/control/status")
+def control_status(control=Depends(_control)) -> dict:
+    return control.status()
+
+
+@router.put("/control")
+def put_control(body: ControlRequest, control=Depends(_control)) -> JSONResponse:
+    code, state = control.set_enabled(body.enabled, body.version)
+    if code != 200:
+        state["error"] = ("다른 탭에서 MI Pulse 상태를 바꿨어요. 현재 상태를 확인해 주세요."
+                          if code == 409 else state["message"])
+    return JSONResponse(state, status_code=code, headers={"Cache-Control": "no-store"})
 
 
 def _bridge(request: Request) -> BrowserBridge:

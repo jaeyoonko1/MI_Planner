@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import argparse
 import errno
-import json
 import logging
 import os
 from dataclasses import asdict, replace
@@ -11,13 +10,11 @@ from http.client import HTTPException
 from pathlib import Path
 from queue import Empty, SimpleQueue
 from threading import Thread
-from time import monotonic
 
-from app import db, journal
+from app import db
 from app.journal_pulse import MAX_MEMO
 from app.pulse_client import Draft, DraftStore, PulseClient, SubmitError, mark_pending
 from app.vault import DEFAULT_VAULT_PATH
-from app.vault_content import replace_content
 
 try:
     import tkinter as tk
@@ -277,7 +274,8 @@ def main() -> int:
         raise SystemExit("MI Pulse requires Windows")
     import msvcrt
 
-    from app.pulse_overlay import ROOT, Overlay
+    from app.pulse_overlay import READY_TIMEOUT, ROOT, Overlay
+    from app.pulse_rendezvous import Scope, WidgetLink, write
     from app.pulse_windows import PulseLoop, foreground, notify_start_failure, window_identity
 
     parser = argparse.ArgumentParser(description="MI Pulse · 빠른 메모")
@@ -286,12 +284,14 @@ def main() -> int:
     parser.add_argument("--port", type=int, default=8765, choices=range(1, 65536), metavar="PORT")
     parser.add_argument("--draft-dir", type=Path, default=Path(os.environ["LOCALAPPDATA"]) / "MI Planner" / "Pulse")
     parser.add_argument("--memo", action="store_true", help="캡슐 대신 빠른 메모 바로 열기")
+    parser.add_argument("--managed-generation", help=argparse.SUPPRESS)
     parser.add_argument("--renderer-dir", type=Path, default=ROOT / "vendor" / "pulse",
                         help="오프라인 빌드에서 준비한 Pulse Windows 렌더러 디렉터리")
     args = parser.parse_args()
+    managed = args.managed_generation is not None
     try:
-        source = journal.source_identity(args.vault, args.db)
-        store = DraftStore(args.draft_dir, source)
+        scope = Scope(args.db, args.vault, args.port)
+        store = DraftStore(args.draft_dir, scope.source)
         store.path.parent.mkdir(parents=True, exist_ok=True)
         with store.path.with_suffix(".lock").open("a+b") as lock:
             lock.seek(0)
@@ -300,35 +300,68 @@ def main() -> int:
             except OSError as error:
                 if getattr(error, "winerror", None) != 33 and error.errno != errno.EACCES:
                     raise
+                if managed:
+                    return 2
                 if args.memo:
                     caller = window_identity(foreground())
-                    request = {"at": monotonic(), "caller": asdict(caller) if caller else None}
-                    replace_content(store.path.with_name("show-memo.json"), json.dumps(request).encode("utf-8"))
-                    return 0
+                    try:
+                        if scope.request_memo(asdict(caller) if caller else None, wait=READY_TIMEOUT):
+                            return 0
+                        write(scope.path / "memo-request.json", state="busy",
+                              message="같은 실행 범위에서 열린 Pulse를 확인하지 못했어요. 열린 창을 확인한 뒤 다시 실행해 주세요.")
+                    except (OSError, ValueError):
+                        logging.getLogger(__name__).exception("Could not route the duplicate Pulse memo request")
+                    return 2
                 notify_start_failure("이 보관함에 연결된 Pulse가 이미 열려 있어요.", error=False)
-                return 1
-            runtime = args.renderer_dir / "runtime"
-            host = args.renderer_dir / "PulseWindow.exe"
-            if not host.is_file():
-                raise FileNotFoundError("MI Pulse WebView2 host is missing")
-            if (ROOT / "vendor" / "offline-package.json").is_file() and not (runtime / "msedgewebview2.exe").is_file():
-                raise FileNotFoundError("MI Pulse packaged WebView2 Runtime is missing")
-            root = PulseLoop()
-            overlay = Overlay(root, store, PulseClient(args.port), host.resolve(),
-                              runtime.resolve() if runtime.is_dir() else None, memo=args.memo)
+                return 2
+            link = WidgetLink(scope, args.managed_generation)
+            result = "failed"
             try:
-                root.mainloop()
+                runtime = args.renderer_dir / "runtime"
+                host = args.renderer_dir / "PulseWindow.exe"
+                required = (host, args.renderer_dir / "WebView2Loader.dll",
+                            args.renderer_dir / "Microsoft.Web.WebView2.Core.dll",
+                            args.renderer_dir / "Microsoft.Web.WebView2.WinForms.dll")
+                if not all(path.is_file() for path in required):
+                    raise FileNotFoundError("MI Pulse WebView2 host is missing")
+                fixed_runtime = runtime.is_dir() or (ROOT / "vendor" / "offline-package.json").is_file()
+                if fixed_runtime and not (runtime / "msedgewebview2.exe").is_file():
+                    raise FileNotFoundError("MI Pulse packaged WebView2 Runtime is missing")
+                if fixed_runtime:
+                    from app.windows_bootstrap import SetupError, prepare_pulse_runtime
+
+                    try:
+                        prepare_pulse_runtime(runtime)
+                    except SetupError as error:
+                        raise PermissionError(str(error)) from error
+                root = PulseLoop()
+                overlay = Overlay(root, store, PulseClient(args.port), host.resolve(),
+                                  runtime.resolve() if runtime.is_dir() else None, memo=args.memo, link=link)
+                try:
+                    root.mainloop()
+                finally:
+                    clean_tree = overlay.close()
+                if overlay.normal_exit and clean_tree:
+                    result = "exited"
+                    return 0
+                if overlay.error:
+                    logging.getLogger(__name__).error("%s", overlay.error)
+                    if not managed:
+                        notify_start_failure(overlay.error)
+                return overlay.exit_code
             finally:
-                overlay.close()
-            if overlay.error:
-                logging.getLogger(__name__).error("%s", overlay.error)
-                notify_start_failure(overlay.error)
-                return 1
-    except (OSError, ValueError, TypeError):
+                link.finish(result)
+    except (OSError, ValueError, TypeError, RuntimeError) as error:
         logging.getLogger(__name__).exception("Pulse could not start")
-        notify_start_failure("Pulse를 시작할 수 없어요. 오프라인 배포 파일과 일지 보관함을 확인해 주세요.")
+        if not managed:
+            notify_start_failure("Pulse를 시작할 수 없어요. 오프라인 배포 파일과 일지 보관함을 확인해 주세요.")
+        if isinstance(error, FileExistsError):
+            return 2
+        if isinstance(error, PermissionError):
+            return 4
+        if isinstance(error, FileNotFoundError):
+            return 3
         return 1
-    return 0
 
 
 if __name__ == "__main__":

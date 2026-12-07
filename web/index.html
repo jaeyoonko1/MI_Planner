@@ -155,10 +155,30 @@
         <button class="btn sm ghost" id="connector-trigger" type="button" aria-haspopup="dialog">커넥터</button>
         <div class="seg" id="seg-theme" role="group" aria-label="테마"></div>
         <div class="seg" id="seg-density" role="group" aria-label="화면 밀도"></div>
+        <button class="btn sm ghost" id="settings-trigger" type="button" aria-haspopup="dialog" aria-controls="planner-settings">설정</button>
       </header>
       <main id="view"></main>
     </div>
   </div>
+  <dialog class="sheet planner-settings" id="planner-settings" aria-labelledby="settings-title">
+    <div class="sheet-h">
+      <h2 class="grow" id="settings-title">설정</h2>
+      <form method="dialog"><button class="ib" aria-label="설정 닫기"><svg class="i s" aria-hidden="true"><use href="#x"/></svg></button></form>
+    </div>
+    <div class="sheet-b">
+      <div class="pulse-setting-row">
+        <div>
+          <b id="pulse-setting-label">MI Pulse</b>
+          <div class="pulse-setting-status" id="pulse-setting-status" role="status">실행 상태 확인 중…</div>
+        </div>
+        <button class="toggle" id="pulse-setting-switch" type="button" role="switch"
+                aria-labelledby="pulse-setting-label" aria-describedby="pulse-setting-status" aria-checked="false" disabled>
+          <span class="switch" aria-hidden="true"></span>
+        </button>
+      </div>
+      <button class="btn sm ghost" id="pulse-autostart-off" type="button" hidden>자동 시작 끄기</button>
+    </div>
+  </dialog>
   <section class="launcher-dock" id="launcher-dock" aria-label="하단 도크">
     <button class="launcher-handle" id="launcher-handle" type="button" aria-label="하단 도크 표시" aria-controls="launcher-pins" aria-expanded="false"><svg class="i" aria-hidden="true"><use href="#launcher-dock-icon"/></svg></button>
     <div class="launcher-pins" id="launcher-pins" inert></div>

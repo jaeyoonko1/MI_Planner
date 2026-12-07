@@ -34,6 +34,8 @@ internal sealed class PulseWindow : Form
     private string position = "top-right";
     private int registeredModifier, registeredKey;
     private bool initialized, navigating, fitted, activationRequested;
+    private bool pageReady, readyReported, allowClose;
+    private string runtimeVersion;
     private bool topmost = true;
     private bool preferencesReady;
     private int[] pendingFit;
@@ -93,6 +95,7 @@ internal sealed class PulseWindow : Form
             var environment = await CoreWebView2Environment.CreateAsync(runtime, profile, options);
             await view.EnsureCoreWebView2Async(environment);
             var web = view.CoreWebView2;
+            runtimeVersion = environment.BrowserVersionString;
             web.Settings.AreDevToolsEnabled = false;
             web.Settings.AreDefaultContextMenusEnabled = false;
             web.Settings.AreBrowserAcceleratorKeysEnabled = false;
@@ -111,12 +114,12 @@ internal sealed class PulseWindow : Form
                 if (!args.IsSuccess)
                 {
                     Report(new { type = "error", message = "Pulse 로컬 화면을 읽지 못했어요. " + args.WebErrorStatus });
-                    Close();
+                    ExitWindow();
                     return;
                 }
                 initialized = true;
-                Report(new { type = "ready", hwnd = Handle.ToInt64(), invoker, browser = web.BrowserProcessId,
-                             runtime = environment.BrowserVersionString });
+                Report(new { type = "loaded", hwnd = Handle.ToInt64(), invoker, browser = web.BrowserProcessId,
+                             runtime = runtimeVersion });
             };
             web.NewWindowRequested += (sender, args) => { args.Handled = true; };
             web.DownloadStarting += (sender, args) => { args.Cancel = true; };
@@ -137,11 +140,17 @@ internal sealed class PulseWindow : Form
                         else pendingFit = new[] { (int)width, (int)height, safeRadius };
                     }
                 }
+                else if (Equals(kind, "pageReady"))
+                {
+                    pageReady = true;
+                    ReportReady();
+                }
                 else if (initialized) ReportRaw(message);
             };
             web.ProcessFailed += (sender, args) => {
+                if (allowClose) return;
                 Report(new { type = "error", message = "Pulse 화면 프로세스가 종료됐어요. " + args.ProcessFailedKind });
-                Close();
+                ExitWindow();
             };
             navigating = true;
             web.NavigateToString(File.ReadAllText(html));
@@ -149,8 +158,11 @@ internal sealed class PulseWindow : Form
         }
         catch (Exception error)
         {
-            Report(new { type = "error", message = error.Message });
-            Close();
+            int code = error is UnauthorizedAccessException || error.HResult == unchecked((int)0x80070005) ? 4 :
+                error is WebView2RuntimeNotFoundException || error is FileNotFoundException ||
+                error is DllNotFoundException ? 3 : 1;
+            Report(new { type = "error", message = error.Message, code });
+            ExitWindow();
         }
     }
 
@@ -168,7 +180,7 @@ internal sealed class PulseWindow : Form
             BeginInvoke((Action)(() => Execute(command)));
         }
         if (IsHandleCreated)
-            BeginInvoke((Action)Close);
+            BeginInvoke((Action)ExitWindow);
     }
 
     private void Execute(string input)
@@ -177,6 +189,8 @@ internal sealed class PulseWindow : Form
         switch ((string)data["type"])
         {
             case "state":
+            case "flushDraft":
+            case "resumeDraft":
                 view.CoreWebView2.PostWebMessageAsJson(input);
                 break;
             case "preferences":
@@ -202,7 +216,7 @@ internal sealed class PulseWindow : Form
                 if (GetForegroundWindow() == Handle)
                     Report(new { type = "restored", success = SetForegroundWindow(new IntPtr(Convert.ToInt64(data["hwnd"]))) });
                 break;
-            case "close": Close(); break;
+            case "close": ExitWindow(); break;
         }
     }
 
@@ -232,11 +246,37 @@ internal sealed class PulseWindow : Form
             SetWindowLong(Handle, -20, GetWindowLong(Handle, -20) & ~0x08000000);
         }
         ApplyTopmost();
+        ReportReady();
         if (activationRequested)
         {
             activationRequested = false;
             ActivateView();
         }
+    }
+
+    private void ReportReady()
+    {
+        if (readyReported || !initialized || !fitted || !pageReady) return;
+        readyReported = true;
+        Report(new { type = "ready" });
+    }
+
+    private void ExitWindow()
+    {
+        if (allowClose) return;
+        allowClose = true;
+        try { view.Dispose(); }
+        finally { Close(); }
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (!allowClose && readyReported && e.CloseReason == CloseReason.UserClosing)
+        {
+            e.Cancel = true;
+            Report(new { type = "requestClose" });
+        }
+        base.OnFormClosing(e);
     }
 
     private void SizeViewport()
@@ -293,7 +333,7 @@ internal sealed class PulseWindow : Form
     [STAThread]
     private static void Main(string[] args)
     {
-        if (args.Length != 3) return;
+        if (args.Length != 3 || Console.ReadLine() != "start") return;
         foreach (string name in Environment.GetEnvironmentVariables().Keys)
             if (name.StartsWith("WEBVIEW2_", StringComparison.OrdinalIgnoreCase))
                 Environment.SetEnvironmentVariable(name, null);
