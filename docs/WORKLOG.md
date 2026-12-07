@@ -1,5 +1,11 @@
 # WORKLOG
 
+## 2026-12-07 · Orca 162 · JSON 모듈 구문 호환 복구 후보
+
+- 현장에서 보고한 `data-review-history.js`의 `with` 구문 오류를 Windows Edge에서 Import Attributes를 끈 상태로 재현했다. `main.js`에서 평가 현황판과 데이터 검토를 거치는 정적 의존 모듈의 파싱이 중단되어 본문과 빌드가 렌더링되지 않았다. 수정 뒤 같은 조건에서 오늘 본문과 빌드가 표시됐다. `favicon.ico` 404는 두 조건에서 관찰됐다.
+- 승인 이력 조회에서 기존 JSON 정의를 일반 요청으로 읽는다. 시작 모듈은 JSON을 요구하지 않는다. 비교 정의, 원본, 서버의 승인 및 저장 검증, 노트 기록 형식은 기존 계약을 따른다.
+- Import Attributes를 끈 Node 표적 7건, 연결·승인 저장 pytest 13건과 구문 및 diff 검사를 통과했다. 현장 브라우저 버전과 적용 결과는 미확인이다. 고정 후보 독립 리뷰와 출고 검증이 남았다.
+
 ## 2026-12-07 · Orca 162 · Windows 웹 시작 복구 후보
 
 - 원격 `main`의 `896c85e`를 가져와 전용 워크트리와 새 Windows 클론에서 실행했다. 새 클론은 `run.bat -NoBrowser`와 기본 포트를 사용했다. 격리 Chromium에서 본문과 빌드가 표시됐다. 프로세스의 `.js` MIME을 `text/plain`으로 바꾸면 HTTP 200과 정상 health에도 모듈 로드가 차단되어 사이드바와 `LOCAL WORKSPACE`만 남았다.

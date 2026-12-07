@@ -1,14 +1,17 @@
 import { buildDraft } from "./data-review-model.js";
-import SERIES from "./data-review-history-series.json" with { type: "json" };
 
 const INSTANCE = "sample-history";
 const ADAPTER = "sample_records";
 
 export async function readApprovedHistory(samples) {
-  const response = await fetch("/api/connectors/v1/read", { cache: "no-store", signal: AbortSignal.timeout(10000) });
+  const signal = AbortSignal.timeout(10000);
+  const response = await fetch("/api/connectors/v1/read", { cache: "no-store", signal });
   if (!response.ok) throw new Error(response.status === 403
     ? "이력을 읽을 권한을 확인할 수 없어요." : "승인 이력을 불러오지 못했어요.");
-  return historyDrafts(await response.json(), samples);
+  // The browser and the save validator use the same fixture without making it a startup module.
+  const series = await fetch(new URL("./data-review-history-series.json", import.meta.url), { signal });
+  if (!series.ok) throw new Error("승인 이력을 불러오지 못했어요.");
+  return historyDrafts(await response.json(), samples, await series.json());
 }
 
 function sourceOf(source) {
@@ -21,7 +24,7 @@ function sourceOf(source) {
   };
 }
 
-export function historyDrafts(result, samples) {
+export function historyDrafts(result, samples, series) {
   if (result?.mode !== "synthetic" || !Array.isArray(result.items) || result.count !== result.items.length) {
     throw new Error("승인된 합성 이력 응답을 확인할 수 없어요.");
   }
@@ -32,7 +35,7 @@ export function historyDrafts(result, samples) {
     const id = source.originalId;
     indexed.set(id, indexed.has(id) ? null : source);
   }
-  return Object.entries(SERIES).flatMap(([id, { label, states }]) => {
+  return Object.entries(series).flatMap(([id, { label, states }]) => {
     const [before, after] = states.map((state, index) => {
       const version = String(index + 1);
       const sample = samples.find((item) => item.dataVersion === version);

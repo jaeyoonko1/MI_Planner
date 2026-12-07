@@ -4,6 +4,10 @@
 
 ## 결정
 
+### 승인 이력 정의의 브라우저 로딩
+
+승인 이력 조회에서 서버 저장 검증과 같은 정적 JSON 정의를 읽는다. 앱 시작 모듈에서 JSON Import Attributes 구문을 요구하지 않는다.
+
 ### Windows 정적 JavaScript 응답
 
 정적 `.js`는 앱에서 `text/javascript`를 지정한다. 파일 바이트가 그대로여도 운영체제 MIME 연결에 의존하던 기존 캐시가 교체되도록 JS ETag에 접두어를 둔다. JS의 304 재검증에는 ETag를 사용한다.
