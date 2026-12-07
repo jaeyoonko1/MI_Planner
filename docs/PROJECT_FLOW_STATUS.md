@@ -2,9 +2,9 @@
 
 > 공개 GitHub 저장소의 `main`에서 읽는 개발 진행표입니다. HTML은 Actions 아티팩트로 제공하며 GitHub Pages에는 게시하지 않습니다. 실제 업무 데이터와 로컬 설정은 포함하지 않습니다.
 
-**최종 갱신:** 2026. 12. 07. 17:00 (KST)　·　**원본 FLOW:** 2026-12-06　·　**커밋:** [776757b](https://github.com/jaeyoonko1/MI_Planner/commit/776757be9aba0531490fc7be495a458a2f099945)
+**최종 갱신:** 2026. 12. 07. 17:03 (KST)　·　**원본 FLOW:** 2026-12-06　·　**커밋:** [362cc88](https://github.com/jaeyoonko1/MI_Planner/commit/362cc88f6108f4e2a18784532e82e4cd594b9bf7)
 
-**최신 작업:** [Orca-167] Enable MI Pulse in Git installs
+**최신 작업:** [Orca-167] Clarify legacy MI Pulse recovery ZIP
 
 ## 전체 진행률
 
