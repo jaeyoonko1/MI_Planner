@@ -1,5 +1,11 @@
 # WORKLOG
 
+## 2026-12-07 · Orca 167 · Git 설치의 MI Pulse 시작 복구
+
+- Git 체크아웃에 빠져 있던 x64 호스트와 WebView2 SDK를 `native/pulse/`에 포함했다. Git 설치는 Windows에 설치된 Evergreen Runtime을 사용하고, 고정 Runtime이 준비된 설치는 기존 `vendor/pulse/` 경로를 사용한다. 설정은 호스트 또는 Runtime 누락에 맞는 복구 방법을 표시한다. 시작 선택과 실제 창 준비 상태를 구분하는 기존 제어 계약을 유지했다.
+- 격리된 `a60efa9`에서 일반 실패 문구를 재현했다. 기존 배포 매니페스트와 대조한 소형·고정 Runtime 복구 ZIP으로 각각 실제 창 표시를 확인했다. 같은 기준에서 로컬 `git pull --ff-only`한 설치와 새 clone 모두 `run.bat` → **설정 → MI Pulse**에서 설치된 Evergreen 158.0.4370.61로 창을 열고 닫았다. 격리 호스트의 Runtime 경로를 비워 시작 실패를 유도했을 때는 복구 문구와 꺼짐 상태를 확인했다.
+- Python 3.12 표적 테스트 37건, Ruff, Git diff 검사를 통과했다. API 명세에 추가 실패 사유를 기록했다. DB 스키마·환경 변수·배포 설정·CI 변경은 없다. Python 3.11은 pytest 미설치로 미실행이며 회사 PC와 실제 Runtime 미설치 OS 확인, 독립 리뷰와 출고는 후속이다.
+
 ## 2026-12-07 · Orca 166 · MI Pulse 정제 통합
 
 - 공개 `main`을 단일 부모로 설정 제어, 동일 창의 메모·초안·영수증 보호, 검증된 업데이트의 시작 선택 승계를 통합했다. 검토한 제품 블롭과 공개 출고분의 정제 Windows 스모크를 사용했다. 제품 적용 파일은 `app/`, `web/`과 `scripts/PulseWindow.cs`에 있으며 제어·업데이트·조합 회귀 시험과 운영 문서를 함께 반영했다.

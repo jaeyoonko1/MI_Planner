@@ -159,6 +159,7 @@ internal sealed class PulseWindow : Form
         catch (Exception error)
         {
             int code = error is UnauthorizedAccessException || error.HResult == unchecked((int)0x80070005) ? 4 :
+                runtime == null && error is WebView2RuntimeNotFoundException ? 7 :
                 error is WebView2RuntimeNotFoundException || error is FileNotFoundException ||
                 error is DllNotFoundException ? 3 : 1;
             Report(new { type = "error", message = error.Message, code });

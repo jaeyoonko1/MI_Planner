@@ -1,1 +1,2 @@
 *.bat text eol=crlf
+native/pulse/SDK-*.txt -text whitespace=-blank-at-eol,-blank-at-eof

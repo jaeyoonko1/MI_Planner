@@ -17,7 +17,9 @@ WAIT = 8
 UNSUPPORTED = "Windows 로컬 실행 배치에서 MI Planner를 시작해 주세요."
 MESSAGES = {
     "permission": "Windows 또는 로컬 설정 폴더의 접근 권한을 확인해 주세요.",
-    "runtime": "이 설치의 Pulse 실행 파일과 Windows 런타임을 확인해 주세요.",
+    "runtime": "MI Pulse 실행 환경이 누락되었거나 손상됐어요. 오프라인 설치는 배포 파일을 복구하고, Git 설치는 WebView2 Runtime을 확인해 주세요.",
+    "renderer_missing": "MI Pulse 실행 파일이 빠져 있어요. Git 설치는 최신 버전으로 업데이트하고, 오프라인 설치는 같은 버전의 배포 파일을 복구해 주세요.",
+    "evergreen_missing": "설치된 Microsoft Edge WebView2 Runtime을 찾을 수 없어요. 승인된 Evergreen Runtime 설치 또는 MI Planner용 오프라인 Pulse 패키지를 요청해 주세요.",
     "busy": "같은 보관함의 다른 Pulse가 사용 중이에요. 해당 창을 확인해 주세요.",
     "start_failed": "MI Pulse가 시작되기 전에 종료됐어요. 다시 시도해 주세요.",
     "start_timeout": "제한 시간 안에 MI Pulse 창의 준비를 확인하지 못했어요. renderer.log와 열린 창을 확인한 뒤 다시 켜 주세요.",
@@ -29,6 +31,10 @@ MESSAGES = {
     "dead": "MI Pulse가 종료됐어요. 다시 켤 수 있어요.",
     "source_changed": "서버의 DB 또는 보관함이 변경됐어요. MI Planner를 다시 시작해 주세요.",
     "control": "MI Pulse의 로컬 제어 상태를 읽거나 저장할 수 없어요.",
+}
+START_FAILURES = {
+    2: "busy", 3: "runtime", 4: "permission", 5: "start_timeout",
+    6: "renderer_missing", 7: "evergreen_missing",
 }
 
 
@@ -254,7 +260,7 @@ except ImportError:
                 return
             code = self.process.poll()
             if code is not None:
-                self.reason = {2: "busy", 3: "runtime", 4: "permission", 5: "start_timeout"}.get(code, "start_failed")
+                self.reason = START_FAILURES.get(code, "start_failed")
                 return
             sleep(0.05)
         self.reason = "start_timeout"

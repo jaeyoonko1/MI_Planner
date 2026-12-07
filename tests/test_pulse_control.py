@@ -1,4 +1,7 @@
+import hashlib
+import json
 import os
+from pathlib import Path
 from threading import Thread
 from time import monotonic, sleep
 
@@ -16,6 +19,55 @@ LOCAL = {
     "x-mi-pulse-bridge": "1",
 }
 URL = "/api/pulse/control"
+
+
+def test_git_install_prefers_packaged_renderer_only_for_fixed_runtime(tmp_path):
+    from app.pulse import default_renderer_dir
+
+    tracked = tmp_path / "native/pulse"
+    packaged = tmp_path / "vendor/pulse"
+    assert default_renderer_dir(tmp_path) == tracked
+    packaged.mkdir(parents=True)
+    (packaged / "PulseWindow.exe").touch()
+    assert default_renderer_dir(tmp_path) == tracked
+    runtime = packaged / "runtime"
+    runtime.mkdir()
+    assert default_renderer_dir(tmp_path) == packaged
+    runtime.rmdir()
+    (packaged.parent / "offline-package.json").touch()
+    assert default_renderer_dir(tmp_path) == packaged
+
+
+def test_git_renderer_matches_locked_source_and_payload():
+    root = Path(__file__).resolve().parents[1]
+    manifest = json.loads((root / "pulse-webview.lock.json").read_bytes())["git_renderer"]
+    host_source = (root / "scripts/PulseWindow.cs").read_bytes().replace(b"\r\n", b"\n")
+    assert hashlib.sha256(host_source).hexdigest() == manifest["host_source_sha256"]
+    renderer = root / "native/pulse"
+    assert {item.name: hashlib.sha256(item.read_bytes()).hexdigest() for item in renderer.iterdir()} == manifest["files"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="requires Windows Pulse scope")
+@pytest.mark.parametrize(("exit_code", "reason", "action"), [
+    (6, "renderer_missing", "Git 설치는 최신 버전으로 업데이트"),
+    (7, "evergreen_missing", "승인된 Evergreen Runtime 설치"),
+])
+def test_failed_renderer_start_reports_recovery_and_stays_off(tmp_path, monkeypatch, exit_code, reason, action):
+    from app import pulse_control
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    failed = type("FailedProcess", (), {"poll": lambda self: exit_code})
+    monkeypatch.setattr(pulse_control.subprocess, "Popen", lambda *args, **kwargs: failed())
+    app = create_app(tmp_path / "test.db", tmp_path / "vault")
+    app.state.pulse_start = (8765, None)
+    with TestClient(app, base_url="http://127.0.0.1:8765", client=("127.0.0.1", 56789)) as client:
+        status = client.post(URL + "/status", headers=LOCAL).json()
+        response = client.put(URL, headers=LOCAL, json={"enabled": True, "version": status["version"]})
+        assert response.status_code == 503
+        failure = response.json()
+        assert failure["running"] is False and failure["reason"] == reason
+        assert action in failure["message"] == failure["error"]
+        assert client.post(URL + "/status", headers=LOCAL).json()["reason"] == reason
 
 
 def test_pulse_control_requires_direct_browser_request_and_closed_body(tmp_path):

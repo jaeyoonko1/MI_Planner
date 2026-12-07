@@ -269,6 +269,14 @@ class QuickMemo(MemoSession):
         return "break"
 
 
+def default_renderer_dir(root: Path) -> Path:
+    vendor = root / "vendor"
+    packaged = vendor / "pulse"
+    if (packaged / "runtime").is_dir() or (vendor / "offline-package.json").is_file():
+        return packaged
+    return root / "native" / "pulse"
+
+
 def main() -> int:
     if os.name != "nt":
         raise SystemExit("MI Pulse requires Windows")
@@ -285,8 +293,8 @@ def main() -> int:
     parser.add_argument("--draft-dir", type=Path, default=Path(os.environ["LOCALAPPDATA"]) / "MI Planner" / "Pulse")
     parser.add_argument("--memo", action="store_true", help="캡슐 대신 빠른 메모 바로 열기")
     parser.add_argument("--managed-generation", help=argparse.SUPPRESS)
-    parser.add_argument("--renderer-dir", type=Path, default=ROOT / "vendor" / "pulse",
-                        help="오프라인 빌드에서 준비한 Pulse Windows 렌더러 디렉터리")
+    parser.add_argument("--renderer-dir", type=Path, default=default_renderer_dir(ROOT),
+                        help="Pulse Windows 렌더러 디렉터리")
     args = parser.parse_args()
     managed = args.managed_generation is not None
     try:
@@ -323,7 +331,10 @@ def main() -> int:
                             args.renderer_dir / "Microsoft.Web.WebView2.Core.dll",
                             args.renderer_dir / "Microsoft.Web.WebView2.WinForms.dll")
                 if not all(path.is_file() for path in required):
-                    raise FileNotFoundError("MI Pulse WebView2 host is missing")
+                    logging.getLogger(__name__).warning("Pulse host or WebView2 SDK files are missing")
+                    if not managed:
+                        notify_start_failure("MI Pulse 실행 파일이 빠져 있어요. Git 설치 파일 또는 오프라인 배포 파일을 복구해 주세요.")
+                    return 6
                 fixed_runtime = runtime.is_dir() or (ROOT / "vendor" / "offline-package.json").is_file()
                 if fixed_runtime and not (runtime / "msedgewebview2.exe").is_file():
                     raise FileNotFoundError("MI Pulse packaged WebView2 Runtime is missing")

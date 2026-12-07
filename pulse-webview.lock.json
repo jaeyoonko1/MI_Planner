@@ -11,5 +11,16 @@
     "filename": "Microsoft.WebView2.FixedVersionRuntime.158.0.4370.61.x64.cab",
     "sha256": "46f5d06fa2d0709513f0e92df5ece1d95acd22b2748bb17385bd35e8b0514567",
     "url": "https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/fb04cb1e-4719-4b6d-adbd-c0733f160944/Microsoft.WebView2.FixedVersionRuntime.158.0.4370.61.x64.cab"
+  },
+  "git_renderer": {
+    "host_source_sha256": "7606b802819dbdde53361b46ceddfa2e72f1dffa2588ded372f203765d216c3a",
+    "files": {
+      "Microsoft.Web.WebView2.Core.dll": "11e88b2ca921e5c88f64567f11bd83cbc396c10365d40972f3359fcc7965d197",
+      "Microsoft.Web.WebView2.WinForms.dll": "e4f695b72f99024e3ee5d5f26a367e664f4e120bd5d90aa87a8bc0509c365ec8",
+      "PulseWindow.exe": "d0844f6c6623e50bc907d9d54db656c0bb25ea2a11c3965068c722048490a758",
+      "SDK-LICENSE.txt": "0af8f1b807512aae39c2ac1aa4d0cae65cabecb6fd554b8439a5162a0d6eca55",
+      "SDK-NOTICE.txt": "106423785c5b7eba0a8e61d1837f2132e9c828e20ad530f565d981c1df60dd90",
+      "WebView2Loader.dll": "465a7ddfb3a0da4c3965daf2ad6ac7548513f42329b58aebc337311c10ea0a6f"
+    }
   }
 }

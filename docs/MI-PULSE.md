@@ -4,7 +4,14 @@
 
 오프라인 ZIP에서는 `PULSE.bat`으로 실행한다. 메모로 시작하려면 `PULSE.bat -Memo`를 사용한다. 별도 보관함에 연결하려면 실행 중인 서버와 같은 `-Db`, `-Vault`, `-Port`를 지정한다. 공백이 있는 경로는 큰따옴표로 감싼다. 상대 경로는 명령을 실행한 폴더를 기준으로 해석한다.
 
-MI Planner 서버가 사용 중인 체크아웃에서는 `pythonw -m app.pulse`를 실행한다. 개발용 렌더러는 `py -3.12 -m scripts.prepare_pulse_renderer --inputs .\approved-inputs --output .\vendor\pulse`로 준비한다. 다른 위치를 사용할 때는 `--renderer-dir`로 지정한다. 별도 DB·vault·서버 포트를 사용 중이면 `--db`, `--vault`, `--port`에 같은 대상을 지정한다. 빠른 메모만 바로 열려면 `--memo`를 사용한다.
+MI Planner 서버가 사용 중인 체크아웃에서는 `pythonw -m app.pulse`로도 실행할 수 있다. 별도 DB·vault·서버 포트를 사용 중이면 `--db`, `--vault`, `--port`에 같은 대상을 지정한다. 빠른 메모만 바로 열려면 `--memo`를 사용한다.
+
+### Git 설치와 오프라인 복구
+
+- Windows x64의 Git 설치는 `native/pulse/`에 포함된 호스트와 SDK를 사용한다. 기존 Python 가상환경으로 `run.bat`을 실행한 뒤 **설정 → MI Pulse**에서 켠다. 호스트는 Windows에 이미 설치된 Microsoft Edge WebView2 Evergreen Runtime을 연다. Runtime을 찾지 못하면 설정에 표시되며, 배포 담당자에게 승인된 Evergreen Runtime 설치 또는 같은 버전의 오프라인 Pulse 패키지를 요청한다. MI Planner는 실행 중 Runtime을 다운로드하거나 설치하지 않는다.
+- 기존 설치의 `vendor/pulse/runtime/` 또는 오프라인 배포 표식 `vendor/offline-package.json`이 있으면 `vendor/pulse/`를 사용한다. 수동 복구 ZIP은 실제 서버가 실행되는 설치 폴더에 푼다. 이 폴더의 `run.bat` 옆에 `vendor/pulse/PulseWindow.exe`가 있어야 한다. ZIP을 설치 루트에 직접 풀어 `vendor/vendor/`나 ZIP 이름의 중간 폴더가 생기지 않게 한다. 고정 Runtime을 포함한 ZIP은 `vendor/pulse/runtime/msedgewebview2.exe`도 제공한다. 오프라인 배포 표식이 있는 설치에는 해당 배포의 고정 Runtime을 함께 복구한다.
+- 기존 Git 설치에서 `vendor/pulse/`를 처음 추가하는 복구는 `data/`, `vault/`, `config/local.json`과 Windows 사용자 설정을 그대로 사용한다. 적용 전 기존 `vendor/pulse/`가 있으면 별도로 보관한다. 되돌릴 때는 설정에서 위젯을 끄고 이번 복구의 `vendor/pulse/`를 설치 폴더 밖으로 옮긴 뒤, 보관한 폴더가 있으면 원래 위치에 복원한다.
+- 오프라인 빌드 담당자는 잠금 목록의 입력으로 `py -3.12 -m scripts.prepare_pulse_renderer --inputs .\approved-inputs --output .\vendor\pulse`를 실행할 수 있다. 개발용 다른 렌더러 위치는 `--renderer-dir`로 지정한다. SDK 라이선스와 호스트 갱신 기준은 [Windows 배포 고지](WINDOWS-NOTICE.md)에 있다.
 
 ### Planner 설정의 MI Pulse 스위치
 
