@@ -2,9 +2,9 @@
 
 > 공개 GitHub 저장소의 `main`에서 읽는 개발 진행표입니다. HTML은 Actions 아티팩트로 제공하며 GitHub Pages에는 게시하지 않습니다. 실제 업무 데이터와 로컬 설정은 포함하지 않습니다.
 
-**최종 갱신:** 2026. 12. 06. 14:46 (KST)　·　**원본 FLOW:** 2026-12-06　·　**커밋:** [e4f659e](https://github.com/jaeyoonko1/MI_Planner/commit/e4f659ec1c4f094c5a68f3be55717490043d6744)
+**최종 갱신:** 2026. 12. 07. 11:22 (KST)　·　**원본 FLOW:** 2026-12-06　·　**커밋:** [60085c0](https://github.com/jaeyoonko1/MI_Planner/commit/60085c0fe1a5b3df669380d12383b48408886f8e)
 
-**최신 작업:** [Orca-159] Windows Pulse 일지 메모와 작업 캡슐
+**최신 작업:** [Orca-162] Windows 정적 JavaScript 시작 복구
 
 ## 전체 진행률
 
