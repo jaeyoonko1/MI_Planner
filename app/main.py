@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from os import PathLike, stat_result
 from pathlib import Path
 
 from fastapi import FastAPI
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import Headers
+from starlette.staticfiles import NotModifiedResponse
+from starlette.types import Scope
 
 from app import build_info, db, issue_pages, journal, memo, rcp_collect
 from app.confluence_import import ConfluencePreview
@@ -48,6 +52,23 @@ from app.vault_content import ContentLockBusy
 APP_VERSION = "0.1.0"
 BUILD_ID = build_info.read_build_id()  # read once at server start (V-034)
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+
+
+class WebStaticFiles(StaticFiles):
+    def file_response(
+        self, full_path: str | PathLike[str], stat_result: stat_result, scope: Scope, status_code: int = 200
+    ) -> Response:
+        if Path(full_path).suffix.lower() != ".js":
+            return super().file_response(full_path, stat_result, scope, status_code)
+        response = FileResponse(
+            full_path, status_code=status_code, stat_result=stat_result, media_type="text/javascript"
+        )
+        # Revalidate with a new ETag so cached scripts with the old MIME are replaced even when bytes are unchanged.
+        response.headers["etag"] = '"js-' + response.headers["etag"].lstrip('"')
+        etag = Headers(scope=scope).get("if-none-match")
+        if etag and self.is_not_modified(response.headers, Headers({"if-none-match": etag})):
+            return NotModifiedResponse(response.headers)
+        return response
 
 
 def create_app(
@@ -170,7 +191,7 @@ def create_app(
         return JSONResponse({"error": str(exc)}, status_code=500)
 
     if WEB_DIR.is_dir():
-        app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
+        app.mount("/", WebStaticFiles(directory=WEB_DIR, html=True), name="web")
     return app
 
 
