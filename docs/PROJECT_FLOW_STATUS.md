@@ -2,9 +2,9 @@
 
 > 공개 GitHub 저장소의 `main`에서 읽는 개발 진행표입니다. HTML은 Actions 아티팩트로 제공하며 GitHub Pages에는 게시하지 않습니다. 실제 업무 데이터와 로컬 설정은 포함하지 않습니다.
 
-**최종 갱신:** 2026. 12. 07. 11:55 (KST)　·　**원본 FLOW:** 2026-12-06　·　**커밋:** [4a67991](https://github.com/jaeyoonko1/MI_Planner/commit/4a679910667bb52ae5e507b79aeccd26e743886a)
+**최종 갱신:** 2026. 12. 07. 14:55 (KST)　·　**원본 FLOW:** 2026-12-06　·　**커밋:** [76e9a8a](https://github.com/jaeyoonko1/MI_Planner/commit/76e9a8a9dd5235a584388329e480e4673c90b2d1)
 
-**최신 작업:** [Orca-162] JSON 모듈 구문 호환 복구
+**최신 작업:** [Orca-164] Prepare sanitized MI Pulse release
 
 ## 전체 진행률
 
