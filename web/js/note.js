@@ -35,6 +35,10 @@ export async function flushNote() {
   return current ? current.flush() : true;
 }
 
+export function noteIsBusy() {
+  return current?.isBusy() ?? false;
+}
+
 export async function flushNoteForPublish(path) {
   const note = current;
   if (note?.path !== path || !await note.flush() || current !== note) return null;
@@ -109,6 +113,7 @@ export function mountEditor(cfg) {
   let timer = null;
   let chain = Promise.resolve();
   let pending = 0;
+  let saveFailed = false;
   const setStatus = (t, bad = false) => {
     status.textContent = t;
     status.classList.toggle("error", bad);
@@ -130,11 +135,13 @@ export function mountEditor(cfg) {
     chain = chain
       .then(() => md === last ? undefined : cfg.save(md))
       .then(() => {
+        saveFailed = false;
         last = md;
         if (md === htmlToMd(ed)) goodMd = md;
         setStatus(md === htmlToMd(ed) ? "저장됨" : "편집 중…");
       })
       .catch((e) => {
+        saveFailed = true;
         setStatus("저장 실패", true);
         cfg.onError?.(e, save);
         if (!cfg.onError) setStatus("저장 실패: " + e.message, true);
@@ -993,7 +1000,9 @@ export function mountEditor(cfg) {
       if (this.isBusy()) return;
       if ((md || "") !== htmlToMd(ed)) this.setMd(md);
     },
-    isBusy: () => ed.contains(document.activeElement) || ib.contains(document.activeElement) || timer !== null || pending > 0,
+    // A shared note's document queue owns failures across columns and merges.
+    isBusy: () => ed.contains(document.activeElement) || ib.contains(document.activeElement) || composing
+      || timer !== null || pending > 0 || (!cfg.shared && saveFailed),
     contains: (n) => root.contains(n),
     focus: () => ed.focus(),
     destroy() {
@@ -1040,7 +1049,7 @@ export function renderNote(host, page) {
       return saved.content_revision;
     },
   });
-  current = { path, flush: ctl.flush, getRevision: ctl.getRevision, destroy: ctl.destroy };
+  current = { path, flush: ctl.flush, isBusy: ctl.isBusy, getRevision: ctl.getRevision, destroy: ctl.destroy };
   host.replaceChildren(ctl.el);
   const attachments = mountPptPanel(path);
   if (ctl.toolsBody) {

@@ -7,6 +7,8 @@
 
 번들 Python이 기본입니다. ZIP을 풀고 첫 실행과 복구는 인터넷, 관리자 권한, PATH의 Python 없이 진행됩니다. 회사 정책상 로컬 PowerShell 스크립트가 차단되면 배포 담당자에게 허용된 실행 경로를 확인하세요. 실패 기록은 `.mi-deploy/bootstrap.log`에 있습니다. 파일에는 작업 단계와 고정 메시지가 기록됩니다.
 
+같은 폴더에서 `PULSE.bat`으로 Windows 캡슐을 엽니다. 메모로 시작하려면 `PULSE.bat -Memo`를 실행합니다. Planner 서버를 별도 포트로 실행했다면 동일한 `-Port`를 전달합니다. Windows 10에서는 Pulse가 패키지의 전용 Runtime 폴더에 AppContainer 그룹의 읽기·실행 권한을 부여합니다. [Pulse 실행](MI-PULSE.md)
+
 ZIP 배포에서 포트 8765를 사용하는 다른 프로그램을 함께 실행해야 하면 PowerShell에서 `.\START.bat -Port 8766`을 입력하고 `http://127.0.0.1:8766`을 엽니다. Git 체크아웃은 기본 포트 8765를 사용합니다.
 
 처음 설치한 폴더에서 `.\START.bat -NoBrowser`를 실행하면 브라우저를 자동으로 열지 않고 앱을 시작합니다. 업데이트 전환 실패 뒤에도 같은 명령으로 직전 정상 버전을 시작할 수 있습니다. `.\START.bat -Help`는 런타임을 준비하기 전에 실행 방법을 표시합니다.
@@ -32,8 +34,8 @@ Git 체크아웃에 업데이트 모듈이 포함된 경우에만 사용할 수 
 
 ## 배포 담당자
 
-1. 잠금 목록의 Python ZIP과 wheel 파일을 승인된 경로에서 확보합니다. 원래 파일명을 유지합니다. 입력 폴더 바로 아래에 CPython ZIP을 두고 `wheels/` 하위에 wheel을 둡니다. [라이선스와 DLL 출처](WINDOWS-NOTICE.md)
-2. Windows 개발 PC에서 소스의 커밋을 지정해 ZIP을 만듭니다. 생성기는 네트워크를 사용하지 않고 각 입력의 SHA‑256을 확인합니다.
+1. 잠금 목록의 Python ZIP, wheel, WebView2 SDK NUPKG와 Fixed Version Runtime CAB를 승인된 경로에서 확보합니다. 원래 파일명을 유지합니다. 입력 폴더 바로 아래에 CPython ZIP과 WebView2 입력 두 개를 두고 `wheels/` 하위에 wheel을 둡니다. [라이선스와 DLL 출처](WINDOWS-NOTICE.md)
+2. .NET SDK 8.0.400과 Windows .NET Framework가 있는 Windows 개발 PC에서 커밋을 지정해 ZIP을 만듭니다. 생성기는 네트워크를 사용하지 않고 각 입력의 SHA‑256을 확인합니다.
 
    ```powershell
    py -3.13 scripts/build_windows_offline.py --ref HEAD --inputs .\approved-inputs --output .\MI_Planner-Windows-x64.zip
@@ -41,7 +43,7 @@ Git 체크아웃에 업데이트 모듈이 포함된 경우에만 사용할 수 
 
 3. 새 폴더에 압축을 풀어 `START.bat`으로 확인합니다. ZIP과 별도로 생성된 `.sha256`을 배포 경로에 전달합니다. 재현 시 같은 커밋, 입력과 Python/zlib 빌더를 사용합니다. ZIP에는 Git, 기존 DB·vault, 로컬 설정, 기존 실행 환경을 넣지 않습니다.
 
-검증된 ZIP을 다음 빌드 입력으로 쓸 때는 압축을 풀고 `vendor/`를 `--inputs`에 지정합니다. 실제 Windows 합성 시험은 `py -3.13 scripts/smoke_windows_offline.py .\MI_Planner-Windows-x64.zip`으로 재현합니다. 증거와 남은 범위는 [Windows 배포 검증](WINDOWS-VERIFICATION.md)을 봅니다.
+검증된 ZIP의 `vendor/`에서 Python과 wheel 입력을 다시 가져올 수 있습니다. WebView2는 빌드 입력 저장소의 공식 NUPKG와 CAB 원본을 사용합니다. 실제 Windows 합성 시험은 `py -3.13 scripts/smoke_windows_offline.py .\MI_Planner-Windows-x64.zip`으로 재현합니다. 증거와 남은 범위는 [Windows 배포 검증](WINDOWS-VERIFICATION.md)을 봅니다.
 
 시스템 Python 보조 경로는 소스 체크아웃에서 사용할 수 있습니다. CPython 3.11/3.13 x64 및 동일한 잠금 목록의 `vendor/wheels/`가 필요합니다. 번들 또는 ZIP 배포 표식이 있는 설치는 해당 번들을 검증합니다. 환경은 `.mi-deploy/`에 생성됩니다. 기존 개발용 `run.bat` 경로는 자체 `.venv`를 사용하는 개발자에게 제공됩니다.
 

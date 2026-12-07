@@ -6,11 +6,23 @@ from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from http.client import HTTPConnection
 from pathlib import Path
+from time import monotonic, sleep
+from typing import Callable
 from urllib.parse import urlencode
 from uuid import uuid4
 
 from app.vault import content_revision
 from app.vault_content import replace_content
+
+
+def warning_identity(item: dict) -> tuple:
+    return item["evaluation_id"], item["cell_id"], item["stage_key"], item["entered_at"], item["severity"]
+
+
+def warning_cell(item: dict) -> str:
+    parts = (f"Lot {item['lot_no']}" if item["lot_no"] else "",
+             f"웨이퍼 {item['wafer_no']}" if item["wafer_no"] else "", item["equipment"])
+    return " · ".join(part for part in parts if part)
 
 
 @dataclass(frozen=True)
@@ -104,6 +116,29 @@ class PulseClient:
         response = self._request("POST", "/open", {"source": source, "profile": profile, "target": target},
                                  namespace="/api/pulse")
         return f"http://127.0.0.1:{self.port}/#/pulse/{response['ticket']}"
+
+    def browser_route(self, source: str, profile: str, target: dict, launch_browser: Callable[[str], bool]) -> str:
+        params = {"source": source, "profile": profile}
+        response = self._request("POST", "/open", {**params, "target": target, "reuse": True},
+                                 namespace="/api/pulse")
+        token = response["ticket"]
+        deadline = monotonic() + 2.5
+        while True:
+            due = monotonic() >= deadline
+            result = self._request("POST", "/fallback", {**params, "token": token, "allow_launch": due},
+                                   namespace="/api/pulse")["result"]
+            if result not in {"waiting", "accepted"} or due:
+                break
+            sleep(0.2)
+        if result == "busy":
+            raise SubmitError(409, {"error": "Planner 창에서 편집 중이에요. 편집을 마친 뒤 다시 열어 주세요."})
+        if result != "launch":
+            return result
+        url = f"http://127.0.0.1:{self.port}/#/pulse/{token}"
+        if launch_browser(url):
+            return result
+        return self._request("POST", "/fallback", {**params, "token": token, "launch_failed": True},
+                             namespace="/api/pulse")["result"]
 
 
 def mark_pending(store: DraftStore, draft: Draft, pending: bool) -> Draft:

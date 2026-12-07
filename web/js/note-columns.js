@@ -688,7 +688,7 @@ export function mountNoteColumns(mountEditor, cfg) {
   activate(0);
   updateStatus("");
 
-  const isBusy = () => pending > 0 || columns.some(({ editor }) => editor.isBusy());
+  const isBusy = () => pending > 0 || documentError || conflict || columns.some(({ editor }) => editor.isBusy());
   return {
     el: root,
     toolsBody: drawerBody,

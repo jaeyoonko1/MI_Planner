@@ -7,7 +7,7 @@ import { loadJournal, renderJournal } from "./journal.js";
 import { renderExcerptSource } from "./journal-excerpts.js";
 import { journalSourceLink } from "./journal-excerpt-links.js";
 import { renderHtmlPage } from "./htmlpage.js";
-import { closeNote, flushNote, renderNote } from "./note.js";
+import { closeNote, flushNote, noteIsBusy, renderNote } from "./note.js";
 import { mountReviewFollowups } from "./review-followups.js";
 import { renderTodos } from "./todos.js";
 import { renderToday } from "./today.js";
@@ -21,7 +21,7 @@ import { hub } from "./hub.js";
 import { hasUnsaved, setLeaveGuard } from "./leaveguard.js";
 import { confirmSheet } from "./sheet.js";
 import { newTaskPage } from "./pagedialog.js";
-import { closeInspector, flushInspectorMemo, openInspector } from "./inspector.js";
+import { closeInspector, flushInspectorMemo, inspectorMemoIsBusy, openInspector } from "./inspector.js";
 import { errorState, todayISO } from "./ui.js";
 import { flash, initShell, setCrumb } from "./shell.js";
 import { mountSearchPalette } from "./search-palette.js";
@@ -278,10 +278,10 @@ function replaceHash(hash) {
   if (hash !== location.hash) history.replaceState(history.state, "", hash || location.pathname + location.search);
 }
 
-async function transition(targetHash, render, prepare) {
+async function transition(targetHash, render, prepare, canNavigate = () => true) {
   const attempt = ++transitionAttempt;
   const observedHash = location.hash;
-  const isCurrent = () => attempt === transitionAttempt && observedHash === location.hash;
+  const isCurrent = () => attempt === transitionAttempt && observedHash === location.hash && canNavigate();
   dismissTransitionToast?.();
   dismissTransitionToast = null;
 
@@ -346,14 +346,22 @@ function route() {
   return transition(location.hash, renderRoute);
 }
 
-async function openPulseTarget(ticket) {
-  replaceHash(settledHash);
+function pulseCanNavigate() {
+  const active = document.activeElement;
+  return !hasUnsaved() && !noteIsBusy() && !hub.hasBusyDays() && !inspectorMemoIsBusy()
+    && !document.querySelector("dialog[open]")
+    && !active?.matches("input,textarea,select,[contenteditable=true]");
+}
+
+async function openPulseTarget(ticket, existing = false) {
+  if (!existing) replaceHash(settledHash);
   const from = location.hash;
   const attempt = transitionAttempt;
   try {
     const target = await pulse.redeem(ticket);
-    if (attempt !== transitionAttempt || from !== location.hash) return;
+    if (attempt !== transitionAttempt || from !== location.hash) return "unconfirmed";
     pulse.sync();
+    if (!existing) pulse.keepTab();
     let page;
     const verify = async (current) => {
       if (!target.path) return true;
@@ -366,14 +374,45 @@ async function openPulseTarget(ticket) {
       if (current()) toast("Pulse 문서가 바뀌었어요. Pulse에서 다시 선택해 주세요.", { error: true });
       return false;
     };
-    return transition(pulseDestination(target), () => renderRoute(undefined, page), verify);
+    const hash = pulseDestination(target);
+    const reportFocus = () => {
+      window.focus();
+      return document.visibilityState === "visible" && document.hasFocus() ? "foreground" : "background";
+    };
+    if (existing && hash === settledHash) {
+      const current = () => attempt === transitionAttempt && from === location.hash;
+      return await verify(current) && current() ? reportFocus() : "unconfirmed";
+    }
+    if (existing && !pulseCanNavigate()) {
+      toast("편집 중이에요. 편집을 마친 뒤 Pulse에서 다시 열어 주세요.");
+      return "busy";
+    }
+    let rendered = false;
+    await transition(hash, async () => {
+      await renderRoute(undefined, page);
+      rendered = !viewEl.querySelector(".error-state");
+    }, verify, existing ? pulseCanNavigate : undefined);
+    if (!existing || !rendered || location.hash !== hash || transitionAttempt !== attempt + 1) {
+      return existing && !pulseCanNavigate() ? "busy" : "unconfirmed";
+    }
+    return reportFocus();
   } catch (error) {
     if (attempt === transitionAttempt && from === location.hash) {
       if (!attempt) showHome();
       toast(error.message, { error: true });
     }
+    return "unconfirmed";
   }
 }
+
+pulse.listen({
+  match(target, reusable) {
+    if (pulseDestination(target) === settledHash && settledHash === location.hash) return "same";
+    if (!reusable) return null;
+    return pulseCanNavigate() && settledHash === location.hash ? "open" : "busy";
+  },
+  open: (ticket) => openPulseTarget(ticket, true),
+});
 
 async function openReference(page, kind, entry, active) {
   const prepare = async (current) => {

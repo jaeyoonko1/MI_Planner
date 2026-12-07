@@ -86,7 +86,8 @@ try {
   const source = today.draft_source;
   assert.match(source, /^[0-9a-f]{64}$/);
   const browserProfile = randomBytes(32).toString("base64url");
-  const issue = async target => (await api("/api/pulse/open", "POST", { source, profile: browserProfile, target })).ticket;
+  const issue = async (target, reuse = false) => (await api("/api/pulse/open", "POST",
+    { source, profile: browserProfile, target, reuse })).ticket;
   const catalog = () => api("/api/pulse/catalog?" + new URLSearchParams({ source, profile: browserProfile, alerts: "false" }));
   const title = "Synthetic Pulse Browser Note";
   const note = await api("/api/pages", "POST", { title, type: "note" });
@@ -104,6 +105,24 @@ try {
   await wait(() => evaluate(`document.querySelector('.page-title')?.textContent === ${JSON.stringify(title)}`),
     "Verified note was not rendered");
   assert.equal(await evaluate("location.hash"), hash);
+  const pageCount = async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json())
+    .filter(tab => tab.type === "page").length;
+  const initialCount = await pageCount();
+  for (let index = 0; index < 3; index++) {
+    await issue({ kind: "today" }, true);
+    await wait(() => evaluate("location.hash === '#/today'"), "Existing Pulse tab did not open Today");
+    await issue(saved, true);
+    await wait(() => evaluate(`location.hash === ${JSON.stringify(hash)}`), "Existing Pulse tab did not reopen the note");
+    assert.equal(await pageCount(), initialCount);
+  }
+  await wait(() => evaluate("Boolean(document.querySelector('.note-editor'))"), "Note editor missing");
+  await evaluate("document.querySelector('.note-editor').focus()");
+  const blocked = await issue({ kind: "today" }, true);
+  await pause(1500);
+  assert.deepEqual(await api("/api/pulse/fallback", "POST", { source, profile: browserProfile, token: blocked }), { result: "busy" });
+  assert.equal(await evaluate("location.hash"), hash);
+  assert.equal(await pageCount(), initialCount);
+  await evaluate("document.activeElement.blur()");
   const capture = await call("Page.captureScreenshot", { format: "png" });
   await writeFile(join(evidence, "pulse-verified-note.png"), Buffer.from(capture.data, "base64"));
 
@@ -169,7 +188,7 @@ try {
   await go("?separate-profile=1#/pulse/" + unreachable);
   await wait(() => evaluate("document.body?.textContent.includes('연결한 브라우저 프로필')"), "Unpaired profile was not rejected");
   assert.equal(await evaluate("Boolean(document.querySelector('.page-title'))"), false);
-  console.log("PASS isolated Edge pairing, Structure, note reopening, warning cell, live browser 409 draft, and profile refusal");
+  console.log("PASS isolated Edge pairing, three same-tab round trips, editing guard, Structure, warning cell, 409 draft and profile refusal");
 } finally {
   socket?.close();
   edge.kill();

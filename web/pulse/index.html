@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>MI Pulse</title>
+<style><!-- pulse-style --></style>
+</head>
+<body>
+<main class="widget" id="widget">
+  <header class="head">
+    <div class="orb" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 12h5l3-6 4 12 3-6h5" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <div><div class="brand">MI Pulse</div><div class="live">ACTIVITY</div></div>
+    <div class="spacer"></div>
+    <div class="counts" id="counts"></div>
+    <button class="icon pin" id="focus" aria-label="집중 모드" title="집중 모드" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M20 15A8 8 0 0 1 9 4a8.5 8.5 0 1 0 11 11z"/></svg></button>
+    <button class="icon" id="toggle" title="접기 또는 펼치기" aria-label="접기 또는 펼치기" aria-expanded="true"><svg viewBox="0 0 24 24"><path id="arrow" d="m6 15 6-6 6 6"/></svg></button>
+  </header>
+  <div class="body">
+    <nav class="quickrail" aria-label="고정 바로가기"><div id="pins"></div><button class="qbtn settings" id="prefs" aria-label="설정" title="설정"></button></nav>
+    <div class="surface" id="surface">
+      <div id="activity">
+        <div class="tabs" aria-label="알림 필터"><button class="tab sel" data-filter="all">전체</button><button class="tab" data-filter="lot">Lot Watch</button><button class="tab" data-filter="evaluation">평가</button></div>
+        <div id="alerts"></div>
+      </div>
+      <section id="search" class="launcher" hidden>
+        <label class="searchbox"><span class="cmdicon" id="searchIcon"></span><input id="query" aria-label="검색 또는 빠른 실행" placeholder="검색 또는 빠른 실행" autocomplete="off"><span class="key">ESC</span></label>
+        <div class="quicktitle">검색 및 빠른 실행</div><div id="results"></div>
+      </section>
+      <section id="recent" class="launcher" hidden><div class="quicktitle">최근 작업</div><div id="visits"></div></section>
+      <section id="memo" class="launcher" hidden>
+        <label class="quicktitle" for="draft">빠른 메모 <span id="memoDate"></span></label>
+        <textarea id="draft" class="memo-input" placeholder="생각난 내용을 바로 기록…"></textarea>
+        <div id="memoStatus" class="prefinfo" role="status"></div>
+        <details id="journalPreview"><summary class="subtle">현재 저장된 일지</summary><div class="detail preview" id="preview"></div></details>
+        <div class="footer"><span class="spacer"></span><button id="saveMemo"></button><button id="cancelMemo">취소</button></div>
+      </section>
+      <section id="settings" class="launcher" hidden>
+        <div class="quicktitle">고정 바로가기</div><div class="prefinfo">바로가기를 고르고 순서를 바꿀 수 있어요.</div>
+        <div id="pinOptions"></div>
+        <div class="footer"><button id="defaults">기본값</button><button id="options">창과 알림 설정</button><span class="spacer"></span><button data-back>완료</button></div>
+      </section>
+      <section id="optionsPanel" class="launcher" hidden>
+        <div class="quicktitle">창과 알림 설정</div>
+        <div id="optionsBody"></div>
+        <div class="footer"><button id="pair">브라우저 연결</button><span class="spacer"></span><button data-back>완료</button></div>
+      </section>
+    </div>
+    <div class="prefinfo" id="status" role="status"></div>
+    <footer class="footer"><button data-back id="back" hidden>← 이전</button><button data-action="memo">빠른 메모</button><button data-action="recent">최근</button><span class="spacer"></span><button data-action="search" aria-label="검색" title="검색 · Ctrl+Space">⌃ Space</button><button id="quit">종료</button></footer>
+  </div>
+  <button id="toast" class="alert-toast" hidden></button>
+</main>
+<script><!-- pulse-script --></script>
+</body>
+</html>

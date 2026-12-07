@@ -12,23 +12,13 @@ from uuid import uuid4
 
 from app.eval_wait import now_seoul
 from app.pulse import ACCENT, BG, FIELD, MUTED, TEXT, WARN, QuickMemo
-from app.pulse_client import DraftStore, PulseClient, SubmitError
+from app.pulse_client import DraftStore, PulseClient, SubmitError, warning_cell, warning_identity
 from app.pulse_preferences import HOTKEYS, POSITIONS, SHORTCUTS, Preferences
 from app.pulse_windows import (
     CapsuleEvents, FocusReturn, _activate, ancestor, foreground, prevent_activation, style_capsule, window_identity,
 )
 
 UI_FAILURES = (HTTPException, OSError, ValueError, KeyError, TypeError, SubmitError)
-
-
-def warning_identity(item: dict) -> tuple:
-    return item["evaluation_id"], item["cell_id"], item["stage_key"], item["entered_at"], item["severity"]
-
-
-def warning_cell(item: dict) -> str:
-    return " · ".join(part for part in (f"Lot {item['lot_no']}" if item["lot_no"] else "",
-                                        f"웨이퍼 {item['wafer_no']}" if item["wafer_no"] else "",
-                                        item["equipment"]) if part)
 
 
 class Capsule:

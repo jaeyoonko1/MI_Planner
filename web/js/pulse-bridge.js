@@ -2,6 +2,7 @@ import { createRecentViews } from "./launcher-recent.js";
 import { pageHash } from "./wikilinks.js";
 
 const bindingKey = "mi.pulse.browser.v1";
+const reusableKey = "mi.pulse.tab.v1";
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const sourcePattern = /^[0-9a-f]{64}$/;
 export const pulseTicket = /^#\/pulse\/([A-Za-z0-9_-]{43})$/;
@@ -52,6 +53,34 @@ export function createPulseBridge() {
   let history = binding ? historyFor(binding) : null;
   let sending = false;
   let changed = false;
+  let watching = false;
+  let onOffer;
+
+  async function watch() {
+    if (watching || !onOffer || !binding) return;
+    watching = true;
+    try {
+      const current = binding;
+      const offer = await request("offer", current);
+      if (!offer.token || current !== binding) return;
+      const reusable = sessionStorage.getItem(reusableKey) === current.profile;
+      const mode = onOffer.match(offer.target, reusable && offer.fallback);
+      if (!mode) {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        return;
+      }
+      const { result } = await request("claim", { ...current, token: offer.token, busy: mode === "busy" });
+      if (result === "accepted") {
+        const delivery = current === binding ? await onOffer.open(offer.token) : "unconfirmed";
+        await request("complete", { ...current, token: offer.token, result: delivery });
+      }
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+    } finally {
+      watching = false;
+      if (binding) void watch();
+    }
+  }
 
   async function sync() {
     if (!binding || !history) return;
@@ -71,6 +100,7 @@ export function createPulseBridge() {
     if (event.key === bindingKey || event.key === null) {
       binding = loadBinding();
       history = binding ? historyFor(binding) : null;
+      void watch();
     }
   });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) sync(); });
@@ -85,8 +115,11 @@ export function createPulseBridge() {
       } else if (result.source !== binding?.source) {
         throw new Error("Pulse에 연결한 일지 보관함에서 다시 열어 주세요.");
       }
+      void watch();
       return result.target;
     },
+    listen(handlers) { onOffer = handlers; void watch(); },
+    keepTab() { if (binding) sessionStorage.setItem(reusableKey, binding.profile); },
     visit(entry) { history?.visit(entry); sync(); },
     move(from, to) { history?.move(from, to); sync(); },
     remove(path) { history?.remove(path); sync(); },

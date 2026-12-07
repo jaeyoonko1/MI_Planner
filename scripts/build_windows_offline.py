@@ -7,16 +7,23 @@ import io
 import json
 import subprocess
 from pathlib import Path, PurePosixPath
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+if __package__:
+    from .prepare_pulse_renderer import HOST as PULSE_HOST, LOCK as PULSE_LOCK, prepare as prepare_pulse
+else:
+    from prepare_pulse_renderer import HOST as PULSE_HOST, LOCK as PULSE_LOCK, prepare as prepare_pulse
 
 ROOT = Path(__file__).resolve().parent.parent
 LOCK = "requirements-windows.lock.json"
 CODE = (
-    "START.bat", "REPAIR.bat", "LICENSE", "requirements.txt", LOCK,
+    "START.bat", "REPAIR.bat", "PULSE.bat", "LICENSE", "requirements.txt", LOCK,
     "app", "migrations", "parsers", "skills", "web",
     "scripts/windows_bootstrap.ps1", "docs/WINDOWS-DEPLOYMENT.md", "docs/WINDOWS-NOTICE.md",
     "docs/WINDOWS-VERIFICATION.md",
+    "docs/MI-PULSE.md", PULSE_LOCK, PULSE_HOST,
 )
 
 
@@ -74,6 +81,12 @@ def collect(commit: str, inputs: Path) -> dict[str, bytes]:
             raise ValueError(f"라이선스 원문 누락: {filename}")
         for name, text in notices.items():
             code[f"licenses/wheels/{filename}/{name}"] = text
+    with TemporaryDirectory(prefix="mi-pulse-zip-") as workspace:
+        renderer = Path(workspace) / "pulse"
+        prepare_pulse(inputs, renderer, json.loads(code[PULSE_LOCK]), code.pop(PULSE_HOST))
+        for path in renderer.rglob("*"):
+            if path.is_file():
+                code[f"vendor/pulse/{path.relative_to(renderer).as_posix()}"] = path.read_bytes()
     code["vendor/offline-package.json"] = json.dumps(
         {"commit": commit, "files": {name: sha(contents) for name, contents in sorted(code.items())}},
         ensure_ascii=False, indent=2,

@@ -1,0 +1,15 @@
+{
+  "architecture": "x64",
+  "sdk": {
+    "version": "1.0.2592.51",
+    "filename": "microsoft.web.webview2.1.0.2592.51.nupkg",
+    "sha256": "805c79e05184fab18c9fe7b8ba820c598399b97adc1fbf5b0ea490efad91d5b8",
+    "url": "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.2592.51/microsoft.web.webview2.1.0.2592.51.nupkg"
+  },
+  "runtime": {
+    "version": "158.0.4370.61",
+    "filename": "Microsoft.WebView2.FixedVersionRuntime.158.0.4370.61.x64.cab",
+    "sha256": "46f5d06fa2d0709513f0e92df5ece1d95acd22b2748bb17385bd35e8b0514567",
+    "url": "https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/fb04cb1e-4719-4b6d-adbd-c0733f160944/Microsoft.WebView2.FixedVersionRuntime.158.0.4370.61.x64.cab"
+  }
+}

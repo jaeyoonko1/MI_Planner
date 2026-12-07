@@ -1,9 +1,12 @@
-﻿param([switch]$Repair, [switch]$NoBrowser, [switch]$Check, [ValidateRange(1024, 65535)][int]$Port = 8765, [switch]$Help)
+﻿param([switch]$Repair, [switch]$NoBrowser, [switch]$Check, [ValidateRange(1024, 65535)][int]$Port = 8765, [switch]$Help,
+      [switch]$Pulse, [switch]$Memo, [ValidateNotNullOrEmpty()][string]$Db,
+      [ValidateNotNullOrEmpty()][string]$Vault)
 
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 if ($Help) {
     Write-Output '.\START.bat [-NoBrowser] [-Check] [-Port 8765]'
+    Write-Output '.\PULSE.bat [-Memo] [-Port 8765] [-Db <파일>] [-Vault <폴더>]'
     Write-Output '업데이트 전환이 실패하면 처음 설치한 폴더에서 .\START.bat -NoBrowser를 실행해 주세요.'
     Write-Output '실행 환경을 검사하고 복구하려면 같은 폴더에서 .\REPAIR.bat를 실행해 주세요.'
     exit 0
@@ -85,6 +88,10 @@ try {
     if ($Repair) { $arguments += '--repair' }
     if ($NoBrowser) { $arguments += '--no-browser' }
     if ($Check) { $arguments += '--check' }
+    if ($Pulse) { $arguments += '--pulse' }
+    if ($Memo) { $arguments += '--memo' }
+    if ($PSBoundParameters.ContainsKey('Db')) { $arguments += "--db=$Db" }
+    if ($PSBoundParameters.ContainsKey('Vault')) { $arguments += "--vault=$Vault" }
     $arguments += @('--port', [string]$Port)
     if ($bundled) { $arguments += '--bundled' }
     & $python @arguments

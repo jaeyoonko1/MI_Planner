@@ -1,6 +1,7 @@
 """Direct local access to Pulse's browser rendezvous and app destinations."""
 from __future__ import annotations
 
+from asyncio import sleep
 from datetime import date
 from typing import Annotated, Literal
 
@@ -46,6 +47,7 @@ class OpenRequest(BaseModel):
     source: Digest
     profile: Token
     target: Target
+    reuse: bool = False
 
 
 class RedeemRequest(BaseModel):
@@ -57,6 +59,25 @@ class RecentSnapshot(BaseModel):
     source: Digest
     profile: Token
     visits: Annotated[list[Target], Field(max_length=8)]
+
+
+class BrowserProfile(BaseModel):
+    source: Digest
+    profile: Token
+
+
+class OfferTicket(BrowserProfile):
+    token: Token
+    busy: bool = False
+
+
+class FallbackTicket(OfferTicket):
+    allow_launch: bool = True
+    launch_failed: bool = False
+
+
+class CompletedTicket(OfferTicket):
+    result: Literal["foreground", "background", "busy", "unconfirmed"]
 
 
 def _browser(request: Request, response: Response) -> None:
@@ -105,7 +126,41 @@ def open_target(request: Request, body: OpenRequest) -> dict:
         command = destination(request.app.state.vault, entry)
         if command["kind"] == "evaluation":
             _evaluation(request, command)
-    return {"ticket": _bridge(request).issue(body.source, body.profile, command)}
+    return {"ticket": _bridge(request).issue(body.source, body.profile, command, reuse=body.reuse)}
+
+
+@router.post("/offer", dependencies=[Depends(_browser)])
+async def offer(request: Request, body: BrowserProfile) -> dict:
+    _source(request, body.source)
+    bridge = _bridge(request)
+    for _ in range(60):
+        result = bridge.offer(body.source, body.profile)
+        if result:
+            token, target, fallback = result
+            return {"token": token, "target": target, "fallback": fallback}
+        if await request.is_disconnected():
+            break
+        await sleep(0.25)
+    return {}
+
+
+@router.post("/claim", dependencies=[Depends(_browser)])
+def claim(request: Request, body: OfferTicket) -> dict:
+    _source(request, body.source)
+    return {"result": _bridge(request).claim(body.source, body.profile, body.token, busy=body.busy)}
+
+
+@router.post("/fallback", dependencies=[Depends(_local_pulse)])
+def fallback(request: Request, body: FallbackTicket) -> dict:
+    _source(request, body.source)
+    return {"result": _bridge(request).fallback(body.source, body.profile, body.token,
+                                                allow_launch=body.allow_launch, launch_failed=body.launch_failed)}
+
+
+@router.post("/complete", dependencies=[Depends(_browser)])
+def complete(request: Request, body: CompletedTicket) -> dict:
+    _source(request, body.source)
+    return {"result": _bridge(request).complete(body.source, body.profile, body.token, body.result)}
 
 
 @router.post("/redeem", dependencies=[Depends(_browser)])

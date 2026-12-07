@@ -1,0 +1,106 @@
+/* Capsule styling extracted from the approved MI Pulse Workspace original. */
+*{box-sizing:border-box}
+body{margin:0;font:13px 'Segoe UI','Noto Sans CJK KR',sans-serif;color:#f6f8ff;background:#172235;min-height:100vh}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
+button:focus-visible{outline:2px solid #a9d8ff;outline-offset:2px}
+.widget{position:absolute;right:28px;top:58px;width:330px;border-radius:23px;padding:10px 12px 8px;background:linear-gradient(145deg,#dbeeff24,#142137b8 38%,#172134e3 80%,#6684a53b);border:1px solid #d4e8ff65;box-shadow:inset 0 1px 0 #fff5,inset 0 -1px 0 #bad8ff18,0 16px 44px #050f235f,0 2px 8px #07132650;backdrop-filter:blur(32px) saturate(155%);transition:width .24s,border-radius .24s;z-index:2}
+.widget.mini{width:258px;padding:8px 11px;border-radius:100px}
+.head{display:flex;align-items:center;gap:9px;height:29px}
+.orb{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle at 33% 25%,#def7ff,#77bdd9 27%,#3674a2 52%,#143858 75%);box-shadow:0 0 14px #83d9ff44,inset 0 1px 2px #fff9;flex:none}
+.orb svg{width:15px;height:15px}
+.brand{font-weight:650;font-size:13px;letter-spacing:.15px}
+.live{font-size:9px;color:#bbd0e5;letter-spacing:.8px}
+.spacer{flex:1}
+.counts{display:flex;gap:9px;font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.counts span{display:flex;align-items:center;gap:4px}
+.dot{width:6px;height:6px;border-radius:50%;display:inline-block;flex:none}
+.risk{color:#ff9e9e}
+.action{color:#ffd094}
+.wait{color:#a4d5ff}
+.done{color:#b1cdbf}
+.dot.risk{background:#ff9393;box-shadow:0 0 9px #ff777780}
+.dot.action{background:#ffc17e}
+.dot.wait{background:#91caff}
+.dot.done{background:#a2b9ac}
+.icon{width:23px;height:23px;display:grid;place-items:center;color:#d2e2f5;border-radius:7px;flex:none}
+.icon:hover,.row:hover{background:#dceeff17}
+.icon svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.mini .live,.mini .pin,.mini .body{display:none}
+.tabs{display:flex;margin:8px 0 3px;gap:3px;padding:3px;background:#0a152947;border:1px solid #ffffff12;border-radius:10px}
+.tab{flex:1;padding:4px 3px;border-radius:7px;font-size:10px;color:#b5c8de;white-space:nowrap}
+.tab.sel{background:#bcd8f127;box-shadow:inset 0 1px 0 #ffffff20;color:#fff}
+.section{display:flex;align-items:center;gap:5px;font-size:9px;font-weight:650;color:#aec2d7;letter-spacing:.7px;margin:9px 3px 3px}
+.section .rule{height:1px;background:#cce4ff20;flex:1}
+.row{width:100%;display:grid;grid-template-columns:7px minmax(0,1fr) 41px 15px;align-items:center;text-align:left;gap:7px;border-radius:8px;padding:4px 3px;min-height:36px;border-bottom:1px solid #d7e9ff0b}
+.row .main{min-width:0}
+.rtitle{display:flex;align-items:baseline;gap:5px;white-space:nowrap;font-size:11px;line-height:16px}
+.rtitle strong{font-size:11px;letter-spacing:.15px;color:#f1f6ff;font-weight:650}
+.rtitle span{overflow:hidden;text-overflow:ellipsis}
+.meta{font-size:9.5px;color:#b6c8db;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:13px}
+.age{font-size:10px;color:#b9ccde;text-align:right;font-variant-numeric:tabular-nums}
+.chev{color:#92aac4;font-size:15px}
+.footer{display:flex;align-items:center;border-top:1px solid #d7e9ff22;margin-top:7px;padding-top:5px;gap:5px;font-size:9px;color:#afc1d5}
+.footer button{padding:3px 6px;border-radius:6px;color:#d6e5f7;font-size:9px}
+.footer button:hover{background:#fff2}
+.detail{margin:3px 0 5px 13px;padding:8px 9px;border-radius:9px;background:#0813246b;border:1px solid #dceaff20;font-size:10px;color:#c6d7e9;line-height:1.7}
+.detail button{font-size:10px;background:#b7daf42a;border:1px solid #c2e6ff33;border-radius:6px;padding:4px 8px;margin-top:5px}
+.empty{font-size:11px;color:#b8c9da;padding:12px 4px}
+.focusOn{color:#b1dcff;background:#b0d5ff25}
+.widget{width:330px}
+.quickrail{display:flex;gap:3px;margin:6px 0 5px;padding:3px;border-radius:11px;background:#b9d8fb0b;border:1px solid #d8e9ff1c}
+.qbtn{flex:1;min-width:0;height:38px;border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:#d3e5f8;font-size:9px;white-space:nowrap}
+.qbtn svg,.cmdicon svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.qbtn:hover{background:#c5dfff20;color:white}
+.qbtn.settings{flex:0 0 28px}
+.launcher{margin-top:8px;padding:0 1px}
+.searchbox{display:flex;gap:8px;align-items:center;background:#08162880;border:1px solid #b4d4f94a;box-shadow:inset 0 1px 0 #fff1;padding:8px;border-radius:11px}
+.searchbox input{font:inherit;color:white;background:none;border:none;outline:none;width:100%;min-width:0;font-size:12px}
+.searchbox input::placeholder{color:#9eb3cc}
+.key{font-size:9px;border:1px solid #c5d9ef33;border-radius:4px;padding:2px 4px;color:#afc4df;white-space:nowrap}
+.cmdrow{width:100%;display:flex;align-items:center;gap:8px;text-align:left;min-height:35px;border-radius:8px;padding:4px 6px}
+.cmdrow:hover,.cmdrow.active{background:#c7e2ff1d}
+.cmdicon{display:grid;place-items:center;width:23px;color:#b5d9fa;flex:none}
+.cmdrow strong{font-size:11px;font-weight:600}
+.cmdrow small{display:block;color:#a9bfd6;font-size:9px}
+.cmdrow .spacer{flex:1}
+.modebtn{font-size:11px}
+.hidden{display:none!important}
+.prefrow{display:flex;align-items:center;gap:7px;padding:5px 3px;border-bottom:1px solid #e3edff12;font-size:11px}
+.prefrow input{accent-color:#8abce4}
+.prefrow button{color:#d6eaff;padding:3px 5px;border-radius:5px}
+.prefrow button:hover{background:#fff2}
+.prefrow button:disabled{opacity:.25;cursor:default}
+.prefrow .spacer{flex:1}
+.mini .quickrail,.mini .launcher{display:none}
+.widget.launchmode{width:330px}
+.prefinfo{font-size:10px;color:#a8c0d7;line-height:1.5;padding:4px 3px}
+.quicktitle{font-size:9px;color:#b4c7dc;margin:7px 3px 0;letter-spacing:.5px}
+.nativehint{font-size:9px;color:#a9bfd6}
+.head .counts{gap:7px}
+
+html,body{background:#38506d;overflow:hidden}
+body{background:radial-gradient(ellipse at 110% -22%,#6988ac 0%,transparent 68%),linear-gradient(135deg,#4e6886,#405675 40%,#293b57 85%);background-repeat:no-repeat}
+body{min-height:0}
+.widget,.widget.launchmode{position:relative;right:auto;top:auto;width:330px;box-shadow:inset 0 1px 0 #fff5,inset 0 -1px 0 #bad8ff18}
+/* The 47px capsule's effective pill radius also keeps the expansion corners continuous. */
+.widget.mini{width:258px;border-radius:23.5px}
+[hidden]{display:none!important}
+.body{overflow:visible}
+.surface{max-height:var(--available,590px);overflow:auto;scrollbar-width:thin;scrollbar-color:#a9c9ea66 transparent}
+.memo-input{width:100%;min-height:70px;margin-top:6px;background:#0c1827aa;color:#fff;border:1px solid #a9c9ea44;border-radius:8px;padding:8px;resize:vertical;font:inherit}
+.preview{max-height:104px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.subtle{color:#a9bfd6;font-size:10px}
+.footer .spacer{min-width:5px}
+.footer button{white-space:nowrap}
+.control{width:100%;display:flex;align-items:center;justify-content:space-between}
+.pref-choice summary{cursor:pointer}
+.pref-choice summary::-webkit-details-marker{display:none}
+#status:empty{display:none}
+#status{white-space:pre-wrap;overflow-wrap:anywhere}
+#pins{display:contents}
+.qbtn span{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.alert-toast{max-width:100%;padding:6px;margin:4px 0;border-radius:8px;background:#304963;border:1px solid #abc8e944;animation:pulse-toast .2s ease-in}
+.row{cursor:pointer}
+.row::-webkit-details-marker{display:none}
+@keyframes pulse-toast{from{opacity:0}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){.widget,.alert-toast{transition:none;animation:none}}

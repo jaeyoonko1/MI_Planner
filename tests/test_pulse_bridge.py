@@ -2,7 +2,11 @@ from datetime import timedelta
 from secrets import token_urlsafe
 from time import time
 
+import pytest
+
 from app.eval_wait import now_seoul
+from app.pulse_bridge import BrowserBridge
+from app.vault import VaultError
 
 from test_journal_pulse import BASE, pulse_client, source
 
@@ -26,6 +30,145 @@ def redeem(client, ticket, profile):
 
 def catalog(client, scope, profile):
     return client.get("/api/pulse/catalog", params={"source": scope, "profile": profile, "alerts": False}).json()
+
+
+def test_windows_open_offer_is_bound_and_claimed_once(tmp_path):
+    with pulse_client(tmp_path) as client:
+        scope = source(tmp_path)
+        profile = token_urlsafe(32)
+        binding = {"source": scope, "profile": profile}
+
+        def make():
+            response = client.post("/api/pulse/open", json={**binding, "target": {"kind": "today"}, "reuse": True})
+            assert response.status_code == 200
+            return response.json()["ticket"]
+
+        token = make()
+        assert client.post("/api/pulse/offer", headers=WEB, json=binding).json()["token"] == token
+        assert client.post("/api/pulse/claim", json={**binding, "token": token}).status_code == 403
+        assert client.post("/api/pulse/claim", headers=WEB, json={**binding, "profile": token_urlsafe(32),
+                                                                 "token": token}).json() == {"result": "gone"}
+        for expected in ("accepted", "gone"):
+            assert client.post("/api/pulse/claim", headers=WEB, json={**binding, "token": token}).json() == {"result": expected}
+        assert client.post("/api/pulse/fallback", json={**binding, "token": token}).json() == {"result": "accepted"}
+        completed = {**binding, "token": token, "result": "background"}
+        assert client.post("/api/pulse/complete", json=completed).status_code == 403
+        assert client.post("/api/pulse/complete", headers=WEB, json=completed).json() == {"result": "gone"}
+        assert redeem(client, token, profile).json()["target"] == {"kind": "today", "label": "오늘 일지"}
+        assert redeem(client, token, profile).status_code == 404
+        assert client.post("/api/pulse/complete", headers=WEB, json=completed).json() == {"result": "background"}
+        assert client.post("/api/pulse/fallback", json={**binding, "token": token}).json() == {"result": "background"}
+
+        token = make()
+        assert client.post("/api/pulse/claim", headers=WEB,
+                           json={**binding, "token": token, "busy": True}).json() == {"result": "busy"}
+        assert client.post("/api/pulse/fallback", json={**binding, "token": token}).json() == {"result": "busy"}
+        token = make()
+        assert client.post("/api/pulse/fallback", json={**binding, "token": token}).json() == {"result": "launch"}
+        assert client.post("/api/pulse/claim", headers=WEB, json={**binding, "token": token}).json() == {"result": "gone"}
+
+
+def test_silent_browser_launch_expires_at_ticket_deadline(monkeypatch):
+    clock = 0
+    monkeypatch.setattr("app.pulse_bridge.monotonic", lambda: clock)
+    bridge = BrowserBridge()
+    source, profile = "source", "profile"
+    first = bridge.issue(source, profile, {"kind": "home"}, reuse=True)
+    assert bridge.fallback(source, profile, first, allow_launch=False) == "waiting"
+    assert bridge.fallback(source, profile, first) == "launch"
+    clock = 59.999
+    target = {"kind": "today"}
+    repeat = bridge.issue(source, profile, target, reuse=True)
+    assert bridge.issue(source, profile, target, reuse=True) == repeat
+    assert bridge.fallback(source, profile, repeat) == "already_requested"
+    clock = 60
+    assert bridge.fallback(source, profile, repeat) == "retry_required"
+    with pytest.raises(VaultError) as expired:
+        bridge.redeem(source, profile, first)
+    assert expired.value.status == 404
+    clock = 60.001
+    retry = bridge.issue(source, profile, target, reuse=True)
+    assert bridge.fallback(source, profile, retry) == "launch"
+    assert bridge.claim(source, profile, repeat) == "gone"
+    clock = 100_000
+    latest = bridge.issue(source, profile, target, reuse=True)
+    assert bridge.fallback(source, profile, latest) == "launch"
+    assert bridge.fallback(source, profile, latest) == "already_requested"
+    assert bridge.claim(source, profile, repeat) == "gone"
+    assert bridge.redeem(source, profile, latest).command == target
+
+
+@pytest.mark.parametrize("busy", [False, True])
+def test_existing_tab_claim_of_latest_offer_revokes_late_launch(busy):
+    bridge = BrowserBridge()
+    source, profile = "source", "profile"
+    first = bridge.issue(source, profile, {"kind": "home"}, reuse=True)
+    assert bridge.fallback(source, profile, first) == "launch"
+    latest = bridge.issue(source, profile, {"kind": "today"}, reuse=True)
+    assert bridge.fallback(source, profile, latest) == "already_requested"
+    assert bridge.offer(source, profile)[0] == latest
+    assert bridge.claim(source, "other", latest) == "gone"
+    assert bridge.claim(source, profile, latest, busy=busy) == ("busy" if busy else "accepted")
+    with pytest.raises(VaultError) as superseded:
+        bridge.redeem(source, profile, first)
+    assert superseded.value.status == 404
+    if not busy:
+        assert bridge.redeem(source, profile, latest).command == {"kind": "today"}
+        assert bridge.complete(source, profile, latest, "foreground") == "foreground"
+
+
+def test_late_launch_redeems_latest_offer_only_for_its_own_profile():
+    bridge = BrowserBridge()
+    source, profile = "source", "profile"
+    first = bridge.issue(source, profile, {"kind": "home"}, reuse=True)
+    assert bridge.fallback(source, profile, first) == "launch"
+    latest = bridge.issue(source, profile, {"kind": "today"}, reuse=True)
+    other = bridge.issue(source, "other", {"kind": "structure"}, reuse=True)
+    assert bridge.fallback(source, "other", other) == "launch"
+    for origin, browser, status in (("other", profile, 404), (source, "other", 403)):
+        with pytest.raises(VaultError) as error:
+            bridge.redeem(origin, browser, first)
+        assert error.value.status == status
+    assert bridge.redeem(source, profile, first).command == {"kind": "today"}
+    assert bridge.claim(source, profile, latest) == "gone"
+    assert bridge.redeem(source, "other", other).command == {"kind": "structure"}
+
+
+def test_late_launch_cannot_gain_pairing_rights_from_new_offer():
+    bridge = BrowserBridge()
+    source, profile = "source", "profile"
+    first = bridge.issue(source, profile, {"kind": "today"}, reuse=True)
+    assert bridge.fallback(source, profile, first) == "launch"
+    pairing = bridge.issue(source, profile, {"kind": "connect"}, reuse=True)
+    assert bridge.fallback(source, profile, pairing) == "already_requested"
+    with pytest.raises(VaultError) as forbidden:
+        bridge.redeem(source, None, first)
+    assert forbidden.value.status == 403
+    assert bridge.redeem(source, profile, first).command == {"kind": "home"}
+    assert bridge.claim(source, profile, pairing) == "gone"
+
+
+def test_known_shell_failure_only_releases_its_own_launch(tmp_path):
+    with pulse_client(tmp_path) as client:
+        binding = {"source": source(tmp_path), "profile": token_urlsafe(32)}
+
+        def select():
+            return client.post("/api/pulse/open", json={
+                **binding, "target": {"kind": "today"}, "reuse": True,
+            }).json()["ticket"]
+
+        def fallback(token, **options):
+            return client.post("/api/pulse/fallback", json={**binding, "token": token, **options}).json()["result"]
+
+        first = select()
+        assert fallback(first) == "launch"
+        assert fallback(first, profile=token_urlsafe(32), launch_failed=True) == "gone"
+        assert fallback(first, launch_failed=True) == "launch_failed"
+        assert redeem(client, first, binding["profile"]).status_code == 404
+        retry = select()
+        assert fallback(retry) == "launch"
+        assert fallback(first, launch_failed=True) == "gone"
+        assert fallback(retry) == "already_requested"
 
 
 def test_browser_pair_and_recent_isolate_profile_source_and_allowlisted_target(tmp_path):

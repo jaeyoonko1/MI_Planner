@@ -17,6 +17,9 @@ export const hub = {
   // Views call this when they are replaced: their editors and listeners are gone.
   reset() { editors.clear(); refreshes.clear(); subs.clear(); },
   clearDays() { editors.clear(); },
+  hasBusyDays() {
+    return [...editors.values()].some((day) => [...day].some((ctl) => ctl.isBusy()));
+  },
   async flushDays() {
     const results = await Promise.all([...editors.values()].flatMap((day) => [...day].map((ctl) => ctl.flush())));
     // A day may have changed while a different day's save was still pending.

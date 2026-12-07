@@ -4,6 +4,8 @@ from __future__ import annotations
 import ctypes
 from ctypes import wintypes as w
 from dataclasses import dataclass
+from itertools import count
+from time import monotonic, sleep
 
 user = ctypes.WinDLL("user32", use_last_error=True)
 kernel = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -32,6 +34,8 @@ _hook = _bind(user, "SetWinEventHook", w.HANDLE,
               w.DWORD, w.DWORD, w.HMODULE, WinEventProc, w.DWORD, w.DWORD, w.DWORD)
 _unhook = _bind(user, "UnhookWinEvent", w.BOOL, w.HANDLE)
 _peek = _bind(user, "PeekMessageW", w.BOOL, ctypes.POINTER(w.MSG), w.HWND, w.UINT, w.UINT, w.UINT)
+_dispatch_message = _bind(user, "DispatchMessageW", ctypes.c_ssize_t, ctypes.POINTER(w.MSG))
+_message_box = _bind(user, "MessageBoxW", ctypes.c_int, w.HWND, w.LPCWSTR, w.LPCWSTR, w.UINT)
 _register_key = _bind(user, "RegisterHotKey", w.BOOL, w.HWND, ctypes.c_int, w.UINT, w.UINT)
 _unregister_key = _bind(user, "UnregisterHotKey", w.BOOL, w.HWND, ctypes.c_int)
 _LResult = ctypes.c_ssize_t
@@ -44,6 +48,42 @@ _set_style = _bind(user, "SetWindowLongW", w.LONG, w.HWND, ctypes.c_int, w.LONG)
 
 _OBJECT_DESTROY = 0x8001
 _SYSTEM_FOREGROUND = 0x0003
+
+
+class PulseLoop:
+    """Run local timers and WinEvent hooks without a visible Python window."""
+
+    def __init__(self) -> None:
+        self.running = False
+        self.ids = count()
+        self.timers = {}
+
+    def after(self, milliseconds, callback):
+        ticket = next(self.ids)
+        self.timers[ticket] = monotonic() + milliseconds / 1000, callback
+        return ticket
+
+    def after_cancel(self, ticket) -> None:
+        self.timers.pop(ticket, None)
+
+    def mainloop(self) -> None:
+        self.running = True
+        event = w.MSG()
+        while self.running:
+            while _peek(ctypes.byref(event), None, 0, 0, 1):
+                _dispatch_message(ctypes.byref(event))
+            now = monotonic()
+            for ticket, (at, callback) in sorted(self.timers.items(), key=lambda pair: pair[1][0]):
+                if self.running and at <= now and self.timers.pop(ticket, None):
+                    callback()
+            sleep(0.01)
+
+    def quit(self) -> None:
+        self.running = False
+
+
+def notify_start_failure(text: str, *, error=True) -> None:
+    _message_box(None, text, "MI Pulse", 0x10 if error else 0x40)
 
 
 @dataclass(frozen=True)
@@ -75,12 +115,25 @@ def window_identity(hwnd: int | None) -> WindowIdentity | None:
         _close_handle(process)
 
 
+def in_overlay(hwnd: int | None, overlay: int, browser_pid: int | None) -> bool:
+    if not hwnd:
+        return False
+    if hwnd == overlay or ancestor(hwnd, 3) == overlay:  # GA_ROOTOWNER
+        return True
+    if browser_pid:
+        owner = w.DWORD()
+        _window_thread(hwnd, ctypes.byref(owner))
+        return owner.value == browser_pid
+    return False
+
+
 class FocusReturn:
-    def __init__(self) -> None:
-        self.target = window_identity(foreground())
+    def __init__(self, captured_hwnd: int | None = None) -> None:
+        self.target = window_identity(captured_hwnd if captured_hwnd is not None else foreground())
         self.invalid = False
         self.attempted = False
         self.pulse_window = None
+        self.browser_pid = None
         self.owned_foreground = False
         self.lost_foreground = False
         self.callback = WinEventProc(self._observe)
@@ -89,11 +142,12 @@ class FocusReturn:
         if self.target:
             self.hook = _hook(_OBJECT_DESTROY, _OBJECT_DESTROY, None, self.callback,
                               self.target.pid, self.target.thread, 0)
-            self.invalid = not self.hook or window_identity(foreground()) != self.target
+            self.invalid = not self.hook or (captured_hwnd is None and window_identity(foreground()) != self.target)
 
-    def monitor(self, pulse_window: int) -> None:
+    def monitor(self, pulse_window: int, browser_pid: int | None = None) -> None:
         self.pulse_window = pulse_window
-        self.owned_foreground = foreground() == pulse_window
+        self.browser_pid = browser_pid
+        self.owned_foreground = in_overlay(foreground(), pulse_window, browser_pid)
         self.foreground_hook = _hook(_SYSTEM_FOREGROUND, _SYSTEM_FOREGROUND, None, self.callback, 0, 0, 0)
         if not self.foreground_hook:
             self.invalid = True
@@ -102,12 +156,12 @@ class FocusReturn:
         if event == _OBJECT_DESTROY and self.target and hwnd == self.target.hwnd and obj == 0 and child == 0:
             self.invalid = True
         if event == _SYSTEM_FOREGROUND and self.pulse_window:
-            if hwnd == self.pulse_window:
+            if in_overlay(hwnd, self.pulse_window, self.browser_pid):
                 self.owned_foreground = True
             elif self.owned_foreground:
                 self.lost_foreground = True
 
-    def restore(self, pulse_window: int) -> bool | None:
+    def restoration_window(self, pulse_window: int) -> int | None:
         if self.attempted or not pulse_window or foreground() != pulse_window:
             return None
         # Deliver queued native event callbacks before trusting the saved handle.
@@ -118,14 +172,18 @@ class FocusReturn:
         self.attempted = True
         target = self.target
         if not target or self.invalid or window_identity(target.hwnd) != target:
-            return False
+            return 0
         hwnd = target.hwnd
         popup = _popup(hwnd)
         if not _enabled(hwnd) or not _visible(hwnd) or _minimized(hwnd) or (popup != hwnd and _visible(popup)):
-            return False
+            return 0
         if foreground() != pulse_window:
             return None
-        return bool(_activate(hwnd))
+        return hwnd
+
+    def restore(self, pulse_window: int) -> bool | None:
+        hwnd = self.restoration_window(pulse_window)
+        return None if hwnd is None else bool(hwnd and _activate(hwnd))
 
     def close(self) -> None:
         if self.hook:
@@ -134,6 +192,36 @@ class FocusReturn:
         if self.foreground_hook:
             _unhook(self.foreground_hook)
             self.foreground_hook = None
+
+
+class ForegroundWatch:
+    """Observe the previous foreground even when the WebView child handles mouse activation."""
+
+    def __init__(self, hwnd: int, browser_pid: int, capture, release) -> None:
+        self.hwnd = hwnd
+        self.browser_pid = browser_pid
+        self.previous = self._identity(foreground())
+        self.capture = capture
+        self.release = release
+        self.callback = WinEventProc(self._observe)
+        self.hook = _hook(_SYSTEM_FOREGROUND, _SYSTEM_FOREGROUND, None, self.callback, 0, 0, 0)
+
+    def _identity(self, hwnd) -> WindowIdentity | None:
+        return window_identity(self.hwnd if in_overlay(hwnd, self.hwnd, self.browser_pid) else hwnd)
+
+    def _observe(self, _handle, _event, hwnd, _object, _child, _thread, _time) -> None:
+        previous = self.previous
+        self.previous = self._identity(hwnd)
+        if self.previous and self.previous.hwnd == self.hwnd:
+            if previous and previous.hwnd != self.hwnd and window_identity(previous.hwnd) == previous:
+                self.capture(previous.hwnd)
+        elif previous and previous.hwnd == self.hwnd:
+            self.release()
+
+    def close(self) -> None:
+        if self.hook:
+            _unhook(self.hook)
+            self.hook = None
 
 
 class CapsuleEvents:

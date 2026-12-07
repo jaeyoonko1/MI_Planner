@@ -254,6 +254,28 @@ def load_app(code_root: str, site: str):
     return app
 
 
+def start_pulse(root: Path, python: Path, site: Path | None, port: int, memo: bool,
+                db_path: Path | None, vault_path: Path | None) -> int:
+    renderer = root / "vendor/pulse"
+    runtime = renderer / "runtime"
+    if not (renderer / "PulseWindow.exe").is_file() or not (runtime / "msedgewebview2.exe").is_file():
+        raise SetupError("Pulse 오프라인 렌더러가 없습니다. 배포 ZIP을 모두 풀어 주세요.")
+    plain(runtime)
+    if sys.getwindowsversion().build < 22000:
+        # Fixed Version on Windows 10 uses AppContainer to run the renderer.
+        run_quiet(["icacls.exe", str(runtime), "/grant", "*S-1-15-2-1:(OI)(CI)(RX)", "*S-1-15-2-2:(OI)(CI)(RX)"],
+                  15, "이 배포 폴더의 Pulse 렌더러 읽기 권한을 설정할 수 없습니다.")
+    args = ["--port", str(port)] + (["--memo"] if memo else [])
+    if db_path is not None:
+        args.extend(("--db", str(db_path.resolve())))
+    if vault_path is not None:
+        args.extend(("--vault", str(vault_path.resolve())))
+    subprocess.Popen(command(python.with_name("pythonw.exe"), ROOT, "--run-pulse", str(root), str(site or ""), *args),
+                     cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     creationflags=subprocess.CREATE_NO_WINDOW)
+    return 0
+
+
 def serve(code_root: str, site: str, token: str, port: str) -> int:
     with socket.socket() as listener:
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
@@ -429,19 +451,39 @@ def main() -> int:
         return 0
     if first == "--serve":
         return serve(*rest)
+    if first == "--run-pulse":
+        code_root, site, *args = rest
+        sys.path.insert(0, code_root)
+        if site:
+            sys.path.insert(1, site)
+        from app.pulse import main as pulse_main
+
+        sys.argv[1:] = args
+        return pulse_main()
     parser = argparse.ArgumentParser()
     parser.add_argument("--repair", action="store_true")
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--bundled", action="store_true")
+    parser.add_argument("--pulse", action="store_true")
+    parser.add_argument("--memo", action="store_true")
+    parser.add_argument("--db", type=Path)
+    parser.add_argument("--vault", type=Path)
     parser.add_argument("--port", type=int, default=PORT)
     options = parser.parse_args()
+    if not options.pulse and (options.memo or options.db is not None or options.vault is not None):
+        parser.error("--memo, --db, --vault에는 --pulse가 필요합니다.")
     if not 1024 <= options.port <= 65535:
         parser.error("포트는 1024~65535 범위여야 합니다.")
     sys.path.insert(0, str(ROOT))
     try:
         if options.bundled and not (Path(sys.executable).parent / "python313._pth").is_file():
             raise SetupError("번들 Python 경로가 올바르지 않습니다.")
+        if options.pulse:
+            if (ROOT / ".git").exists():
+                raise SetupError("Git 체크아웃은 준비한 렌더러와 pythonw -m app.pulse로 시작해 주세요.")
+            python, site = prepare_environment(ROOT, ROOT)
+            return start_pulse(ROOT, python, site, options.port, options.memo, options.db, options.vault)
         return launch(ROOT, options)
     except SetupError as exc:
         log(ROOT, str(exc))

@@ -92,6 +92,10 @@ export async function flushInspectorMemo() {
   return memo ? memo.ctl.flush() : true;
 }
 
+export function inspectorMemoIsBusy() {
+  return memo?.ctl.isBusy() ?? false;
+}
+
 function begin(nextId, context) {
   const p = ensurePanel();
   if (openId === null && !structure) returnFocus = document.activeElement;
