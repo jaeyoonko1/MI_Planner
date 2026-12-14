@@ -41,7 +41,7 @@ def display_names(conn: sqlite3.Connection) -> dict[str, str]:
 
 
 def check_name(vault: Vault, name: str, *, exclude: str | None = None, names: dict[str, str] | None = None,
-               skip_display: str | None = None, enforce_unique: bool = True) -> str:
+               skip_display: str | None = None, enforce_unique: bool = True, duplicate_status: int = 400) -> str:
     """The cleaned tree name, or a VaultError saying why it cannot be used (empty, forbidden character, taken)."""
     clean = name.strip()
     if not clean:
@@ -66,7 +66,7 @@ def check_name(vault: Vault, name: str, *, exclude: str | None = None, names: di
         if tree != skip_display:
             taken[_key(shown)] = shown
     if _key(clean) in taken:
-        raise VaultError(f"이미 ‘{taken[_key(clean)]}’ 트리가 있어요.")
+        raise VaultError(f"이미 ‘{taken[_key(clean)]}’ 트리가 있어요.", duplicate_status)
     return clean
 
 

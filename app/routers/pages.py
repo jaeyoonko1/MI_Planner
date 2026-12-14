@@ -30,6 +30,16 @@ class PageUpdate(BaseModel):
     title: Optional[str] = None
     parent: Optional[str] = None
     order: Optional[int] = None
+    expected_page_uid: str | None = Field(default=None, min_length=1)
+    expected_title: str | None = None
+
+    @model_validator(mode="after")
+    def check_rename(self) -> PageUpdate:
+        if self.expected_page_uid is not None or self.expected_title is not None:
+            if (not self.expected_page_uid or self.expected_title is None or self.title is None
+                    or self.parent is not None or self.order is not None):
+                raise ValueError("이름 변경에는 대상 문서와 이전 제목을 함께 보내 주세요.")
+        return self
 
 
 class PageIconUpdate(BaseModel, extra="forbid"):
@@ -206,17 +216,19 @@ def update_page(request: Request, path: str, body: PageUpdate) -> dict:
     top = top_trees.is_top(path)
     if top_trees.is_system(path) and (body.title is not None or body.parent not in (None, "")):
         raise VaultError("시스템 트리는 폴더 이름과 위치를 바꿀 수 없어요. 이름 변경은 사이드바 표시 이름만 바뀌어요.")
-    if (top and body.title is not None) or (not top and body.parent == "" and body.title is None):
-        conn = db.connect(request.app.state.db_path)
-        try:
-            title = top_trees.check_name(vault, body.title if body.title is not None else path.rsplit("/", 1)[-1],
-                                         exclude=path, names=top_trees.display_names(conn))
-        finally:
-            conn.close()
-        if body.title is None:
-            title = None  # moved to the top level under its own name; the check above only guards the name
     with vault.content_lock():
-        page = vault.update(path, title=title, parent=body.parent, order=body.order)
+        if (top and body.title is not None) or (not top and body.parent == "" and body.title is None):
+            conn = db.connect(request.app.state.db_path)
+            try:
+                title = top_trees.check_name(vault, body.title if body.title is not None else path.rsplit("/", 1)[-1],
+                                             exclude=path, names=top_trees.display_names(conn),
+                                             duplicate_status=409 if body.expected_page_uid else 400)
+            finally:
+                conn.close()
+            if body.title is None:
+                title = None  # moved to the top level under its own name; the check above only guards the name
+        page = vault.update(path, title=title, parent=body.parent, order=body.order,
+                            expected_page_uid=body.expected_page_uid, expected_title=body.expected_title)
         if page["path"] != path:  # issue links follow the folder (their page identity is task_id anyway)
             def follow(c):
                 placement.repoint(c, path, page["path"])

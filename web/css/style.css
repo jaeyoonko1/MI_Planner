@@ -44,3 +44,24 @@ input:focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px; }
 /* home */
 .home { max-width: 560px; }
 .home p { color: var(--muted); margin: 0 0 14px; }
+
+.page-title > button, .page-title > input {
+  max-width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+}
+.page-title > button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: start;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: top;
+  cursor: text;
+}
+.page-title > button:focus-visible { outline-offset: -2px; }
+.page-title > input { width: 100%; }

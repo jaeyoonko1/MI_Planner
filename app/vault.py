@@ -462,12 +462,30 @@ class Vault:
             self._write_meta(page, meta)
 
     def update(self, rel: str, *, title: str | None = None, parent: str | None = None,
-               order: int | None = None) -> dict[str, Any]:
+               order: int | None = None, expected_page_uid: str | None = None,
+               expected_title: str | None = None) -> dict[str, Any]:
         with self.content_lock():
             page = self._dir(rel)
             if page == self.root:
                 raise VaultError("루트는 바꿀 수 없습니다.")
             meta = self._read_meta(page)
+            if expected_page_uid is not None:
+                if meta.get("page_uid") != expected_page_uid or meta.get("title") != expected_title:
+                    raise VaultError("페이지가 바뀌었어요. 다시 열어 확인해 주세요.", 409)
+                if meta.get("type") == "journal":
+                    raise VaultError("일지 페이지는 이름을 바꿀 수 없어요.")
+                if title is None or "\\" in title:
+                    raise VaultError("제목을 사용할 수 없습니다.")
+                requested = title.strip().casefold()
+                folder = _safe_name(title).casefold()
+                for sibling in page.parent.iterdir():
+                    if sibling.name == page.name:
+                        continue
+                    if sibling.name.casefold() == folder or (
+                        (sibling / META).is_file()
+                        and self._read_meta(sibling).get("title", sibling.name).casefold() == requested
+                    ):
+                        raise VaultError("같은 이름의 페이지가 있어요.", 409)
             target_parent = page.parent
             if parent is not None:
                 target_parent = self._dir(parent)

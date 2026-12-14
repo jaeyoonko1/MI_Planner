@@ -82,7 +82,8 @@ let hideSystem = false;
 try { hideSystem = localStorage.getItem(HIDE_SYSTEM_KEY) === "1"; } catch { /* storage unavailable: show everything */ }
 
 function paintTree({ revealActive = false } = {}) {
-  renderTree(treeEl, treeData, { hideSystem, activePath: currentPath(settledHash), revealActive, rootTitles, blocked, onAdd: showAddForm, onCreateRoot: createRoot, onMove: movePage, onRename: renamePage, onRenameDisplay: renameDisplay, onTrash: trashPage });
+  const shown = treeData;
+  renderTree(treeEl, shown, { hideSystem, activePath: currentPath(settledHash), revealActive, rootTitles, blocked, onAdd: showAddForm, onCreateRoot: createRoot, onMove: movePage, onRename: (path, title) => renamePage(path, title, findNode(shown, path)), onRenameDisplay: renameDisplay, onTrash: trashPage });
 }
 
 async function createRoot(title) {
@@ -132,10 +133,29 @@ async function movePage(from, parent, where) {
 }
 
 // Sidebar context menu (V-010): rename keeps the page's place; trash moves the folder to vault/.trash and offers undo.
-async function renamePage(path, title) {
+let renamePending = false;
+let movingPage = false;
+
+async function renamePage(path, title, expected) {
+  if (renamePending || !expected) return;
+  renamePending = true;
+  let attempt = transitionAttempt;
+  const view = viewEl;
+  let locked = false;
+  const hash = location.hash;
+  const active = currentPath(settledHash);
+  const affected = active === path || active?.startsWith(path + "/");
+  const current = () => view === viewEl && attempt === transitionAttempt && hash === location.hash && hash === settledHash;
   try {
+    if (!expected.page_uid) {
+      // An old tree row has no stable identity. Bind the current occupant, then require a fresh selection.
+      await api.page(path);
+      await refreshTree();
+      throw new Error("페이지를 확인했어요. 목록에서 다시 선택해 이름을 바꿔 주세요.");
+    }
     if (!path.includes("/")) { // a top-level tree: show what the new folder name leaves dangling, then ask (V-025)
       const impact = await api.renameImpact(path, title);
+      if (!current()) return;
       if (impact.links || impact.retargeted || impact.rules) {
         const lines = [el("p", "", `‘${impact.title}’ → ‘${impact.new_title}’`)];
         if (impact.links) lines.push(el("p", "", `[[링크]] ${impact.links}개가 끊겨요.`));
@@ -148,32 +168,64 @@ async function renamePage(path, title) {
         }
         if (impact.rules) lines.push(el("p", "", `페이지 위치 규칙 ${impact.rules}개가 옛 이름을 가리켜요. 규칙은 자동으로 바뀌지 않아요.`));
         const go = await confirmSheet({ title: "이름을 바꾸면 끊기는 것이 있어요", content: lines, confirmLabel: "이름 바꾸기", danger: true });
-        if (!go) { await refreshTree(); return; }
+        if (!go) return;
       }
     }
-    const page = await api.movePage(path, { title });
+    if (!current() || document.querySelector("dialog[open]")) return;
+    attempt = ++transitionAttempt;
+    locked = true;
+    movingPage = true;
+    document.body.inert = true;
+    if (affected && (hasUnsaved() || !await flushInspectorMemo() || !await flushNote() || noteIsBusy() || !await hub.flushDays())) {
+      throw new Error("편집 내용을 먼저 저장한 뒤 이름을 바꿔 주세요.");
+    }
+    if (!current()) return;
+    const page = await api.movePage(path, { title, expected_page_uid: expected.page_uid, expected_title: expected.title });
     recentViews.move(path, page.path);
     pulse.move(path, page.path);
-    const active = currentPath();
-    await refreshTree();
-    if (active && (active === path || active.startsWith(path + "/"))) location.hash = toHash(page.path + active.slice(path.length));
-    flash(true, "이름을 바꿨어요");
+    if (affected) {
+      const query = hash.indexOf("?");
+      settledHash = toHash(page.path + active.slice(path.length)) + (query < 0 ? "" : hash.slice(query));
+      replaceHash(settledHash);
+    }
+    try {
+      await refreshTree();
+      flash(true, "이름을 바꿨어요");
+    } finally {
+      if (affected) {
+        await mountRoute(settledHash, renderRoute);
+      }
+    }
   } catch (e) {
     flash(false, e.message);
-    await refreshTree();
+    paintTree();
+  } finally {
+    if (locked) document.body.inert = false;
+    movingPage = false;
+    renamePending = false;
   }
 }
 
 // A system tree keeps its folder; only the sidebar name changes (settings.root_titles).
 async function renameDisplay(path, title) {
+  if (renamePending) return;
+  renamePending = true;
   try {
     const settings = await api.putSetting("root_titles", JSON.stringify({ ...rootTitles, [path]: title }));
     rootTitles = JSON.parse(settings.root_titles || "{}");
     paintTree();
+    const active = currentPath(settledHash);
+    if (active === path) {
+      const button = viewEl.querySelector(".page-title button");
+      if (button) button.textContent = title;
+    }
+    if (active === path || active?.startsWith(path + "/")) setCrumb(pageCrumbs(active));
     flash(true, "표시 이름을 바꿨어요");
   } catch (e) {
     flash(false, e.message);
     paintTree();
+  } finally {
+    renamePending = false;
   }
 }
 
@@ -279,6 +331,7 @@ function replaceHash(hash) {
 }
 
 async function transition(targetHash, render, prepare, canNavigate = () => true) {
+  if (movingPage) { replaceHash(settledHash); return; }
   const attempt = ++transitionAttempt;
   const observedHash = location.hash;
   const isCurrent = () => attempt === transitionAttempt && observedHash === location.hash && canNavigate();
@@ -325,6 +378,10 @@ async function transition(targetHash, render, prepare, canNavigate = () => true)
     if (!await prepare(isCurrent) || !isCurrent()) return;
     if (targetHash !== location.hash) history.pushState(history.state, "", targetHash);
   }
+  return mountRoute(targetHash, render);
+}
+
+function mountRoute(targetHash, render) {
   primaryScroll?.stop();
   primaryScroll = null;
   closeNote();
@@ -600,14 +657,67 @@ function showHome() {
   viewEl.replaceChildren(box);
 }
 
+function pageTitle(page) {
+  const { path, meta } = page;
+  const system = SYSTEM_ROOTS.includes(path);
+  const heading = el("h2", "page-title");
+  if (meta.type === "journal") {
+    heading.textContent = meta.title;
+    return heading;
+  }
+  const button = el("button", "", (system && rootTitles[path]) || meta.title);
+  button.type = "button";
+  button.title = system ? "표시 이름 바꾸기" : "제목 바꾸기";
+  heading.append(button);
+  button.onclick = () => {
+    if (renamePending) return;
+    const original = button.textContent;
+    const input = el("input");
+    input.setAttribute("aria-label", button.title);
+    input.value = original;
+    heading.replaceChildren(input);
+    input.select();
+    let done = false;
+    let composing = false;
+    const finish = async (save, focus) => {
+      if (done) return;
+      done = true;
+      const value = input.value.trim();
+      heading.replaceChildren(button);
+      if (focus) button.focus();
+      if (!save || !value || original === value || !heading.isConnected || currentPath() !== path) return;
+      button.disabled = true;
+      try {
+        if (system) await renameDisplay(path, value);
+        else await renamePage(path, value, meta);
+      } finally {
+        button.disabled = false;
+      }
+    };
+    input.addEventListener("compositionstart", () => { composing = true; });
+    input.addEventListener("compositionend", () => { composing = false; });
+    input.onkeydown = event => {
+      if (composing || event.isComposing || event.keyCode === 229) return;
+      if (event.key !== "Escape" && event.key !== "Enter") return;
+      event.preventDefault();
+      event.stopPropagation();
+      finish(event.key === "Enter", true);
+    };
+    input.onblur = () => finish(!composing && document.hasFocus(), false);
+  };
+  return heading;
+}
+
 function showPage(page, visit, source) {
   const typeLabel = TYPES.find((t) => t.value === page.meta.type)?.label ?? page.meta.type;
   const body = el("div", "content", page.content || "(내용 없음)");
   const meta = el("div", "meta", `${typeLabel} · ${page.path}`);
-  viewEl.replaceChildren(el("h2", "page-title", page.meta.title), meta, body);
+  const heading = pageTitle(page);
+  viewEl.replaceChildren(heading, meta, body);
   if (page.meta.type === "note") {
     body.className = "note-host";
     renderNote(body, page);
+    heading.removeAttribute("tabindex");
     mountReviewFollowups(meta, page, { flush: flushNote, openTask: (task) => openInspector(task.id, { expectedUid: task.issue_uid }) });
     revealPageQuote(body, page, source);
     visit({ kind: "note", path: page.path, page_uid: page.meta.page_uid, created: page.meta.created || "" });
