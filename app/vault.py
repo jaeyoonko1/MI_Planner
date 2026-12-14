@@ -149,7 +149,7 @@ class Vault:
             for child in self._children(source):
                 self._check_journal_destination(dest / child.name, self._read_meta(child).get("type", "note"), child)
 
-    def _renew_journal_year(self, source: Path, destination: Path) -> None:
+    def _renew_journal_year(self, source: Path, destination: Path, rollback: ExitStack | None = None) -> None:
         relative = destination.relative_to(self.root)
         parts = journal_parts(relative)
         if len(parts) != 2 or parts[0] != JOURNAL_ROOT:
@@ -158,6 +158,8 @@ class Vault:
             if is_month_path(journal_parts(relative / child.name)):
                 meta = self._read_meta(child)
                 if meta.get("type") == "journal":
+                    if rollback is not None:
+                        rollback.callback(self._restore_content, child / META, (child / META).read_bytes())
                     self._write_meta(child, {**meta, "journal_generation": uuid.uuid4().hex})
 
     # ---- operations ----------------------------------------------------
@@ -191,6 +193,17 @@ class Vault:
         except VaultError:
             return False
         return True
+
+    def page_path(self, rel: str) -> str:
+        """Return the canonical vault-relative path of an existing page."""
+        if not rel.strip("/\\ "):
+            raise VaultError("연결할 페이지 경로가 필요해요.")
+        try:
+            path = self._dir(rel).resolve(strict=True).relative_to(self.root.resolve()).as_posix()
+        except (OSError, ValueError) as exc:
+            raise VaultError("페이지를 찾을 수 없습니다.", 404) from exc
+        self._dir(path)
+        return path
 
     def create(self, parent: str, title: str, page_type: str = "note",
                folder_name: str | None = None, extra_meta: dict[str, Any] | None = None,
@@ -463,7 +476,7 @@ class Vault:
 
     def update(self, rel: str, *, title: str | None = None, parent: str | None = None,
                order: int | None = None, expected_page_uid: str | None = None,
-               expected_title: str | None = None) -> dict[str, Any]:
+               expected_title: str | None = None, rollback: ExitStack | None = None) -> dict[str, Any]:
         with self.content_lock():
             page = self._dir(rel)
             if page == self.root:
@@ -497,6 +510,8 @@ class Vault:
                 meta["title"] = title.strip()
             if order is not None:
                 meta["order"] = order
+            if rollback is not None:
+                rollback.callback(self._restore_content, page / META, (page / META).read_bytes())
             dest = page
             if target_parent == page.parent and name != page.name and name.casefold() == page.name.casefold():
                 # Only the case differs: on a case-insensitive disk the new name "exists" (it is this page), so the page goes
@@ -505,19 +520,26 @@ class Vault:
                 self._check_journal_destination(dest, meta.get("type", "note"), page)
                 temp = self._unique_dir(page.parent, f".rename-{uuid.uuid4().hex[:8]}")
                 shutil.move(str(page), str(temp))
+                if rollback is not None:
+                    rollback.callback(temp.rename, page)
                 shutil.move(str(temp), str(dest))
+                if rollback is not None:
+                    rollback.callback(dest.rename, temp)
             elif target_parent != page.parent or name != page.name:
                 dest = self._unique_dir(target_parent, name)
                 self._check_journal_destination(dest, meta.get("type", "note"), page)
                 # Renew descendants before their canonical paths become visible again.
-                self._renew_journal_year(page, dest)
+                self._renew_journal_year(page, dest, rollback)
                 shutil.move(str(page), str(dest))
+                if rollback is not None:
+                    rollback.callback(dest.rename, page)
             if dest != page and meta.get("type") == "journal" and is_month_path(journal_parts(dest.relative_to(self.root))):
                 meta["journal_generation"] = uuid.uuid4().hex
             self._write_meta(dest, meta)
             return self.read(self._rel(dest))
 
-    def delete(self, rel: str, *, expected_meta: dict[str, Any] | None = None) -> str:
+    def delete(self, rel: str, *, expected_meta: dict[str, Any] | None = None,
+               rollback: ExitStack | None = None) -> str:
         with self.content_lock():
             page = self._dir(rel)
             if page == self.root:
@@ -526,7 +548,10 @@ class Vault:
                 meta = self._read_meta(page)
                 if any(meta.get(key) != value for key, value in expected_meta.items()):
                     raise VaultError("원래 페이지와 일치하지 않습니다.", 409)
-            return self._rel(self._move_to_trash(page))
+            trashed = self._move_to_trash(page)
+            if rollback is not None:
+                rollback.callback(trashed.rename, page)
+            return self._rel(trashed)
 
     def _trashed(self, trashed: str) -> Path:
         src = (self.root / trashed).resolve()

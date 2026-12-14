@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from journal_api import put_day
 
+from app import db
 from app.main import create_app
 
 
@@ -402,3 +404,216 @@ def test_waiting_task_request_is_refused_when_the_tree_was_deleted_first(client:
     assert ok.status_code == 200 and _db_paths(client)["tasks"][0][1] == "남는 트리"
     # and clearing a page_path never needs the page
     assert client.patch(f"/api/todos/{task['id']}", json={"page_path": None}).status_code == 200
+
+
+def test_delete_can_retry_after_placement_error(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app import placement
+
+    make(client, "Default")
+    tree = make(client, "Research")
+    child = make(client, "Child", parent=tree, body="Original body")
+
+    def fail(*args):
+        raise RuntimeError("delete interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(placement, "unlink", fail)
+        with pytest.raises(RuntimeError, match="delete interrupted"):
+            client.delete("/api/pages", params={"path": tree})
+
+    assert client.get("/api/pages", params={"path": child}).json()["content"] == "Original body"
+    assert client.delete("/api/pages", params={"path": tree}).status_code == 200
+
+
+@pytest.mark.parametrize("new_name", ["Renamed", "RESEARCH"])
+def test_rename_can_retry_after_placement_error(client: TestClient, monkeypatch: pytest.MonkeyPatch, new_name: str) -> None:
+    from app import placement
+
+    tree = make(client, "Research")
+    child = make(client, "Child", parent=tree, body="Original body")
+
+    def fail(*args):
+        raise RuntimeError("rename interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(placement, "repoint", fail)
+        with pytest.raises(RuntimeError, match="rename interrupted"):
+            client.patch("/api/pages", params={"path": tree}, json={"title": new_name})
+
+    assert roots(client) == [tree]
+    assert client.get("/api/pages", params={"path": tree}).json()["meta"]["title"] == "Research"
+    assert client.get("/api/pages", params={"path": child}).json()["content"] == "Original body"
+    retried = client.patch("/api/pages", params={"path": tree}, json={"title": new_name})
+    assert retried.status_code == 200 and retried.json()["path"] == new_name
+
+
+@pytest.mark.parametrize("alias", ["/연구 개발/", "연구 개발\\", "연구 개발//"])
+def test_delete_checks_tree_blockers_for_path_aliases(client: TestClient, alias: str) -> None:
+    make(client, "일지")
+    tree = make(client, "연구 개발")
+    leaf = make(client, "하위", parent=tree)
+    task = client.post("/api/todos", json={"title": "연결 이슈", "page_path": leaf})
+    assert task.status_code == 201
+    assert client.delete("/api/pages", params={"path": alias}).status_code == 409
+    assert client.get("/api/pages", params={"path": leaf}).status_code == 200
+
+
+def test_system_tree_cannot_be_mutated_using_a_path_alias(client: TestClient) -> None:
+    make(client, "일지")
+    make(client, "다른 트리")
+    assert client.patch("/api/pages", params={"path": "/일지/"}, json={"title": "다른 일지"}).status_code == 400
+    assert client.delete("/api/pages", params={"path": "/일지/"}).status_code == 400
+
+
+def test_legacy_page_path_alias_is_reported_as_a_tree_blocker(client: TestClient) -> None:
+    make(client, "일지")
+    tree = make(client, "연구 개발")
+    leaf = make(client, "하위", parent=tree)
+    task = client.post("/api/todos", json={"title": "연결 이슈", "page_path": leaf}).json()
+    with closing(db.connect(client.app.state.db_path)) as conn, conn:
+        conn.execute("UPDATE tasks SET page_path = ? WHERE id = ?", ("/" + leaf.replace("/", "\\") + "/", task["id"]))
+    blockers = client.get("/api/pages/tree-blockers").json()["blocked"]
+    assert blockers[tree]["count"] == 1
+    assert client.delete("/api/pages", params={"path": tree}).status_code == 409
+
+@pytest.mark.parametrize("alias", ["/", "\\", "/\\/"])
+def test_root_alias_rejected_without_task_changes(client, alias):
+    task = client.post("/api/todos", json={"title": "Original"}).json()
+    before = _db_paths(client)
+    assert client.post("/api/todos", json={"title": "New", "page_path": alias}).status_code == 400
+    assert client.patch(f"/api/todos/{task['id']}", json={"page_path": alias}).status_code == 400
+    assert _db_paths(client) == before
+    with closing(db.connect(client.app.state.db_path)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM issue_page_links").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("operation", ["move", "rename", "delete"])
+def test_linked_subtree_sql_failure_and_retry(client, operation):
+    import sqlite3
+
+    root = make(client, "Source")
+    make(client, "Destination")
+    folder = make(client, "Folder", parent=root)
+    leaf = make(client, "Note", parent=folder, body="Original [[Link]]")
+    task = client.post("/api/todos", json={"title": "Issue", "page_path": "/" + leaf + "/"}).json()
+    assert task["page_path"] == leaf
+    vault = client.app.state.vault
+    vault.set_meta(folder, icon_color="green")
+    meta = client.get("/api/pages", params={"path": folder}).json()["meta"]
+    tree = client.get("/api/pages/tree").json()
+    def mutate():
+        if operation == "delete":
+            return client.delete("/api/pages", params={"path": folder})
+        update = {"parent": "Destination"} if operation == "move" else {
+            "title": "Renamed", "expected_page_uid": meta["page_uid"], "expected_title": "Folder",
+        }
+        return client.patch("/api/pages", params={"path": folder}, json=update)
+
+    with closing(db.connect(client.app.state.db_path)) as conn:
+        conn.execute("CREATE TRIGGER fail_path BEFORE UPDATE OF page_path ON tasks BEGIN "
+                     "SELECT RAISE(ABORT, 'synthetic DB failure'); END")
+        with pytest.raises(sqlite3.IntegrityError, match="synthetic DB failure"):
+            mutate()
+        assert client.get("/api/pages/tree").json() == tree
+        assert vault.read(folder)["meta"] == meta
+        assert vault.read(leaf)["content"] == "Original [[Link]]"
+        assert conn.execute("SELECT page_path FROM issue_page_links").fetchone()[0] == leaf
+        assert _db_paths(client)["tasks"] == [(task["id"], leaf)]
+        conn.execute("DROP TRIGGER fail_path")
+    retried = mutate()
+    assert retried.status_code == 200, retried.text
+    new_leaf = None if operation == "delete" else retried.json()["path"] + "/Note"
+    assert _db_paths(client)["tasks"] == [(task["id"], new_leaf)]
+    if new_leaf:
+        assert vault.read(new_leaf)["content"] == "Original [[Link]]"
+
+
+@pytest.mark.parametrize("operation", ["rename", "move", "delete"])
+def test_legacy_alias_subtree_transaction(client, operation):
+    import sqlite3
+
+    source = make(client, "Source")
+    folder = make(client, "Folder", parent=source)
+    leaf = make(client, "Leaf", parent=folder, body="Original")
+    adjacent = make(client, "Folder2", parent=source, body="Adjacent")
+    dest = make(client, "Destination")
+    owner = client.post("/api/todos", json={"title": "Owner", "page_path": leaf}).json()
+    sibling = client.post("/api/todos", json={"title": "Sibling", "page_path": adjacent}).json()
+    page_uid = owner["default_page_uid"]
+    shared = client.post("/api/todos", json={"title": "Shared", "page_links": [
+        {"path": leaf, "page_uid": page_uid},
+    ]}).json()
+    evaluation = _evaluation(client, folder)
+    ev_path = evaluation["page_path"]
+    raw = "/" + leaf.replace("/", "\\") + "/"
+    adjacent_raw = "/" + adjacent + "/"
+    database = client.app.state.db_path
+    with closing(db.connect(database)) as conn, conn:
+        for table in ("tasks", "issue_page_links"):
+            conn.execute(f"UPDATE {table} SET page_path=? WHERE page_path=?", (raw, leaf))
+            conn.execute(f"UPDATE {table} SET page_path=? WHERE page_path=?", (adjacent_raw, adjacent))
+        conn.execute("UPDATE evaluations SET page_path=? WHERE id=?", ("/" + ev_path + "/", evaluation["id"]))
+
+    def mutate():
+        if operation == "delete":
+            return client.delete("/api/pages", params={"path": folder})
+        change = {"title": "Moved"} if operation == "rename" else {"parent": dest}
+        return client.patch("/api/pages", params={"path": folder}, json=change)
+
+    def relation(task):
+        return client.get(f"/api/todos/{task['id']}/pages").json()["items"][0]
+
+    with closing(db.connect(database)) as conn:
+        conn.execute("CREATE TRIGGER abort_relink BEFORE UPDATE OF page_path ON evaluations "
+                     "WHEN NEW.page_path IS NULL OR NEW.page_path NOT LIKE 'Source/Folder/%' "
+                     "BEGIN SELECT RAISE(ABORT, 'abort relink'); END")
+        with pytest.raises(sqlite3.IntegrityError, match="abort relink"):
+            mutate()
+        assert _db_paths(client)["evaluations"] == [(evaluation["id"], "/" + ev_path + "/")]
+        assert dict(_db_paths(client)["tasks"])[owner["id"]] == raw
+        assert relation(owner)["page_path"] == relation(shared)["page_path"] == raw
+        assert client.get("/api/pages", params={"path": leaf}).json()["content"] == "Original"
+        conn.execute("DROP TRIGGER abort_relink")
+    response = mutate()
+    assert response.status_code == 200, response.text
+    deleted = operation == "delete"
+    target = None if deleted else response.json()["path"]
+    new_leaf = None if deleted else target + "/Leaf"
+    assert dict(_db_paths(client)["tasks"])[owner["id"]] == new_leaf
+    assert dict(_db_paths(client)["evaluations"])[evaluation["id"]] == (
+        None if deleted else target + ev_path[len(folder):])
+    for task, default in ((owner, 1), (shared, 0)):
+        link = relation(task)
+        assert (link["page_uid"], link["is_default"], link["available"]) == (page_uid, default, not deleted)
+        if not deleted:
+            assert link["page_path"] == new_leaf
+    assert dict(_db_paths(client)["tasks"])[sibling["id"]] == adjacent_raw
+    assert relation(sibling)["page_path"] == adjacent_raw and relation(sibling)["available"]
+    assert client.get("/api/pages", params={"path": adjacent}).json()["content"] == "Adjacent"
+    if deleted:
+        assert client.post("/api/pages/restore", json={"original": folder, "trashed": response.json()["trashed"]}).is_success
+        assert relation(owner)["available"] and relation(shared)["available"]
+    else:
+        tree = target.partition("/")[0]
+        expected_count = 3 if tree == source else 2
+        assert client.get("/api/pages/tree-blockers").json()["blocked"][tree]["count"] == expected_count
+        assert client.delete("/api/pages", params={"path": tree}).status_code == 409
+
+
+def test_issue_relocation_repoints_shared_legacy_alias(client):
+    source = make(client, "Source")
+    dest = make(client, "Destination")
+    leaf = make(client, "Leaf", parent=source)
+    owner = client.post("/api/todos", json={"title": "Owner", "page_path": leaf}).json()
+    uid = owner["default_page_uid"]
+    shared = client.post("/api/todos", json={"title": "Shared", "page_links": [
+        {"path": leaf, "page_uid": uid},
+    ]}).json()
+    with closing(db.connect(client.app.state.db_path)) as conn, conn:
+        conn.execute("UPDATE tasks SET page_path=? WHERE id=?", ("/" + leaf + "/", owner["id"]))
+        conn.execute("UPDATE issue_page_links SET page_path=? WHERE page_uid=?", (leaf.replace("/", "\\"), uid))
+    moved = client.post(f"/api/todos/{owner['id']}/page/relocate", json={"override": {"kind": "folder", "path": dest}})
+    assert moved.status_code == 200, moved.text
+    for task in (owner, shared):
+        link = client.get(f"/api/todos/{task['id']}/pages").json()["items"][0]
+        assert link["available"] and link["page_uid"] == uid and link["page_path"] == dest + "/Leaf"

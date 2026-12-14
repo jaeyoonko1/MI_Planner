@@ -11,7 +11,7 @@ from pydantic import BaseModel, StrictInt
 from app import db, issue_pages, journal, journal_links, memo, search
 from app.repositories import structure_free, tasks as repo
 from app.routers.confluence_publish import record_linked_saved
-from app.vault import VaultError, content_revision
+from app.vault import Vault, VaultError, content_revision
 
 router = APIRouter(prefix="/api/todos")
 
@@ -142,10 +142,15 @@ def list_todos(
     return result
 
 
-def _require_page(vault, page_path: str | None) -> None:
-    """An explicit page_path must name a page that exists right now (checked under the vault lock, V-025)."""
-    if page_path and not vault.exists(page_path):
-        raise VaultError("그 경로의 페이지가 없어요. 이미 지워졌거나 옮겨졌을 수 있어요.", 409)
+def _normalize_page_path(vault: Vault, data: dict) -> None:
+    path = data.get("page_path")
+    if path:
+        if not path.strip("/\\ "):
+            raise VaultError("연결할 페이지 경로가 필요해요.")
+        try:
+            data["page_path"] = vault.page_path(path)
+        except VaultError as exc:
+            raise VaultError("그 경로의 페이지가 없어요. 이미 지워졌거나 옮겨졌을 수 있어요.", 409) from exc
 
 
 @router.post("", status_code=201)
@@ -155,7 +160,7 @@ def create_todo(request: Request, body: TodoIn, conn=Depends(get_conn)) -> dict:
     vault = request.app.state.vault
     # an explicit page_path is a write of the same data the tree deletion checks: take the page lock for it (V-025)
     with vault.content_lock(), ExitStack() as rollback:
-        _require_page(vault, data.get("page_path"))
+        _normalize_page_path(vault, data)
         pages = issue_pages.validate(vault, [p.model_dump() for p in body.page_links])
         if place is None:
             with conn:
@@ -226,7 +231,7 @@ def patch_todo(request: Request, task_id: int, body: TodoPatch, conn=Depends(get
     data = body.model_dump(exclude_unset=True, exclude={"note_revision"})
     vault = request.app.state.vault
     with vault.content_lock(), ExitStack() as rollback:
-        _require_page(vault, data.get("page_path"))  # under the lock: a tree deleted while this waited is not recorded as a page
+        _normalize_page_path(vault, data)  # under the lock: a tree deleted while this waited is not recorded as a page
         before = repo.get(conn, task_id)
         repo.validate_update(conn, task_id, data)  # a doomed request must not touch the page body
         if "note" in data:

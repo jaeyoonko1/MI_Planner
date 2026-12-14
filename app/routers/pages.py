@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import ExitStack, closing, nullcontext
 from typing import Annotated, Literal, Optional
 
 from fastapi import APIRouter, Request
@@ -188,11 +189,13 @@ def create_page(request: Request, body: PageCreate) -> dict:
 @router.get("/tree-blockers")
 def tree_blockers(request: Request) -> dict:
     """Top-level trees that cannot be deleted because issue / evaluation pages live in them (V-025)."""
-    conn = db.connect(request.app.state.db_path)
-    try:
-        return {"blocked": top_trees.blocked_trees(_vault(request), conn)}
-    finally:
-        conn.close()
+    vault = _vault(request)
+    with vault.content_lock():
+        conn = db.connect(request.app.state.db_path)
+        try:
+            return {"blocked": top_trees.blocked_trees(vault, conn)}
+        finally:
+            conn.close()
 
 
 @router.get("/rename-impact")
@@ -212,11 +215,12 @@ def rename_impact(request: Request, path: str, title: str) -> dict:
 @router.patch("")
 def update_page(request: Request, path: str, body: PageUpdate) -> dict:
     vault = _vault(request)
-    title = body.title
-    top = top_trees.is_top(path)
-    if top_trees.is_system(path) and (body.title is not None or body.parent not in (None, "")):
-        raise VaultError("시스템 트리는 폴더 이름과 위치를 바꿀 수 없어요. 이름 변경은 사이드바 표시 이름만 바뀌어요.")
-    with vault.content_lock():
+    with vault.content_lock(), ExitStack() as rollback:
+        path = vault.page_path(path)
+        title = body.title
+        top = top_trees.is_top(path)
+        if top_trees.is_system(path) and (body.title is not None or body.parent not in (None, "")):
+            raise VaultError("시스템 트리는 폴더 이름과 위치를 바꿀 수 없어요. 이름 변경은 사이드바 표시 이름만 바뀌어요.")
         if (top and body.title is not None) or (not top and body.parent == "" and body.title is None):
             conn = db.connect(request.app.state.db_path)
             try:
@@ -227,22 +231,28 @@ def update_page(request: Request, path: str, body: PageUpdate) -> dict:
                 conn.close()
             if body.title is None:
                 title = None  # moved to the top level under its own name; the check above only guards the name
-        page = vault.update(path, title=title, parent=body.parent, order=body.order,
-                            expected_page_uid=body.expected_page_uid, expected_title=body.expected_title)
-        if page["path"] != path:  # issue links follow the folder (their page identity is task_id anyway)
-            def follow(c):
-                placement.repoint(c, path, page["path"])
-                top_trees.repoint_folds(c, path, page["path"])
-            _relink(request, follow)
+        changes_path = title is not None or body.parent is not None
+        with closing(db.connect(request.app.state.db_path)) if changes_path else nullcontext() as conn:
+            if conn is not None:
+                placement.prepare_page_paths(conn, vault, path)
+            page = vault.update(path, title=title, parent=body.parent, order=body.order,
+                                expected_page_uid=body.expected_page_uid, expected_title=body.expected_title,
+                                rollback=rollback)
+            if conn is not None and page["path"] != path:
+                placement.repoint(conn, path, page["path"])
+                top_trees.repoint_folds(conn, path, page["path"])
+                conn.commit()
+        rollback.pop_all()
     return page
 
 
 @router.delete("")
 def delete_page(request: Request, path: str) -> dict:
     vault = _vault(request)
-    if top_trees.is_system(path):
-        raise VaultError("시스템 트리는 지울 수 없어요. 일지 자동 생성과 할일 자동 배치가 이 폴더를 써요.")
-    with vault.content_lock():
+    with vault.content_lock(), ExitStack() as rollback:
+        path = vault.page_path(path)
+        if top_trees.is_system(path):
+            raise VaultError("시스템 트리는 지울 수 없어요. 일지 자동 생성과 할일 자동 배치가 이 폴더를 써요.")
         # The checks and the move to the trash run under the same lock that everything writing an issue / evaluation page_path
         # takes (page creation, moves, the task API), so nothing can attach a page to the tree between the check and the move.
         if top_trees.is_top(path):
@@ -250,13 +260,17 @@ def delete_page(request: Request, path: str) -> dict:
                 raise VaultError("최상위 트리는 최소 1개 남아야 해요.")
             conn = db.connect(request.app.state.db_path)
             try:
-                blockers = top_trees.blocking_pages(conn, path)
+                blockers = top_trees.blocking_pages(vault, conn).get(path, [])
             finally:
                 conn.close()
             if blockers:  # a tree that still holds issue / evaluation pages is not deleted (API too, not only the UI)
                 raise VaultError(top_trees.delete_block_message(blockers), 409)
-        trashed = vault.delete(path)
-        _relink(request, lambda c: placement.unlink(c, path))
+        with closing(db.connect(request.app.state.db_path)) as conn:
+            placement.prepare_page_paths(conn, vault, path)
+            trashed = vault.delete(path, rollback=rollback)
+            placement.unlink(conn, path)
+            conn.commit()
+        rollback.pop_all()
     return {"trashed": trashed}
 
 

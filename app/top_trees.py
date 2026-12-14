@@ -144,16 +144,27 @@ def rename_impact(vault: Vault, conn: sqlite3.Connection, path: str, new_title: 
 # could reconnect them later.
 
 
-def blocking_pages(conn: sqlite3.Connection, path: str) -> list[dict]:
-    """Issues and evaluations whose page lives under the tree `path`."""
-    items = []
+def blocking_pages(vault: Vault, conn: sqlite3.Connection) -> dict[str, list[dict]]:
+    """Group issue and evaluation references by their actual vault tree."""
+    by_tree: dict[str, list[dict]] = {}
+    tree_for_path: dict[str, str] = {}
     for table, label, kind in (("tasks", "title", "이슈"), ("evaluations", "name", "평가")):
         for row in conn.execute(
-            f"SELECT id, {label} AS title, page_path FROM {table} WHERE page_path = ? OR substr(page_path, 1, ?) = ? ORDER BY id",
-            (path, len(path) + 1, path + "/"),
+            f"SELECT id, {label} AS title, page_path FROM {table} WHERE page_path IS NOT NULL ORDER BY id"
         ):
-            items.append({"kind": kind, "id": row["id"], "title": row["title"], "path": row["page_path"]})
-    return items
+            path = row["page_path"]
+            if not path:
+                continue
+            if path not in tree_for_path:
+                try:
+                    actual = vault.page_path(path)
+                except VaultError:
+                    actual = path.replace("\\", "/").lstrip("/")
+                tree_for_path[path] = actual.partition("/")[0]
+            by_tree.setdefault(tree_for_path[path], []).append(
+                {"kind": kind, "id": row["id"], "title": row["title"], "path": path}
+            )
+    return by_tree
 
 
 def delete_block_message(items: list[dict]) -> str:
@@ -165,8 +176,9 @@ def delete_block_message(items: list[dict]) -> str:
 def blocked_trees(vault: Vault, conn: sqlite3.Connection) -> dict[str, dict]:
     """{top-level tree: {count, items (first 5), message}} for every tree that cannot be trashed for that reason."""
     out = {}
+    by_tree = blocking_pages(vault, conn)
     for node in vault.tree():
-        items = blocking_pages(conn, node["path"])
+        items = by_tree.get(node["path"])
         if items:
             out[node["path"]] = {"count": len(items), "items": items[:5], "message": delete_block_message(items)}
     return out

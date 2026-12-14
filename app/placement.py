@@ -378,6 +378,7 @@ def _relocate(conn: sqlite3.Connection, vault: Vault, task_id: int, override: di
         old = existing_page(vault, task)
         if not old:
             raise TaskError("이 이슈에는 아직 페이지가 없어요.", 409)
+        old = vault.page_path(old)
         p = plan(conn, vault, task, override)
         parent = old.rpartition("/")[0]
         if parent == p["folder"]:
@@ -388,6 +389,7 @@ def _relocate(conn: sqlite3.Connection, vault: Vault, task_id: int, override: di
         snapshot = vault.read(old)["meta"]
         created = _ensure_folders(vault, p["folder"])
         siblings = [n["order"] for n in (vault.tree(vault._dir(p["folder"])) if vault.exists(p["folder"]) else [])]
+        prepare_page_paths(conn, vault, old)
         page = vault.update(old, parent=p["folder"], order=max(siblings, default=-1) + 1)
         moved = (page["path"], old, snapshot)
         repoint(conn, old, page["path"])
@@ -403,6 +405,28 @@ def _relocate(conn: sqlite3.Connection, vault: Vault, task_id: int, override: di
 
 
 # ---------- keeping links right when pages move / disappear through the page tree ----------
+
+def prepare_page_paths(conn: sqlite3.Connection, vault: Vault, old: str) -> None:
+    """Resolve legacy aliases while the subtree still exists, in the mutation transaction."""
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+    paths = conn.execute(
+        "SELECT page_path FROM tasks WHERE page_path IS NOT NULL "
+        "UNION SELECT page_path FROM evaluations WHERE page_path IS NOT NULL "
+        "UNION SELECT page_path FROM issue_page_links"
+    )
+    aliases = []
+    for (stored,) in paths:
+        try:
+            actual = vault.page_path(stored)
+        except VaultError:
+            continue  # Unavailable pages have no live filesystem identity.
+        if actual != stored and (actual == old or actual.startswith(old + "/")):
+            aliases.append((actual, stored))
+    if aliases:
+        for table in ("tasks", "evaluations", "issue_page_links"):
+            conn.executemany(f"UPDATE {table} SET page_path=? WHERE page_path=?", aliases)
+
 
 def repoint(conn: sqlite3.Connection, old: str, new: str) -> None:
     """Update cached page paths for issues and evaluations in the moved subtree. No commit."""
