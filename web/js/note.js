@@ -3,6 +3,7 @@
 // turn a `files/x.png` reference into a URL, so the same editor works for a page and for an issue memo.
 // Images: paste / drop -> upload -> <img data-file="files/…">; width auto | small | fixed px (memocore.js).
 // Folding: headings fold their section; the state is kept in settings (foldstore.js), never in the file.
+import { refreshTocs } from "./note-toc.js";
 import { api } from "./api.js";
 import { dateTimeAction, dateTimeText } from "./editor-datetime.js";
 import { getFolds, setFolds } from "./foldstore.js";
@@ -18,7 +19,7 @@ import { excerptFileUrl, journalSourceLink } from "./journal-excerpt-links.js";
 import { hub } from "./hub.js";
 import { toast } from "./toast.js";
 import { mountPptPanel } from "./ppt.js";
-import { LINK_HREF, htmlToMd, loadInto } from "./mdconv.js";
+import { LINK_HREF, tocHtml, htmlToMd, loadInto } from "./mdconv.js";
 import { mountFormatBar } from "./note-format.js";
 import { bindArrows } from "./note-arrows.js";
 import { bindAutoLink } from "./note-autolink.js";
@@ -284,6 +285,7 @@ export function mountEditor(cfg) {
   };
   let foldBtn = null;
   function applyFolds(restoreKey) {
+    refreshTocs(cfg.tocRoot?.() || ed);
     const list = kids();
     const plan = foldPlan(list.map(info), folded);
     list.forEach((c, i) => {
@@ -315,6 +317,18 @@ export function mountEditor(cfg) {
       foldBtn.textContent = all ? "모두 펼치기" : "모두 접기";
     }
   }
+  ed.addEventListener("note-toc-jump", event => {
+    const heading = event.target;
+    let level = Number(heading.tagName[1]) + 1;
+    for (let node = heading; node; node = node.previousElementSibling) {
+      if (!node.matches("h1,h2,h3") || Number(node.tagName[1]) >= level) continue;
+      level = Number(node.tagName[1]);
+      if (node.dataset.fold === "1") toggleFold(node, false);
+    }
+    ed.focus({ preventScroll: true });
+    getSelection().collapse(heading, 0);
+    heading.scrollIntoView({ block: "nearest" });
+  });
   const toggleFold = (h, to) => {
     const k = h.dataset.fk;
     if (!k) return;
@@ -469,6 +483,23 @@ export function mountEditor(cfg) {
     cleanups,
   });
   cleanups.push(registerNoteMenu(ed, { fmt, noteTables, schedule })); // V-010 right-click menu
+  const tocButton = el("button", "nb txt", "목차 삽입");
+  tocButton.type = "button";
+  tocButton.dataset.insertToc = "";
+  tocButton.addEventListener("mousedown", e => e.preventDefault());
+  tocButton.addEventListener("click", () => {
+    if (composing) return;
+    ed.focus();
+    const range = selectionRange();
+    if (!range) return;
+    range.collapse(true);
+    if (revealFolded(foldedOwners(range, true))) return;
+    const block = kids().find(node => node.contains(range.startContainer));
+    if (block && !block.matches("div:not([data-raw]),p")) range.setStartAfter(block);
+    range.collapse(true);
+    run("insertHTML", tocHtml());
+  });
+  bar.insertBefore(tocButton, fmt.shortcutSwitch);
   foldBtn = el("button", "nb txt fold-all", "모두 접기");
   foldBtn.type = "button";
   foldBtn.hidden = true;

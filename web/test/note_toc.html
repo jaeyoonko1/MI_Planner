@@ -1,0 +1,48 @@
+<!doctype html><meta charset="utf-8"><pre id="out">running</pre>
+<script type="module">
+import { mountEditor } from "/js/note.js";
+import { mountNoteColumns } from "/js/note-columns.js";
+try {
+  let saved;
+  const original = "앞뒤\r\n\r\n# 한글 & <기호>\r\n\r\n## 동명\r\n\r\n### 동명\r\n\r\n<!-- 그대로 -->\r\n";
+  const note = mountEditor({ content: original, save: async md => { saved = md; } });
+  document.body.append(note.el);
+  const ed = note.el.querySelector(".note-editor");
+  const check = (ok, label) => { if (!ok) throw Error(label); };
+  ed.focus();
+  getSelection().collapse(ed.firstChild.firstChild, 1);
+  note.toolbar.querySelector("[data-insert-toc]").click();
+  const links = () => [...ed.querySelectorAll("[data-note-toc] a")];
+  check(links().length === 3, "three links");
+  check(note.getMd().startsWith("앞\r\n\r\n<!-- mi-note-toc -->\r\n\r\n뒤"), "caret insertion: " + note.getMd());
+  document.execCommand("undo");
+  check(note.getMd() === original, "undo preserves exact original: " + note.getMd());
+  document.execCommand("redo");
+  await note.flush();
+  note.setMd(saved);
+  check(links().map(a => a.textContent).join("|") === "한글 & <기호>|동명|동명", "reopen");
+  note.toolbar.querySelector(".fold-all").click();
+  links()[2].click();
+  const target = ed.querySelector("h3");
+  check(!target.classList.contains("fold-hid") && target.contains(getSelection().anchorNode), "folded duplicate target");
+  target.textContent = "변경";
+  ed.dispatchEvent(new Event("input", {bubbles:true}));
+  check(links()[2].textContent === "변경", "rename");
+  note.destroy();
+  const columns = mountNoteColumns(mountEditor, {
+    content: "<!-- mi-note-toc -->\n\n# 왼쪽\n<!-- column -->\n## 오른쪽\n",
+    save: async () => {},
+  });
+  document.body.append(columns.el);
+  const editors = columns.el.querySelectorAll(".note-editor");
+  const across = editors[0].querySelectorAll("[data-note-toc] a");
+  check(across.length === 2, "all columns");
+  across[1].click();
+  check(editors[1].querySelector("h2").contains(getSelection().anchorNode), "jump across columns");
+  editors[1].querySelector("h2").remove();
+  editors[1].dispatchEvent(new Event("input", { bubbles: true }));
+  check(editors[0].querySelectorAll("[data-note-toc] a").length === 1, "removed heading");
+  columns.destroy();
+  out.textContent = "PASS";
+} catch (e) { out.textContent = "FAIL " + e.stack; }
+</script>

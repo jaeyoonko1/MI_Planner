@@ -315,7 +315,14 @@ export function refreshExcelTableViews(root) {
 }
 
 // Read-only blocks are displayed from parsed data and always serialized from data-src.
+const NOTE_TOC = "<!-- mi-note-toc -->";
+
+export function tocHtml(at = ` data-src="${escAttr(NOTE_TOC)}"`) {
+  return `<div${at} data-raw="1" data-note-toc contenteditable="false" role="navigation" aria-label="목차">목차</div>`;
+}
+
 function rawHtml(b, at, numberMarkdown) {
+  if (b.kind === "comment" && b.src === NOTE_TOC) return tocHtml(at);
   const lines = b.src.split(/\r\n?|\n/);
   let inner;
   let excelId = "";

@@ -5,6 +5,7 @@ import {
   MAX_COLUMNS, MAX_ROWS, addRowBelow, deleteColumn, insertColumn, joinColumns, layoutFor, layoutMeta, mergeTarget,
   resizePair, rowIndexOf, rowsOf, splitColumns, widthsAfterDelete, widthsAfterInsert,
 } from "./note-column-layout.js";
+import { refreshTocs } from "./note-toc.js";
 import { TABLE_KEY_HELP } from "./note-table.js";
 import { refreshExcelTableViews } from "./mdconv.js";
 import { toast } from "./toast.js";
@@ -609,6 +610,7 @@ export function mountNoteColumns(mountEditor, cfg) {
       shared: true,
       report: updateStatus,
       content: markdown,
+      tocRoot: () => stack,
       documentMarkdown: getMd,
       commitExcelDocument,
       excelDocumentHistory: { undo: () => restoreExcelDocument(true), redo: () => restoreExcelDocument(false) },
@@ -655,6 +657,7 @@ export function mountNoteColumns(mountEditor, cfg) {
     });
     stack.replaceChildren(...grids.map(({ el }) => el));
     refreshExcelTableViews(stack);
+    refreshTocs(stack);
     paint();
   }
 

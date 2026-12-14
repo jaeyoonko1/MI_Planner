@@ -16,6 +16,9 @@
 .note-editor li[data-m="*"]::before { content: "★"; color: var(--yellow); }
 .note-editor li[data-m="!"]::before { content: "!"; color: var(--red); font-weight: 800; }
 .note-editor [data-raw] { overflow: auto; margin: 6px 0; padding: 4px 8px; border-left: 2px solid var(--line-2); background: var(--panel-2); }
+.note-editor [data-note-toc] a { display: block; width: fit-content; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.note-editor [data-note-toc] a[data-level="2"] { margin-inline-start: 1em; }
+.note-editor [data-note-toc] a[data-level="3"] { margin-inline-start: 2em; }
 .note-editor [data-raw] pre, .note-editor [data-raw] blockquote { margin: 0; }
 .note-editor [data-raw] table { border-collapse: collapse; }
 .note-editor [data-raw] :is(th, td) { padding: 2px 8px; border: 1px solid var(--line); }
