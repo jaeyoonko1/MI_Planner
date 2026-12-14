@@ -17,6 +17,7 @@
 // journal marks [ ] [x] [*] [!] (li data-m); unknown blocks (code fence, table, quote, comment, rule, ####) are shown
 // read-only and written back verbatim.
 
+import { wikiEnd, wikiTokens } from "./wiki-syntax.js";
 import { IMG_ATTR_RE, imgCssWidth, imgSuffix, parseImgAttr } from "./memocore.js";
 import { listTree, segment } from "./mdblocks.js";
 import { inspectExcelTableBlock } from "./excel-table-block.js";
@@ -52,7 +53,6 @@ export function markdownUrl(href) {
 }
 
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-const WIKI_TOKEN = /\[\[[^\x00\[\]\\\r\n]+\]\]/g;
 const escAttr = (s) => esc(s).replace(/"/g, "&quot;").replace(/\r/g, "&#13;");
 
 function pointFontSize(value) {
@@ -68,8 +68,20 @@ export function inlineToHtml(text, fileUrl) {
     return `\u0000${hold.length - 1}\u0000`;
   };
   let s = text.replace(/\u0000/g, "");
-  s = s.replace(/\\([\\*`~<>[\]!#\-.+_)|])/g, (_, c, offset, line) => put(
-    c === "[" && line[offset + 2] === "[" ? '<span data-wiki-literal>[</span>' : esc(c)
+  // Hold a complete wiki token before Markdown interprets punctuation inside its title.
+  // Escapes and inline code beginning outside a link retain their normal precedence.
+  const openers = /\\\[{2,}|\\[^\r\n]|\x60[^\x60]+\x60|\[\[/g;
+  let protectedText = "", offset = 0, opener;
+  while ((opener = openers.exec(s))) {
+    if (opener[0] !== "[[") continue;
+    const { end, closed } = wikiEnd(s, opener.index);
+    if (!closed) continue;
+    protectedText += s.slice(offset, opener.index) + put(esc(s.slice(opener.index, end)));
+    openers.lastIndex = offset = end;
+  }
+  s = protectedText + s.slice(offset);
+  s = s.replace(/\\(\[{2,}|[\\*`~<>[\]!#\-.+_)|])/g, (_, c) => put(
+    c.startsWith("[[") ? '<span data-wiki-literal>' + c + "</span>" : esc(c)
   ));
   s = s.replace(new RegExp(`!\\[([^\\]]*)\\]\\((files\\/[^)\\s]+)\\)(${IMG_ATTR_RE})`, "g"), (_, alt, f, attr) => {
     const w = parseImgAttr(attr);
@@ -77,7 +89,6 @@ export function inlineToHtml(text, fileUrl) {
     return put(`<img src="${escAttr(fileUrl(f))}" data-file="${escAttr(f)}" alt="${escAttr(alt)}"${w ? ` data-w="${w}"` : ""}${css ? ` style="width:${css}"` : ""}>`);
   });
   s = s.replace(/`([^`]+)`/g, (_, c) => put(`<code>${esc(c)}</code>`));
-  s = s.replace(WIKI_TOKEN, (token) => put(esc(token)));
   s = s.replace(LINK_MD, (whole, label, url) => {
     const source = journalSourceLink.test(url);
     if (!source && !LINK_HREF.test(url)) return whole;
@@ -513,13 +524,21 @@ function escText(text, linkLabel) {
   // Link delimiters are parsed after escapes, so literal brackets can stay inside the label.
   if (linkLabel) return escPlain(text, true);
   let out = "", offset = 0;
-  for (const match of text.matchAll(WIKI_TOKEN)) {
-    const prefix = text.slice(offset, match.index);
+  for (const token of wikiTokens(text, true)) {
+    const prefix = text.slice(offset, token.start);
     const escapes = prefix.match(/\\+$/)?.[0].length || 0;
+    if (!token.closed) {
+      if (escapes % 2) {
+        out += escPlain(prefix.slice(0, -1)) + "\\[[";
+        offset = token.start + 2;
+      }
+      continue;
+    }
+    const literal = text.slice(token.start, token.end);
     out += escapes % 2
-      ? escPlain(prefix.slice(0, -1)) + "\\" + match[0]
-      : escPlain(prefix) + match[0];
-    offset = match.index + match[0].length;
+      ? escPlain(prefix.slice(0, -1)) + "\\" + literal
+      : escPlain(prefix) + literal;
+    offset = token.end;
   }
   return out + escPlain(text.slice(offset));
 }
@@ -557,8 +576,8 @@ function inl(node, linkLabel = false) {
     }
     if (n.nodeType !== 1) continue;
     const t = n.tagName.toLowerCase();
-    if (n.hasAttribute("data-wiki-literal") && n.textContent === "[") {
-      s += "\\[";
+    if (n.hasAttribute("data-wiki-literal") && /^\[+$/.test(n.textContent)) {
+      s += "\\" + n.textContent;
       continue;
     }
     if (t === "br") {

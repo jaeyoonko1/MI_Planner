@@ -14,6 +14,7 @@ from tempfile import TemporaryDirectory
 from urllib.parse import quote, unquote, urlsplit
 from uuid import uuid4
 
+from app.wiki_syntax import wiki_end
 from app.top_trees import SYSTEM_TREES
 from app.vault import IMAGE_EXTS, MAX_UPLOAD_BYTES, Vault, VaultError, content_revision
 
@@ -33,9 +34,10 @@ TOKEN = re.compile(
     r"(?s:.*?)(?:^ {0,3}(?P=fence)(?P=mark)*[ \t]*(?:\r?\n|\Z)|\Z)))"
     # Indented code can start at the beginning or after a blank line; it cannot interrupt a paragraph.
     r"|(?m:(?:\A|^[ \t]*\r?\n)" + INDENTED_LINES + r")"
-    r"|(?s:<!--.*?(?:-->|\Z))|\\[^\r\n]"
+    r"|(?s:<!--.*?(?:-->|\Z))|(?P<escaped_wiki>\\\[\[)|\\[^\r\n]"
     r"|(?P<ticks>\x60+)(?!\x60).*?(?<!\x60)(?P=ticks)(?!\x60)"
     r"|(?P<wiki>!?\[\[(?P<target>[^\[\]\r\n]+)\]\])"
+    r"|(?P<bracket_wiki>!?\[\[)"
     r"|(?P<image>!)?\[(?P<label>[^\[\]\r\n]*)\]\("
     r"(?P<url><[^>\r\n]+>|(?:\\[ ()]|[^\s()\\]|\([^\s()]*\))+)(?:[ \t]+(?:\"[^\"\r\n]*\"|'[^'\r\n]*'))?\)"
     r"|(?P<reference>!?\[[^\[\]\r\n]+\]\[[^\[\]\r\n]*\])"
@@ -132,6 +134,20 @@ def _rewrite(text: str, replace: Callable[[re.Match[str]], str]) -> str:
         if token is None:
             chunks.append(body[pos:])
             break
+        # Preserve unsupported bracket references as text instead of rewriting an inner title.
+        if token["escaped_wiki"] or token["bracket_wiki"]:
+            end, closed = wiki_end(body, token.end() - 2)
+            if closed:
+                chunks.append(body[pos:end])
+                pos = end
+                continue
+            if token["escaped_wiki"]:
+                end = token.end()
+                while end < len(body) and body[end] == "[":
+                    end += 1
+                chunks.append(body[pos:end])
+                pos = end
+                continue
         chunks.extend((body[pos:token.start()], replace(token)))
         pos = token.end()
         if token["fenced"] and (code := INDENTED.match(body, pos)):

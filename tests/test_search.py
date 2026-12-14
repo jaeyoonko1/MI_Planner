@@ -194,6 +194,24 @@ def test_backlinks_resolve_title_or_full_path_and_skip_literal_examples(tmp_path
         assert client.get("/api/search/backlinks", params={"path": "없는 곳"}).status_code == 404
 
 
+def test_bracketed_wiki_targets(tmp_path: Path) -> None:
+    with TestClient(create_app(tmp_path / "db", tmp_path / "vault")) as client:
+        source = _page(client, "source", "[[[기획] 연결확인]][[제목 [X]]][[[제목]]]\n"
+                       "[[[연결확인]] [[[%:]a%5D%5Db]] [[[%]목표]]\n"
+                       r"\[[[제외]]] \[[[[제외]] [[a\]b]] " + "`[[[제외]]]`")
+        for title in ("[기획] 연결확인", "제목 [X]", "[제목]", "a]]b", "[%]목표", "목표", "연결확인", "[제외]", "제외", "a]b"):
+            path = _page(client, title)
+            pages = client.get("/api/search/backlinks", params={"path": path}).json()["pages"]
+            assert [page["path"] for page in pages] == ([] if title in ("목표", "연결확인", "[제외]", "제외", "a]b") else [source])
+            params = {"path": path}
+            refs = client.get("/api/search/references", params=params).json()["pages"]
+            graph = client.get("/api/search/page-graph", params=params).json()["incoming"]
+            impact = client.get("/api/pages/rename-impact", params={**params, "title": "changed"}).json()
+            assert [row["path"] for row in refs] == [row["path"] for row in pages]
+            assert [row["path"] for row in graph] == [row["path"] for row in pages]
+            assert impact["links"] == len(pages)
+
+
 def test_large_page_graph_limits_results_and_incoming_body_reads(tmp_path: Path, monkeypatch) -> None:
     from app import search
     from app.vault import Vault

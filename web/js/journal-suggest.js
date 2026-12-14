@@ -6,7 +6,7 @@ import { parseLine } from "./lineeditor-core.js";
 import { escapePlain, replaceRendered } from "./lineeditor-format.js";
 import { wikiKey, wikiPages, wikiReference } from "./wikilinks.js";
 
-const INCOMPLETE = /(^|[^\\\[])\[\[([^\[\]\r\n]*)$/;
+import { wikiTrigger } from "./wiki-syntax.js";
 const TAIL = /→ 할일 #(\d+)\s*$/;
 const RECENT_DAYS = 14;
 const FRESH_MS = 30000;
@@ -30,13 +30,12 @@ function ensureData(onData) {
 
 /** The open `[[query` before the caret of a collapsed selection in the stored text, or null. */
 export function openTrigger(value, caret) {
+  caret = Math.min(caret, value.length);
   const lineStart = caret === 0 ? 0 : value.lastIndexOf("\n", caret - 1) + 1;
-  const match = INCOMPLETE.exec(value.slice(lineStart, caret));
-  if (!match) return null;
   const at = value.indexOf("\n", caret);
   const lineEnd = at < 0 ? value.length : at;
-  const closing = /^[^\[\]\r\n]*\]\]/.exec(value.slice(caret, lineEnd))?.[0].length || 0;
-  return { query: match[2], start: caret - match[2].length - 2, end: caret + closing, lineStart, lineEnd };
+  const trigger = wikiTrigger(value.slice(lineStart, lineEnd), caret - lineStart);
+  return trigger && { query: trigger.query, start: lineStart + trigger.start, end: lineStart + trigger.end, lineStart, lineEnd };
 }
 
 /** Pages and issues for a query, recently linked or changed ones first (V-023). */

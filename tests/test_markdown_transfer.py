@@ -42,6 +42,21 @@ def test_index_pages_import_without_body_collision_and_export_original_paths(tmp
     assert (destination / "nested" / "index.md").read_bytes() == nested
 
 
+def test_bracket_references_preserved_through_transfer(tmp_path: Path, capsys) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "목표.md").write_text("target", encoding="utf8")
+    literal = r"[[[목표]]] \[[[목표]]] [[[%]목표]]"
+    raw = (literal + " [[목표]]\r\n").encode()
+    (source / "Note.md").write_bytes(raw)
+    assert _call(tmp_path, capsys, "import", source, "--name", "Imported")[0] == 0
+    stored = Vault(tmp_path / "vault").read("Imported/Note.md")["content"]
+    assert stored == literal + " [[Imported/목표.md]]\r\n"
+    target = tmp_path / "exported"
+    assert _call(tmp_path, capsys, "export", "Imported", target)[0] == 0
+    assert (target / "Note.md").read_bytes() == raw
+
+
 def test_indented_code_is_literal_but_adjacent_links_convert(tmp_path: Path, capsys) -> None:
     source = tmp_path / "source"
     source.mkdir()

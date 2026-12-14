@@ -1,5 +1,4 @@
-const MATCH = /\[\[([^\[\]\r\n]+)\]\]/g;
-const INCOMPLETE = /(^|[^\\\[])\[\[([^\[\]\r\n]*)$/;
+import { decodeWiki, encodeWiki, wikiTokens, wikiTrigger } from "./wiki-syntax.js";
 const HIGHLIGHT = "mi-wiki-link";
 const EXCLUDED = "code, [data-raw], [data-wiki-literal], [contenteditable=false]";
 const key = value => value.trim().normalize("NFC").toLowerCase();
@@ -35,13 +34,13 @@ function resolve(value) {
 }
 
 function reference(page) {
-  return resolve(page.title) === page && !/[\\\[\]\r\n]/.test(page.title) ? page.title : page.path;
+  return resolve(page.title) === page && !/[\\\r\n]/.test(page.title) ? page.title : page.path;
 }
 
 function suggestions(query) {
   const q = key(query);
   return pages
-    .filter(page => !page.auto && !/[\[\]\r\n]/.test(reference(page)))
+    .filter(page => !page.auto && !/[\r\n]/.test(reference(page)))
     .filter(page => key(page.title).includes(q) || key(page.path).includes(q))
     .sort((a, b) => Number(key(b.title).startsWith(q)) - Number(key(a.title).startsWith(q))
       || a.title.localeCompare(b.title, "ko") || a.path.localeCompare(b.path, "ko"))
@@ -50,11 +49,12 @@ function suggestions(query) {
 
 function linkSpans(node) {
   if (node?.nodeType !== Node.TEXT_NODE || node.parentElement?.closest(EXCLUDED)) return [];
-  return [...node.data.matchAll(MATCH)].flatMap(match => {
-    if (node.data.slice(0, match.index).match(/\\+$/)?.[0].length % 2) return [];
-    const page = resolve(match[1]);
-    return page ? [{ start: match.index, end: match.index + match[0].length, page }] : [];
-  });
+  const spans = [];
+  for (const { start, end, raw, closed } of wikiTokens(node.data)) {
+    const page = closed && resolve(decodeWiki(raw));
+    if (page) spans.push({ start, end, page });
+  }
+  return spans;
 }
 
 function textRange(node, start, end) {
@@ -65,23 +65,23 @@ function textRange(node, start, end) {
 }
 
 // ---- shared with the journal line editor (V-023): same catalog, same [[title]] / [[folder/page]] reference rule ----
-export const wikiReference = reference;
+export const wikiReference = page => encodeWiki(reference(page));
 export const wikiKey = key;
 /** Pages a `[[` suggestion may offer (generated pages, journal months and unusable titles are left out). */
 export function wikiPages() {
-  return pages.filter(page => !page.auto && page.type !== "journal" && page.path !== "일지" && !page.path.startsWith("일지/") && !/[\[\]\r\n]/.test(reference(page)));
+  return pages.filter(page => !page.auto && page.type !== "journal" && page.path !== "일지" && !page.path.startsWith("일지/") && !/[\r\n]/.test(reference(page)));
 }
 
 // Keep Markdown escaping and title spelling when formatting splits a link across DOM nodes.
 export function journalWikiCandidates(source, chars) {
   const links = [];
   let offset = 0;
-  for (const match of source.matchAll(MATCH)) {
-    if (source.slice(0, match.index).match(/\\+$/)?.[0].length % 2) continue;
-    while (offset < chars.length && chars[offset].a < match.index) offset++;
+  for (const token of wikiTokens(source)) {
+    if (!token.closed) continue;
+    while (offset < chars.length && chars[offset].a < token.start) offset++;
     const start = offset;
-    while (offset < chars.length && chars[offset].a < match.index + match[0].length) offset++;
-    links.push({ start, end: offset, title: match[1] });
+    while (offset < chars.length && chars[offset].a < token.end) offset++;
+    links.push({ start, end: offset, title: decodeWiki(token.raw) });
   }
   return links;
 }
@@ -188,14 +188,13 @@ export function bindWikiEditor(editor, host) {
   }
 
   function choose(index) {
-    const { node, start, offset } = context || {};
+    const { node, start, end } = context || {};
     const page = items[index];
     if (!page || !editor.contains(node)) return;
-    const closing = /^[^\[\]\r\n]*\]\]/.exec(node.data.slice(offset))?.[0].length || 0;
     getSelection().removeAllRanges();
-    getSelection().addRange(textRange(node, start, offset + closing));
+    getSelection().addRange(textRange(node, start, end));
     hide();
-    document.execCommand("insertText", false, "[[" + reference(page) + "]]");
+    document.execCommand("insertText", false, "[[" + wikiReference(page) + "]]");
   }
 
   function markActive(scroll = false) {
@@ -213,13 +212,13 @@ export function bindWikiEditor(editor, host) {
       || node.parentElement?.closest(EXCLUDED)) return hide();
     const offset = selection.anchorOffset;
     const prefix = node.data.slice(0, offset);
-    const match = INCOMPLETE.exec(prefix);
+    const match = wikiTrigger(node.data, offset);
     if (!match || (dismissed?.node === node && dismissed.prefix === prefix)) return hide();
-    const fresh = { node, offset, start: offset - match[2].length - 2, prefix };
+    const fresh = { node, ...match, prefix };
     if (context?.node === node && context.prefix === prefix && !popup.hidden) return;
     active = 0;
     context = fresh;
-    items = suggestions(match[2]);
+    items = suggestions(match.query);
     if (!items.length) return hide();
 
     popup.replaceChildren(...items.map((page, i) => {

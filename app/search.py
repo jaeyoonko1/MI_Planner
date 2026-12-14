@@ -13,13 +13,14 @@ from pathlib import Path
 from threading import Lock
 from typing import Callable, Iterator
 
+from app.wiki_syntax import decode_wiki, wiki_end
 from app import excel_table_search, issue_pages, journal, search_attachments
 from app.inline_format import strip_inline
 from app.repositories import tasks
 from app.search_file_version import change_token
 from app.vault import Vault, VaultError, content_revision
 
-_TOKEN = re.compile(r"<!--|\\.|(?P<ticks>\x60+)(?!\x60).*?(?<!\x60)(?P=ticks)(?!\x60)|\[\[([^\[\]\r\n]+)\]\]")
+_TOKEN = re.compile(r"<!--|\\\[\[|\\.|(?P<ticks>\x60+)(?!\x60).*?(?<!\x60)(?P=ticks)(?!\x60)|\[\[")
 _FENCE = re.compile(r"^ {0,3}(\x60{3,}|~{3,})(.*)$")
 _NOTE_RAW_LINE = re.compile(r"^(?: {0,3}>|#{4,}(?:[ \t]|$))")
 _NOTE_BLOCK_START = re.compile(r"^(?:#{1,3}[ \t]+|[ \t]*(?:[-*+]|\d+[.)])(?:[ \t]|$))")
@@ -369,7 +370,7 @@ def _note_table_end(lines: list[str], index: int) -> int:
     return end
 
 
-def _wiki_occurrences(text: str, *, note: bool = False) -> Iterator[tuple[int, str, re.Match[str]]]:
+def _wiki_occurrences(text: str, *, note: bool = False) -> Iterator[tuple[int, str, int, str]]:
     fence: str | None = None
     comment = False
     raw_end = -1
@@ -408,13 +409,26 @@ def _wiki_occurrences(text: str, *, note: bool = False) -> Iterator[tuple[int, s
             offset = match.end()
             if match[0] == "<!--":
                 comment = True
-            elif match[2] and match[2].strip():
-                yield index, line, match
+            elif match[0] == r"\[[":
+                end, closed = wiki_end(line, match.start() + 1)
+                if closed:
+                    offset = end
+                else:
+                    while offset < len(line) and line[offset] == "[":
+                        offset += 1
+            elif match[0] == "[[":
+                end, closed = wiki_end(line, match.start())
+                if closed:
+                    raw = line[offset:end - 2]
+                    target = decode_wiki(raw)
+                    if target.strip():
+                        yield index, line, match.start(), target
+                    offset = end
 
 
 def _wiki_targets(text: str) -> Iterator[str]:
-    for _, _, match in _wiki_occurrences(text):
-        yield _key(match[2])
+    for _, _, _, token in _wiki_occurrences(text):
+        yield _key(token)
 
 
 def _wiki_resolver(pages: list[dict]) -> Callable[[str], str | None]:
@@ -464,8 +478,8 @@ def page_graph(vault: Vault, path: str, page_uid: str | None) -> dict:
     """Read a single neighborhood using the same active wiki links as page references."""
     def links(page: dict, text: str) -> Iterator[str]:
         if page["type"] == "note":
-            for _, _, match in _wiki_occurrences(text, note=True):
-                yield _key(match[2])
+            for _, _, _, token in _wiki_occurrences(text, note=True):
+                yield _key(token)
         elif page["type"] == "journal":
             for _, body in _journal_source_days(text, page["path"]):
                 yield from _wiki_targets(body)
@@ -516,13 +530,13 @@ def _reference_lines(
 ) -> Iterator[dict]:
     seen: set[int] = set()
     counts: Counter[str] | None = None
-    for index, line, match in _wiki_occurrences(text, note=note):
-        if index in seen or resolve(_key(match[2])) != target:
+    for index, line, position, token in _wiki_occurrences(text, note=note):
+        if index in seen or resolve(_key(token)) != target:
             continue
         seen.add(index)
         if counts is None:
             counts = Counter(text.splitlines())
-        start, end = max(0, match.start() - 48), min(len(line), match.start() + 152)
+        start, end = max(0, position - 48), min(len(line), position + 152)
         snippet = ("…" if start else "") + line[start:end].strip() + ("…" if end < len(line) else "")
         yield {
             "line": index,
