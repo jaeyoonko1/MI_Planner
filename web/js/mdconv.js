@@ -23,6 +23,7 @@ import { inspectExcelTableBlock } from "./excel-table-block.js";
 import { calculateExcelTable } from './excel-formula.js';
 import { excelNumberDisplayCell } from './excel-number-presentation.js';
 import { excelNumberDisplayOptions } from './excel-number-context.js';
+import { excelBorderEdges, excelDiagonalStroke, excelPatternedBorder } from "./paste-excel.js";
 import { STEP } from "./lineeditor-core.js";
 import { noteSizeInPoints } from "./note-format-core.js";
 import { cellText, parseNoteTable } from "./note-table-model.js";
@@ -170,10 +171,21 @@ function excelFillStyles(fill) {
   };
 }
 
+function excelUnderlineStyles(value) {
+  switch (value?.toLowerCase()) {
+    case "double": return { "text-decoration-style": "double" };
+    case "single-accounting":
+      return { "text-decoration-style": "solid", "text-underline-offset": "0.2em", "text-decoration-skip-ink": "none" };
+    case "double-accounting":
+      return { "text-decoration-style": "double", "text-underline-offset": "0.2em", "text-decoration-skip-ink": "none" };
+    default: return {};
+  }
+}
+
 function excelCellText(displayText, richText) {
   if (richText) {
     return richText.map((line) => line.map((run) => {
-      const decoration = run.styles["text-underline-style"] === "double" ? { "text-decoration-style": "double" } : {};
+      const decoration = excelUnderlineStyles(run.styles["text-underline-style"]);
       let text = `<span${excelStyle({ ...run.styles, ...decoration })}>${esc(run.text)}</span>`;
       if (run.script === 'sup' || run.script === 'sub') text = `<${run.script}>${text}</${run.script}>`;
       if (run.href) text = `<a href="${escAttr(run.href)}" data-md="1" title="${LINK_TITLE}">${text}</a>`;
@@ -197,10 +209,69 @@ function orientExcelText(html, rotation, layout) {
   return orientation ? `<span class="note-excel-oriented"${excelStyle(orientation)}>${html}</span>` : html;
 }
 
+function excelDiagonalBorders(down, up) {
+  const paths = [];
+  const doubleLines = [];
+  for (const [value, path, corner] of [
+    [down, "M0 0L100 100", "top right"],
+    [up, "M0 100L100 0", "bottom right"],
+  ]) {
+    const stroke = excelDiagonalStroke(value);
+    if (!stroke) continue;
+    if (stroke.doubleWidth) {
+      // A corner gradient stays perpendicular to the diagonal as the cell resizes.
+      const edge = stroke.doubleWidth / 2;
+      const gap = stroke.doubleWidth / 6;
+      const ink = stroke.stroke;
+      const bands = [
+        `transparent calc(50% - ${edge}px)`,
+        `${ink} calc(50% - ${edge}px) calc(50% - ${gap}px)`,
+        `transparent calc(50% - ${gap}px) calc(50% + ${gap}px)`,
+        `${ink} calc(50% + ${gap}px) calc(50% + ${edge}px)`,
+        `transparent calc(50% + ${edge}px)`,
+      ].join(", ");
+      const style = excelStyle({ "background-image": `linear-gradient(to ${corner}, ${bands})` });
+      doubleLines.push(`<span class="note-excel-double-diagonal" aria-hidden="true"${style}></span>`);
+      continue;
+    }
+    paths.push(`<path d="${path}" vector-effect="non-scaling-stroke"${excelStyle(stroke)}></path>`);
+  }
+  const svg = paths.length
+    ? `<svg class="note-excel-diagonals" aria-hidden="true" focusable="false" viewBox="0 0 100 100" preserveAspectRatio="none">${paths.join("")}</svg>`
+    : "";
+  return svg + doubleLines.join("");
+}
+
+function excelPatternedEdges(styles) {
+  const overlays = [];
+  for (const name of excelBorderEdges) {
+    const pattern = excelPatternedBorder(styles[name]);
+    if (!pattern) continue;
+    const { width, pixels, ink, segments, slanted } = pattern;
+    const side = name.slice("border-".length);
+    const horizontal = side === "top" || side === "bottom";
+    const angle = (horizontal ? 90 : 180) + (slanted ? 30 : 0);
+    let distance = 0;
+    const stops = segments.map((length, index) => {
+      const start = distance * pixels;
+      distance += length;
+      return `${index % 2 ? "transparent" : ink} ${start}px ${distance * pixels}px`;
+    });
+    const overlay = excelStyle({
+      [horizontal ? "height" : "width"]: width,
+      "background-image": `repeating-linear-gradient(${angle}deg, ${stops.join(", ")})`,
+    });
+    styles[name] = `${width} solid transparent`;
+    overlays.push(`<span class="note-excel-patterned-edge" data-side="${side}" aria-hidden="true"${overlay}></span>`);
+  }
+  return overlays.join("");
+}
+
 function blocksExcelOverflow(cell) {
   if (!cell) return false;
   return !!(cell.displayText || cell.value || cell.fillPattern || cell.styles?.["background-color"]
     || (cell.rowSpan ?? 1) > 1 || (cell.colSpan ?? 1) > 1
+    || excelDiagonalStroke(cell.styles?.["mso-diagonal-down"]) || excelDiagonalStroke(cell.styles?.["mso-diagonal-up"])
     || Object.entries(cell.styles ?? {}).some(([name, value]) =>
       /^border(?:-|$)/.test(name) && !/\b(?:none|hidden)\b/i.test(value)));
 }
@@ -243,30 +314,45 @@ function excelGridHtml(table, displayOptions) {
       const { displayText, richText } = cell;
       const runs = richText?.map((line) => line.map((run) => run.text).join("")).join("\n") === displayText
         ? richText : null;
-      const { "mso-rotate": rotation, "layout-flow": layout, "mso-text-control": textControl, ...renderedStyles } = styles;
+      const {
+        "mso-rotate": rotation, "layout-flow": layout, "mso-text-control": textControl,
+        "mso-diagonal-down": diagonalDown, "mso-diagonal-up": diagonalUp, ...renderedStyles
+      } = styles;
       const cellStyles = { ...renderedStyles, ...alignment, ...excelFillStyles(cell.fillPattern) };
+      const whiteSpace = styles["white-space"]?.toLowerCase();
+      if (/(?:^ | {2}| $)/m.test(displayText)) {
+        // Imported display text has already had its source whitespace collapsed.
+        if (whiteSpace === "normal" || whiteSpace === "pre-line") cellStyles["white-space"] = "pre-wrap";
+        if (whiteSpace === "nowrap") cellStyles["white-space"] = "pre";
+      }
       if (runs) {
         // A decoration on the cell would also paint runs that explicitly clear it.
         delete cellStyles["text-decoration"];
         delete cellStyles["text-decoration-line"];
-      } else if (styles["text-underline-style"] === "double") {
-        cellStyles["text-decoration-style"] = "double";
+      } else {
+        Object.assign(cellStyles, excelUnderlineStyles(styles["text-underline-style"]));
       }
       let text = orientExcelText(excelCellText(displayText, runs), rotation, layout);
+      const wraps = /^(?:normal|pre-wrap|pre-line|break-spaces)$/i.test(styles["white-space"] ?? "");
       if (hasColumnWidths && textControl?.toLowerCase() === "shrinktofit" && displayText && !/[\r\n]/.test(displayText)
         && !Number(rotation) && !layout && !/^(?:vertical|tb)/i.test(styles["writing-mode"] ?? "")
-        && !/^(?:normal|pre-wrap|pre-line)$/i.test(styles["white-space"] ?? "")) {
+        && !wraps) {
         text = `<span class="note-excel-fit"><span>${text}</span></span>`;
       }
-      const horizontal = cellStyles["text-align"]?.toLowerCase() ?? "";
+      let horizontal = cellStyles["text-align"]?.toLowerCase() ?? "";
+      const rtl = cellStyles.direction?.toLowerCase() === "rtl";
+      if (horizontal === "start") horizontal = rtl ? "right" : "left";
+      else if (horizontal === "end") horizontal = rtl ? "left" : "right";
+      else if (rtl && (!horizontal || horizontal === "general")) horizontal = "right";
+      const centerAcross = horizontal === "center-across";
+      if (centerAcross) cellStyles["text-align"] = "center";
       const extendsLeft = horizontal === "center" || horizontal === "right";
       const rightLimit = horizontal === "right" ? 0
         : horizontal === "center" ? width - x - 1
-        : /^(?:general|left|start)?$/.test(horizontal) ? cell.overflowRight ?? 0 : 0;
-      if (hasColumnWidths && (extendsLeft || rightLimit) && rowSpan === 1 && colSpan === 1 && displayText.trim()
-        && cell.value?.type !== "number" && !/[\r\n]/.test(displayText) && !textControl && !Number(rotation) && !layout
-        && !/^(?:vertical|tb)/i.test(styles["writing-mode"] ?? "")
-        && !/^(?:normal|pre-wrap|pre-line)$/i.test(styles["white-space"] ?? "")) {
+        : /^(?:general|left)?$/.test(horizontal) ? cell.overflowRight ?? 0 : 0;
+      const canOverflow = (extendsLeft || rightLimit) && cell.value?.type !== "number" && !/[\r\n]/.test(displayText)
+        && !textControl && !Number(rotation) && !layout && !/^(?:vertical|tb)/i.test(styles["writing-mode"] ?? "") && !wraps;
+      if (hasColumnWidths && (centerAcross || canOverflow) && rowSpan === 1 && colSpan === 1 && displayText.trim()) {
         const spillInset = (direction, limit) => {
           const spillWidths = [];
           for (let step = 1; step <= limit; step++) {
@@ -276,16 +362,25 @@ function excelGridHtml(table, displayOptions) {
           }
           return spillWidths.length ? `calc(0px - ${spillWidths.join(" - ")})` : "0px";
         };
-        const left = spillInset(-1, extendsLeft ? x : 0);
-        const right = spillInset(1, Math.min(rightLimit, width - x - 1));
-        if (extendsLeft || right !== "0px") {
-          const clip = `inset(0 ${right} 0 ${left})`;
-          const align = extendsLeft ? horizontal : undefined;
-          const content = align ? `<span>${text}</span>` : text;
-          text = `<span class="note-excel-overflow"${align ? ` data-align="${align}"` : ""}${excelStyle({ "clip-path": clip })}>${content}</span>`;
+        if (centerAcross) {
+          const inset = spillInset(1, Math.min(cell.overflowRight ?? 0, width - x - 1));
+          if (inset !== "0px") {
+            text = `<span class="note-excel-overflow" data-center-across${excelStyle({ "margin-right": inset })}>${text}</span>`;
+          }
+        } else {
+          const left = spillInset(-1, extendsLeft ? x : 0);
+          const right = spillInset(1, Math.min(rightLimit, width - x - 1));
+          if (extendsLeft || right !== "0px") {
+            const clip = `inset(0 ${right} 0 ${left})`;
+            const align = extendsLeft ? horizontal : undefined;
+            const content = align ? `<span>${text}</span>` : text;
+            text = `<span class="note-excel-overflow"${align ? ` data-align="${align}"` : ""}${excelStyle({ "clip-path": clip })}>${content}</span>`;
+          }
         }
       }
-      return `<td ${location} rowspan="${rowSpan}" colspan="${colSpan}"${excelStyle({ ...dimensions, ...cellStyles })}>${text}${excelResizeHandle}</td>`;
+      const diagonals = excelDiagonalBorders(diagonalDown, diagonalUp);
+      const edges = excelPatternedEdges(cellStyles);
+      return `<td ${location} rowspan="${rowSpan}" colspan="${colSpan}"${excelStyle({ ...dimensions, ...cellStyles })}>${text}${diagonals}${edges}${excelResizeHandle}</td>`;
     }).join("");
     return `<tr${excelStyle({ height: excelLength(row.height) })}>${cells}</tr>`;
   }).join("");

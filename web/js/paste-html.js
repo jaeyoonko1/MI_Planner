@@ -14,8 +14,9 @@
 import { BASE_PX, COLORS, HLS, SIZES, markdownUrl } from "./mdconv.js";
 import { imgSuffix } from "./memocore.js";
 import { EXCEL_HTML_NS, unwrapClipboardHtml } from "./excel-clipboard.js";
+import { HTML_NAMED_REFERENCES, MAX_HTML_REFERENCE_LENGTH } from "./html-named-references.js";
 import { cellSource, parseClipboardTable } from "./note-table-model.js";
-import { excelCellMetadata, excelColumnLayout, excelNumberSeparators, excelRowHeights, excelTextStyles, sameExcelTextStyles, isExcelTextLink } from "./paste-excel.js";
+import { excelCellMetadata, excelColumnLayout, excelNumberSeparators, excelRowHeights, excelTextStyles, isExcelStyle, sameExcelTextStyles, visibilityIsCollapsed, isExcelTextLink } from "./paste-excel.js";
 
 // ---------------------------------------------------------------- limits --
 export const PASTE_LIMITS = { cells: 10000, rows: 1000, cols: 60 };
@@ -26,46 +27,61 @@ const VOID = new Set(["br", "col", "hr", "img", "meta", "link", "input", "wbr", 
 const RAW_TEXT = new Set(["style", "script"]);
 const CELL = new Set(["td", "th"]);
 const ROW_GROUP = new Set(["thead", "tbody", "tfoot"]);
+const TABLE_CONTAINERS = new Set(["table", "caption", "colgroup", "tr", ...ROW_GROUP, ...CELL]);
+const INLINE_CONTAINERS = new Set(["span", "font", "b", "strong", "i", "em", "cite", "u", "ins", "s", "strike", "del", "a", "mark", "sup", "sub"]);
 // opening tag -> tags it implicitly closes (only while they are open inside the same table / list)
 const CLOSES = {
   td: ["td", "th"], th: ["td", "th"],
-  tr: ["td", "th", "tr"],
-  thead: ["td", "th", "tr", "thead", "tbody", "tfoot"], tbody: ["td", "th", "tr", "thead", "tbody", "tfoot"],
-  tfoot: ["td", "th", "tr", "thead", "tbody", "tfoot"],
+  colgroup: ["colgroup"],
+  tr: ["td", "th", "tr", "colgroup"],
+  thead: ["td", "th", "tr", "thead", "tbody", "tfoot", "colgroup"],
+  tbody: ["td", "th", "tr", "thead", "tbody", "tfoot", "colgroup"],
+  tfoot: ["td", "th", "tr", "thead", "tbody", "tfoot", "colgroup"],
   li: ["li"], p: ["p"], option: ["option"],
 };
-const SCOPE = { td: "table", th: "table", tr: "table", thead: "table", tbody: "table", tfoot: "table", li: "ul|ol", p: "" };
+const SCOPE = { td: "table", th: "table", colgroup: "table", tr: "table", thead: "table", tbody: "table", tfoot: "table", li: "ul|ol", p: "" };
 
-const NAMED = {
-  nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", copy: "©", reg: "®", deg: "°",
-  plusmn: "±", times: "×", middot: "·", hellip: "…", ndash: "–", mdash: "—",
-  ensp: "\u2002", emsp: "\u2003", thinsp: "\u2009", lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”", bull: "•", micro: "µ",
-  le: "≤", ge: "≥", ne: "≠", rarr: "→", larr: "←", uarr: "↑", darr: "↓",
-  alpha: "α", beta: "β", mu: "μ", sigma: "σ", Delta: "Δ", delta: "δ", Omega: "Ω",
-};
+// HTML interprets numeric references in this range using the Windows-1252 substitutions.
+const LEGACY_NUMERIC = "€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ";
 
-export function decodeEntities(text) {
-  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, (whole, name) => {
-    if (name[0] === "#") {
-      const code = name[1].toLowerCase() === "x" ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10);
-      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+export function decodeEntities(text, inAttribute = false) {
+  return text.replace(/&(?:(#x[0-9a-f]+|#\d+);?|([a-z][a-z0-9]*;?))/gi, (whole, numeric, name, offset) => {
+    if (numeric) {
+      const code = numeric[1].toLowerCase() === "x" ? parseInt(numeric.slice(2), 16) : parseInt(numeric.slice(1), 10);
+      if (code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return "\uFFFD";
+      if (code >= 0x80 && code <= 0x9f) return LEGACY_NUMERIC[code - 0x80];
+      return String.fromCodePoint(code);
     }
-    return NAMED[name] ?? NAMED[name.toLowerCase()] ?? whole;
+    // HTML takes the longest matching name, including legacy names without a semicolon.
+    for (let length = Math.min(name.length, MAX_HTML_REFERENCE_LENGTH); length > 0; length--) {
+      const reference = name.slice(0, length);
+      if (!Object.hasOwn(HTML_NAMED_REFERENCES, reference)) continue;
+      const end = length + 1;
+      // In attributes a legacy name remains literal before an ASCII letter, digit, or '='.
+      if (inAttribute && !reference.endsWith(";") && /[a-z0-9=]/i.test(text.charAt(offset + end))) return whole;
+      return HTML_NAMED_REFERENCES[reference] + whole.slice(end);
+    }
+    return whole;
   });
 }
 
 function readAttributes(source) {
-  const attrs = {};
-  const re = /([^\s=/>"']+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
+  const attrs = Object.create(null);
+  // HTML separates attributes with ASCII whitespace. Unicode spaces can be part of a value or name.
+  const re = /([^\t\n\f\r =/>"']+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f\r >]+)))?/g;
   let match;
   while ((match = re.exec(source))) {
-    attrs[match[1].toLowerCase()] = decodeEntities(match[2] ?? match[3] ?? match[4] ?? "");
+    const name = match[1].toLowerCase();
+    // HTML keeps the first occurrence of each attribute, including empty values.
+    if (!Object.hasOwn(attrs, name)) attrs[name] = decodeEntities(match[2] ?? match[3] ?? match[4] ?? "", true);
   }
   return attrs;
 }
 
 /** Tolerant HTML parser. Returns `{ root, styles }` (`styles` = all <style> text, for class rules). */
 export function parseHtml(html) {
+  // Normalize source line endings before decoding text and attribute character references.
+  html = html.replace(/\r\n?/g, "\n");
   const root = { tag: "#root", attrs: {}, children: [], parent: null };
   let current = root;
   let styles = "";
@@ -94,7 +110,8 @@ export function parseHtml(html) {
     if (!match[2]) continue; // comment / conditional comment / doctype
     const name = match[2].toLowerCase();
     const attrs = readAttributes(match[3] || "");
-    const selfClosed = /\/\s*$/.test(match[3] || "");
+    // HTML table and formatting elements stay open even with a trailing slash. Office XML can self-close.
+    const selfClosed = !TABLE_CONTAINERS.has(name) && !INLINE_CONTAINERS.has(name) && /\/\s*$/.test(match[3] || "");
     if (RAW_TEXT.has(name)) {
       const close = new RegExp("</" + name + "\\s*>", "i");
       const rest = html.slice(last);
@@ -105,9 +122,10 @@ export function parseHtml(html) {
       tagRe.lastIndex = last;
       continue;
     }
+    // A new table section may close an open cell, its row, and its section.
     for (const closing of CLOSES[name] || []) {
       const open = inScope(closing, SCOPE[name]);
-      if (open) { current = open.parent; break; }
+      if (open) current = open.parent;
     }
     const node = { tag: name, attrs, children: [], parent: current };
     current.children.push(node);
@@ -125,53 +143,245 @@ export function* walk(node) {
 export const textOf = (node) => node.text ?? (node.children || []).map(textOf).join("");
 
 // ---------------------------------------------------------------- CSS --
+function stripCssComments(css, stylesheet) {
+  // Keep strings and escapes intact. Office's HTML wrapper markers only delimit stylesheets.
+  const nameChar = /[\w\u0080-\uffff-]/;
+  return css.replace(/("(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\\[\s\S])|(?:\/\*[\s\S]*?\*\/)+|(<!--|-->)/g,
+    (match, literal, wrapper, offset) => {
+      if (literal !== undefined) return literal;
+      if (wrapper !== undefined) return stylesheet ? "" : wrapper;
+      if (!stylesheet) return " ";
+      // Comments separate identifiers but do not break compound selectors such as td/**/.result.
+      return nameChar.test(css.charAt(offset - 1)) && nameChar.test(css.charAt(offset + match.length)) ? " " : "";
+    });
+}
+
+// Unicode spaces such as NBSP are identifier characters in CSS.
+const trimCssWhitespace = (value) => value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, "");
+
 function parseDeclarations(css) {
-  const out = {};
+  const decl = Object.create(null);
+  const important = new Set();
   // Excel format strings can contain quoted section separators and escaped semicolons.
   const declarations = css.match(/(?:\\[\s\S]|"(?:(?:\\[\s\S])|[^"\\])*"|'(?:(?:\\[\s\S])|[^'\\])*'|[^;"'\\])+/g) || [];
   for (const part of declarations) {
     const at = part.indexOf(":");
     if (at < 0) continue;
-    const name = part.slice(0, at).trim().toLowerCase();
-    const value = part.slice(at + 1).replace(/\s*!important\s*$/i, "").trim();
-    if (name) out[name] = value;
+    const name = decodeCssName(trimCssWhitespace(part.slice(0, at))).toLowerCase();
+    const raw = trimCssWhitespace(part.slice(at + 1));
+    const priority = raw.includes("!") ? Array.from(raw.matchAll(PRIORITY_TOKENS)).at(-1) : undefined;
+    const hasPriority = decodeCssName(priority?.groups.name ?? "").toLowerCase() === "important";
+    const unprioritized = hasPriority ? trimCssWhitespace(raw.slice(0, priority.index)) : raw;
+    if (!name || !unprioritized) continue;
+    const whiteSpace = name === "white-space" ? parseWhiteSpace(unprioritized) : null;
+    if (name === "white-space" && !whiteSpace) continue;
+    const properties = whiteSpace
+      ? WHITE_SPACE_PROPERTIES.map((property, index) => [property, whiteSpace[index]])
+      : [[name, parsePropertyValue(name, unprioritized)]];
+    for (const [property, value] of properties) {
+      if (!value || (!hasPriority && important.has(property))) continue;
+      decl[property] = value;
+      if (hasPriority) important.add(property);
+    }
   }
-  return out;
+  return { decl, important };
 }
 
-/** Simple selectors only (`td`, `.xl65`, `td.xl65`): that is all Excel and Sheets write. */
+function splitSelectors(source) {
+  const selectors = [];
+  const closing = [];
+  let start = 0;
+  // Commas in pseudo-class arguments, attribute selectors, and escaped names stay inside their selector.
+  const tokens = /\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|[(),\[\]]/g;
+  for (const match of source.matchAll(tokens)) {
+    const token = match[0];
+    if (token === "(" || token === "[") closing.push(token === "(" ? ")" : "]");
+    else if (token === ")" || token === "]") {
+      if (closing.pop() !== token) return [];
+    } else if (token === "," && !closing.length) {
+      selectors.push(source.slice(start, match.index));
+      start = match.index + 1;
+    }
+  }
+  if (closing.length) return [];
+  selectors.push(source.slice(start));
+  return selectors;
+}
+
+const CSS_ESCAPE = String.raw`\\(?:([0-9a-f]{6}|[0-9a-f]{1,5}(?![0-9a-f]))[\t\n\f\r ]?|([^\n\f\r0-9a-f]))`;
+// Only an unescaped bang followed by an identifier outside a string can set priority.
+const PRIORITY_TOKENS = new RegExp(
+  String.raw`"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|${CSS_ESCAPE}|![\t\n\f\r ]*(?<name>(?:[\w\u0080-\uffff-]|${CSS_ESCAPE})+)[\t\n\f\r ]*$`, "gi",
+);
+const CSS_CLASS = String.raw`\.(?:[\w\u0080-\uffff-]|${CSS_ESCAPE})*`;
+const CLASS_TOKENS = new RegExp(CSS_CLASS, "gi");
+const NAME_ESCAPES = new RegExp(CSS_ESCAPE, "gi");
+const SIMPLE_SELECTOR = new RegExp(
+  String.raw`^[\t\n\f\r ]*([a-z][a-z0-9]*)?((?:${CSS_CLASS})*)[\t\n\f\r ]*$`, "i",
+);
+const CSS_KEYWORD = String.raw`(?:[a-z-]|${CSS_ESCAPE})+`;
+const DISPLAY_VALUE = new RegExp(String.raw`^${CSS_KEYWORD}(?:[\t\n\f\r ]+${CSS_KEYWORD}){0,2}$`, "i");
+const CSS_KEYWORDS = new RegExp(CSS_KEYWORD, "gi");
+const DISPLAY_OUTER = new Set(["block", "inline"]);
+const DISPLAY_INNER = new Set(["flow", "flow-root", "table", "flex", "grid", "ruby", "math"]);
+const DISPLAY_SINGLE = new Set([
+  "none", "contents", "list-item", "inline-block", "inline-table", "inline-flex", "inline-grid",
+  "table-row-group", "table-header-group", "table-footer-group", "table-row", "table-cell",
+  "table-column-group", "table-column", "table-caption", "ruby-text", "-webkit-box", "-webkit-inline-box",
+  "initial", "inherit", "unset", "revert", "revert-layer",
+]);
+
+function decodeCssName(name) {
+  return name.replace(NAME_ESCAPES, (_, hex, char) => {
+    if (!hex) return char;
+    const code = parseInt(hex, 16);
+    return code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)
+      ? "\ufffd"
+      : String.fromCodePoint(code);
+  });
+}
+
+function parseDisplay(value) {
+  // Preserve deferred values. The clipboard parser does not resolve CSS substitutions.
+  if (/^(?:var|env|attr)\([\s\S]*\)$/i.test(value)) return value;
+  if (!DISPLAY_VALUE.test(value)) return "";
+  const tokens = Array.from(value.matchAll(CSS_KEYWORDS), ([word]) => decodeCssName(word).toLowerCase());
+  const [first] = tokens;
+  if (tokens.length === 1 && (DISPLAY_SINGLE.has(first) || DISPLAY_OUTER.has(first) || DISPLAY_INNER.has(first))) return first;
+
+  const outer = tokens.filter((word) => DISPLAY_OUTER.has(word));
+  const inner = tokens.filter((word) => DISPLAY_INNER.has(word));
+  const list = tokens.includes("list-item");
+  if (outer.length > 1 || inner.length > 1 || outer.length + inner.length + Number(list) !== tokens.length) return "";
+  if (list && inner.length && inner[0] !== "flow" && inner[0] !== "flow-root") return "";
+  return tokens.join(" ");
+}
+
+const WHITE_SPACE_VALUE = new RegExp(String.raw`^${CSS_KEYWORD}(?:[\t\n\f\r ]+${CSS_KEYWORD})?$`, "i");
+const SINGLE_CSS_KEYWORD = new RegExp(String.raw`^${CSS_KEYWORD}$`, "i");
+const WHITE_SPACE_PROPERTIES = ["white-space-collapse", "text-wrap-mode"];
+const CSS_WIDE_KEYWORDS = new Set(["initial", "inherit", "unset", "revert", "revert-layer"]);
+const VISIBILITY_KEYWORDS = new Set(["visible", "hidden", "collapse", ...CSS_WIDE_KEYWORDS]);
+const WHITE_SPACE_MODES = new Map([
+  ["normal", ["collapse", "wrap"]],
+  ["nowrap", ["collapse", "nowrap"]],
+  ["pre", ["preserve", "nowrap"]],
+  ["pre-wrap", ["preserve", "wrap"]],
+  ["pre-line", ["preserve-breaks", "wrap"]],
+  ["break-spaces", ["break-spaces", "wrap"]],
+]);
+const WHITE_SPACE_BY_COLLAPSE = new Map([
+  ["collapse", ["normal", "nowrap"]],
+  ["preserve", ["pre-wrap", "pre"]],
+  ["preserve-breaks", ["pre-line", null]],
+  ["break-spaces", ["break-spaces", null]],
+]);
+
+function parseWhiteSpace(value) {
+  // Preserve deferred values. The clipboard parser does not resolve CSS substitutions.
+  if (/^(?:var|env|attr)\([\s\S]*\)$/i.test(value)) return [value, value];
+  if (!WHITE_SPACE_VALUE.test(value)) return null;
+  const tokens = Array.from(value.matchAll(CSS_KEYWORDS), ([word]) => decodeCssName(word).toLowerCase());
+  const [first, second] = tokens;
+  if (!second && CSS_WIDE_KEYWORDS.has(first)) return [first, first];
+  if (!second) {
+    if (WHITE_SPACE_MODES.has(first)) return WHITE_SPACE_MODES.get(first);
+    if (WHITE_SPACE_BY_COLLAPSE.has(first)) return [first, "wrap"];
+    return first === "wrap" ? WHITE_SPACE_MODES.get("normal") : null;
+  }
+  const [collapse, wrap] = WHITE_SPACE_BY_COLLAPSE.has(first) ? [first, second] : [second, first];
+  return WHITE_SPACE_BY_COLLAPSE.has(collapse) && (wrap === "wrap" || wrap === "nowrap") ? [collapse, wrap] : null;
+}
+
+function parsePropertyValue(name, value) {
+  if (name === "display") return parseDisplay(value);
+  if (name === "direction") {
+    const keyword = SINGLE_CSS_KEYWORD.test(value) ? decodeCssName(value).toLowerCase() : "";
+    return /^(?:ltr|rtl|initial|inherit|unset)$/.test(keyword) ? keyword : "";
+  }
+  if (name === "text-align" || name === "vertical-align") {
+    let keyword = SINGLE_CSS_KEYWORD.test(value) ? decodeCssName(value).toLowerCase() : "";
+    if (name === "text-align" && /^-webkit-(?:left|right|center)$/.test(keyword)) {
+      keyword = keyword.slice("-webkit-".length);
+    }
+    // Keep these legacy values available to the stored format and HTML hints.
+    if (name === "vertical-align" && /^(?:center|justify)$/.test(keyword)) return "";
+    if (name === "vertical-align" && /^(?:super|sub)$/.test(keyword)) return keyword;
+    const supported = isExcelStyle(name, keyword) || /^(?:initial|inherit|unset)$/.test(keyword);
+    return supported ? keyword : "";
+  }
+  if (name === "visibility") {
+    if (/^(?:var|env|attr)\([\s\S]*\)$/i.test(value)) return value;
+    if (!SINGLE_CSS_KEYWORD.test(value)) return "";
+    const keyword = decodeCssName(value).toLowerCase();
+    return VISIBILITY_KEYWORDS.has(keyword) ? keyword : "";
+  }
+  if (!WHITE_SPACE_PROPERTIES.includes(name)) return value;
+  if (/^(?:var|env|attr)\([\s\S]*\)$/i.test(value)) return value;
+  if (!WHITE_SPACE_VALUE.test(value)) return "";
+  const keyword = decodeCssName(value).toLowerCase();
+  if (CSS_WIDE_KEYWORDS.has(keyword)) return keyword;
+  const valid = name === "white-space-collapse" ? WHITE_SPACE_BY_COLLAPSE.has(keyword) : keyword === "wrap" || keyword === "nowrap";
+  return valid ? keyword : "";
+}
+
+/** Interprets the simple tag and class selectors used by spreadsheet exports. */
 export function parseStyleSheet(css) {
   const rules = [];
-  const clean = css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/<!--|-->/g, "");
-  const re = /([^{}@]+)\{([^{}]*)\}/g;
+  const clean = stripCssComments(css, true);
+  // Escaped selector punctuation and quoted Excel formats can contain literal braces.
+  const re = /((?:\\[\s\S]|[^{}@\\])+)\{((?:\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|[^{}"'\\])*)\}/g;
   let match;
   while ((match = re.exec(clean))) {
-    const decl = parseDeclarations(match[2]);
-    for (const selector of match[1].split(",")) {
-      const m = /^\s*([a-z][a-z0-9]*)?((?:\.[\w-]+)*)\s*$/i.exec(selector);
-      if (!m || (!m[1] && !m[2])) continue;
-      rules.push({ tag: m[1]?.toLowerCase() || "", classes: m[2].split(".").filter(Boolean), decl });
+    const selectors = [];
+    for (const selector of splitSelectors(match[1])) {
+      const simple = SIMPLE_SELECTOR.exec(selector);
+      if (!simple) continue;
+      const tag = simple[1]?.toLowerCase() || "";
+      const names = Array.from(simple[2].matchAll(CLASS_TOKENS), (match) => match[0].slice(1));
+      // A malformed simple selector invalidates the entire comma-separated rule.
+      if ((!tag && !names.length) || names.some((name) => !/^(?:--|-?[a-z_\u0080-\uffff\\])/i.test(name))) {
+        selectors.length = 0;
+        break;
+      }
+      const classes = names.map(decodeCssName);
+      selectors.push({ tag, classes, specificity: classes.length * 2 + Number(Boolean(tag)) });
+    }
+    if (selectors.length) {
+      const declarations = parseDeclarations(match[2]);
+      for (const selector of selectors) rules.push({ ...selector, ...declarations });
     }
   }
   return rules;
 }
 
-/** Declared style of one element: tag rules < class rules < inline `style`. */
+/** Declared style of one element, using the cascade for the supported selectors. */
 export function styleOf(node, rules = []) {
   if (!node.attrs) return {};
   if (node.style) return node.style;
-  const classes = (node.attrs.class || "").split(/\s+/).filter(Boolean);
+  // HTML class tokens are separated by ASCII whitespace only.
+  const classes = (node.attrs.class || "").split(/[\t\n\f\r ]+/).filter(Boolean);
   const merged = {};
+  const winners = new Map();
+  const apply = ({ decl, important }, specificity) => {
+    for (const [name, value] of Object.entries(decl)) {
+      const hasPriority = important.has(name);
+      const winner = winners.get(name);
+      if (winner && (winner.hasPriority === hasPriority
+        ? winner.specificity > specificity
+        : winner.hasPriority)) continue;
+      winners.set(name, { hasPriority, specificity });
+      merged[name] = value;
+    }
+  };
   for (const rule of rules) {
     if (rule.tag && rule.tag !== node.tag) continue;
-    if (!rule.classes.length && rule.tag) Object.assign(merged, rule.decl);
+    if (rule.classes.every((name) => classes.includes(name))) apply(rule, rule.specificity);
   }
-  for (const rule of rules) {
-    if (!rule.classes.length) continue;
-    if (rule.tag && rule.tag !== node.tag) continue;
-    if (rule.classes.every((name) => classes.includes(name))) Object.assign(merged, rule.decl);
+  if (node.attrs.style) {
+    const css = node.attrs.style;
+    apply(parseDeclarations(css.includes("/*") ? stripCssComments(css, false) : css), Infinity);
   }
-  if (node.attrs.style) Object.assign(merged, parseDeclarations(node.attrs.style));
   if (node.attrs.align && !merged["text-align"]) merged["text-align"] = node.attrs.align.toLowerCase();
   node.style = merged;
   return merged;
@@ -319,44 +529,132 @@ export function safeHref(value) {
 
 const BLOCK_TAGS = /^(p|div|li|ul|ol|tr|h[1-6]|blockquote|pre|center)$/;
 
+function hasBlockBoundary(tag, display) {
+  if (!display || display.includes("(")) return BLOCK_TAGS.test(tag);
+  const words = display.split(" ");
+  if (words.includes("block")) return true;
+  if (words.includes("inline") || /^(?:contents|initial|unset)$|^inline-/.test(display)) return false;
+  if (words.includes("flow") || words.includes("flow-root")) return true;
+  return BLOCK_TAGS.test(tag);
+}
+
+export function isDisplayed(node, css) {
+  // An explicit display value may override the browser's default for hidden elements.
+  return css.display ? !/^none$/i.test(css.display) : !Object.hasOwn(node.attrs, "hidden");
+}
+
+function whiteSpaceOf(node, css, inherited) {
+  const nowrap = CELL.has(node.tag) && Object.hasOwn(node.attrs, "nowrap");
+  const hint = nowrap ? WHITE_SPACE_MODES.get("nowrap") : node.tag === "pre" ? WHITE_SPACE_MODES.get("pre") : undefined;
+  const declared = WHITE_SPACE_PROPERTIES.map((name) => css[name]);
+  if (!declared.some(Boolean)) return hint ?? inherited;
+  const initial = WHITE_SPACE_MODES.get("normal");
+  return declared.map((value, index) => {
+    if (value === "initial") return initial[index];
+    if (value === "inherit" || value === "unset") return inherited?.[index] ?? initial[index];
+    if (WHITE_SPACE_BY_COLLAPSE.has(value) || value === "wrap" || value === "nowrap") return value;
+    return hint?.[index] ?? inherited?.[index] ?? initial[index];
+  });
+}
+
+function excelDirectionOf(node, css, inherited) {
+  if (css.direction === "initial") return "ltr";
+  if (css.direction === "inherit" || css.direction === "unset") return inherited;
+  const direction = css.direction ?? node.attrs.dir?.toLowerCase();
+  return isExcelStyle("direction", direction) ? direction : inherited;
+}
+
+function excelAlignmentOf(css, inherited) {
+  const alignment = css["text-align"];
+  if (alignment === "initial") return "start";
+  if (alignment === "inherit" || alignment === "unset") return inherited ?? "start";
+  return isExcelStyle("text-align", alignment) ? alignment : inherited;
+}
+
+function excelVerticalAlignmentOf(css, hint, inherited, defaultParent) {
+  const alignment = css["vertical-align"] ?? hint?.toLowerCase();
+  if (alignment === "initial" || alignment === "unset") return "baseline";
+  if (alignment === "inherit") return inherited ?? defaultParent;
+  return isExcelStyle("vertical-align", alignment) ? alignment : inherited;
+}
+
+function storedWhiteSpace(whiteSpace) {
+  if (!whiteSpace) return undefined;
+  const [collapse, wrap] = whiteSpace;
+  const [wrapping, nowrap] = WHITE_SPACE_BY_COLLAPSE.get(collapse);
+  // Prefer preserving the source text when no legacy mode also preserves its wrapping.
+  return wrap === "nowrap" ? nowrap ?? wrapping : wrapping;
+}
+
+function visibilityHidesText(visibility, inherited = false) {
+  if (visibility === "hidden" || visibility === "collapse") return true;
+  if (visibility === "visible" || visibility === "initial") return false;
+  return inherited;
+}
+
+function addBlockBoundary(out, textHidden, excelStyles) {
+  if (excelStyles) {
+    out.push({ br: true, blockBoundary: true, textHidden });
+    return;
+  }
+  const last = out[out.length - 1];
+  if (last && (!last.br || (!textHidden && last.textHidden))) out.push({ br: true, textHidden });
+}
+
 /**
  * Walk an element and produce runs: `{ text, ...style }` plus `{ br: true }` for line breaks.
- * `ctx` is the inherited style; whitespace is collapsed like a browser would unless `white-space: pre*`.
+ * `ctx` is the inherited style. Explicit line breaks follow the inherited white-space mode.
  */
-export function collectRuns(node, ctx, rules, out = [], state = { pre: false }) {
+export function collectRuns(node, ctx, rules, out = [], state = {}) {
+  const collapse = state.whiteSpace?.[0] ?? "collapse";
+  const keepBreaks = collapse !== "collapse" || ctx.excelSpaceRun;
+  const preserveSpaces = Boolean(ctx.excelStyles) && keepBreaks && collapse !== "preserve-breaks";
+  const textStyle = preserveSpaces || state.textHidden
+    ? { ...ctx, ...(preserveSpaces ? { preserveSpaces } : {}), ...(state.textHidden ? { textHidden: true } : {}) }
+    : ctx;
   for (const child of node.children || []) {
     if (child.text !== undefined) {
-      let text = child.text.replace(/[​﻿]/g, "");
-      if (!state.pre && !ctx.excelSpaceRun) text = text.replace(/[ \t\r\n\f]+/g, " ");
-      else text = text.replace(/\r\n?/g, "\n");
+      // Invisible characters can be part of a spreadsheet value or provide a wrap opportunity.
+      let text = ctx.excelStyles ? child.text : child.text.replace(/[\u200b\ufeff]/g, "");
+      if (ctx.excelSpaceRun) text = text.replace(/\u00a0/g, " ");
+      if (!keepBreaks) text = text.replace(/[ \t\r\n\f]+/g, " ");
+      else {
+        text = text.replace(/\r\n?/g, "\n");
+        if (collapse === "preserve-breaks") text = text.replace(/[ \t\f]+/g, " ");
+      }
       if (text) {
-        if (state.pre && text.includes("\n")) {
+        if (keepBreaks && text.includes("\n")) {
           text.split("\n").forEach((part, index) => {
-            if (index) out.push({ br: true });
-            if (part) out.push({ text: part, ...ctx });
+            if (index) out.push({ br: true, preserveAtEdge: Boolean(ctx.excelStyles), textHidden: state.textHidden });
+            if (part) out.push({ text: part, ...textStyle });
           });
         } else {
-          out.push({ text, ...ctx });
+          out.push({ text, ...textStyle });
         }
       }
       continue;
     }
-    if (child.tag === "br") { out.push({ br: true }); continue; }
-    if (child.tag === "img" && state.image) { // documents (V-007): the callback returns `{ image }`, `{ tag }` or null
+    const css = styleOf(child, rules);
+    // Keep Excel's clipped suffix when it belongs to an already visible cell value.
+    if (!isDisplayed(child, css) && (child !== state.excelOverflow || !out.some((run) => !run.textHidden && run.text?.trim()))) continue;
+    const textHidden = ctx.excelStyles && visibilityHidesText(css.visibility, state.textHidden);
+    if (child.tag === "br") {
+      const preserveAtEdge = Boolean(ctx.excelStyles) && css["mso-data-placement"]?.toLowerCase() === "same-cell";
+      out.push({ br: true, preserveAtEdge, textHidden });
+      continue;
+    }
+    if (child.tag === "img" && state.image && !textHidden) { // documents (V-007): the callback returns `{ image }`, `{ tag }` or null
       const run = state.image(child);
       if (run) out.push(run);
       continue;
     }
     if (["style", "script", "head", "xml", "o:p", "img", "col", "input", "meta", "link", "title", "object", "iframe", "svg", "canvas", "template", "noscript"].includes(child.tag)) continue;
-    const css = styleOf(child, rules);
-    if (/^none$/i.test(css.display || "") && (child !== state.excelOverflow || !out.some((run) => run.text?.trim()))) continue;
     if (/mso-hide:\s*all/i.test(child.attrs.style || "")) continue;
     if (/mso-list:\s*ignore/i.test(child.attrs.style || "")) continue; // Word's own bullet / number text
     if (child.tag === "span" && /mso-tab-count/i.test(child.attrs.style || "")) { // a typed tab: collapsed to one space
-      out.push({ text: " ", ...ctx });
+      out.push({ text: " ", ...ctx, ...(textHidden ? { textHidden: true } : {}) });
       continue;
     }
-    const pre = state.pre || /^pre/.test(css["white-space"] || "") || child.tag === "pre";
     const nextCtx = applyStyle(ctx, child, rules);
     if (ctx.excelStyles) {
       nextCtx.excelStyles = excelTextStyles(child, css, ctx.excelStyles);
@@ -367,42 +665,75 @@ export function collectRuns(node, ctx, rules, out = [], state = { pre: false }) 
         if (rejected) nextCtx.href = "";
       }
     }
-    if (BLOCK_TAGS.test(child.tag) && out.length && !out[out.length - 1].br) out.push({ br: true });
-    collectRuns(child, nextCtx, rules, out, { pre, image: state.image });
-    if (BLOCK_TAGS.test(child.tag) && out.length && !out[out.length - 1].br) out.push({ br: true });
+    const block = ctx.excelStyles ? hasBlockBoundary(child.tag, css.display) : BLOCK_TAGS.test(child.tag);
+    if (block) addBlockBoundary(out, textHidden, ctx.excelStyles);
+    collectRuns(child, nextCtx, rules, out, { whiteSpace: whiteSpaceOf(child, css, state.whiteSpace), image: state.image, textHidden });
+    if (block) addBlockBoundary(out, textHidden, ctx.excelStyles);
   }
   return out;
 }
 
 const sameStyle = (a, b) => a.b === b.b && a.i === b.i && a.u === b.u && a.s === b.s && a.color === b.color && a.bg === b.bg
   && a.size === b.size && a.href === b.href;
+const sameExcelRunStyle = (a, b) => a.script === b.script && a.href === b.href && sameExcelTextStyles(a.excelStyles, b.excelStyles);
 const isMark = (run) => run.image || run.tag; // document runs that are not text: kept apart, never trimmed or merged
 
-/** Trim line edges, drop empty lines at the ends, merge neighbours with the same style. Returns an array of lines. */
-export function runsToLines(runs, stylesMatch = sameStyle) {
+/** Trim collapsible whitespace and merge neighbours with the same style. Returns an array of lines. */
+export function runsToLines(runs, stylesMatch = sameStyle, keepNonbreakingSpaces = false) {
   const lines = [[]];
-  for (const run of runs) {
-    if (run.br) { lines.push([]); continue; }
+  let layoutRuns = [];
+  let previousBlockBoundary = false;
+  let firstPreservedLine = Infinity;
+  let lastPreservedLine = -1;
+  const canMerge = (a, b) => a && !isMark(a) && !isMark(b)
+    && a.preserveSpaces === b.preserveSpaces && stylesMatch(a, b);
+  const flushLayoutLine = () => {
+    const first = layoutRuns[0];
+    const last = layoutRuns[layoutRuns.length - 1];
+    if (first && !isMark(first) && !first.preserveSpaces) first.text = first.text.replace(/^ +/, "");
+    if (last && !isMark(last) && !last.preserveSpaces) last.text = last.text.replace(/ +$/, "");
+
+    // Hidden content still participates in layout whitespace, but contributes no visible text.
     const line = lines[lines.length - 1];
-    if (isMark(run)) { line.push({ ...run }); continue; }
-    let text = run.text.replace(/ /g, " ");
-    const prev = line[line.length - 1];
-    if (prev && !isMark(prev) && !run.excelSpaceRun && prev.text.endsWith(" ")) text = text.replace(/^ +/, ""); // a browser collapses "a " + " b"
+    for (const run of layoutRuns) {
+      if (run.textHidden || (!isMark(run) && !run.text)) continue;
+      const prev = line[line.length - 1];
+      if (canMerge(prev, run)) prev.text += run.text;
+      else line.push(run);
+    }
+    layoutRuns = [];
+  };
+  for (const run of runs) {
+    if (run.br) {
+      flushLayoutLine();
+      if (run.textHidden) continue;
+      // Block edges coalesce across collapsed whitespace, but an explicit break still starts a line.
+      if (run.blockBoundary && previousBlockBoundary) continue;
+      previousBlockBoundary = Boolean(run.blockBoundary);
+      if (run.preserveAtEdge) {
+        firstPreservedLine = Math.min(firstPreservedLine, lines.length - 1);
+        lastPreservedLine = lines.length;
+      }
+      lines.push([]);
+      continue;
+    }
+    if (isMark(run)) { previousBlockBoundary = false; layoutRuns.push({ ...run }); continue; }
+    let text = keepNonbreakingSpaces ? run.text : run.text.replace(/\u00a0/g, " ");
+    const prev = layoutRuns[layoutRuns.length - 1];
+    if (prev && !isMark(prev) && !prev.preserveSpaces && !run.preserveSpaces && prev.text.endsWith(" ")) {
+      text = text.replace(/^ +/, "");
+    }
     if (!text) continue;
-    if (prev && !isMark(prev) && prev.excelSpaceRun === run.excelSpaceRun && stylesMatch(prev, run)) prev.text += text;
-    else line.push({ ...run, text });
+    if (!run.textHidden && (run.preserveSpaces || /[^ ]/.test(text))) previousBlockBoundary = false;
+    if (canMerge(prev, run) && prev.textHidden === run.textHidden) prev.text += text;
+    else layoutRuns.push({ ...run, text });
   }
-  const textOf = (run) => (isMark(run) ? "x" : run.text);
-  for (const line of lines) {
-    if (line.length && !isMark(line[0]) && !line[0].excelSpaceRun) line[0].text = line[0].text.replace(/^ +/, "");
-    const last = line.at(-1);
-    if (last && !isMark(last) && !last.excelSpaceRun) last.text = last.text.replace(/ +$/, "");
-    while (line.length && !textOf(line[line.length - 1])) line.pop();
-    while (line.length && !textOf(line[0])) line.shift();
-  }
-  while (lines.length && !lines[lines.length - 1].length) lines.pop();
-  while (lines.length && !lines[0].length) lines.shift();
-  return lines;
+  flushLayoutLine();
+  let start = 0;
+  let end = lines.length;
+  while (end - 1 > lastPreservedLine && !lines[end - 1].length) end--;
+  while (start < end && start < firstPreservedLine && !lines[start].length) start++;
+  return lines.slice(start, end);
 }
 
 const ESCAPABLE_TAG = /<(?=\/?(?:u|mark|span)[\s>])/g;
@@ -481,19 +812,34 @@ export function runsToMarkdown(lines, format = true, refs = null) {
 
 // ---------------------------------------------------------------- table --
 const MAX_SPAN = 1000;
-const toInt = (value, fallback = 1) => Math.min(Math.max(parseInt(value, 10) || fallback, 1), MAX_SPAN);
+function parseSpan(value) {
+  // HTML integer parsing skips ASCII whitespace and consumes the leading digits.
+  const match = /^[\t\n\f\r ]*([+-]?[0-9]+)/.exec(value ?? "");
+  if (!match) return 1;
+  const count = Number(match[1]);
+  return count < 0 ? 1 : Math.min(count, MAX_SPAN);
+}
 
-function rowsOfTable(table) {
-  const rows = [];
-  const visit = (node) => {
+const columnSpanOf = (value) => parseSpan(value) || 1;
+
+function rowsOfTable(table, isVisible) {
+  const sections = { thead: [], tbody: [], tfoot: [] };
+  const visit = (node, group, rows) => {
     for (const child of node.children || []) {
-      if (child.tag === "tr") rows.push(child);
-      else if (ROW_GROUP.has(child.tag) || child.tag === "colgroup") visit(child);
-      else if (child.tag && child.tag !== "table" && !CELL.has(child.tag) && child.children) visit(child);
+      if (child.tag === "tr") {
+        rows.push({ node: child, group });
+      } else if (ROW_GROUP.has(child.tag)) {
+        if (isVisible(child)) visit(child, child, sections[child.tag]);
+        // Loose rows on either side of a section belong to separate implicit bodies.
+        group = {};
+      } else if (child.tag && child.tag !== "table" && !CELL.has(child.tag) && child.children) {
+        visit(child, group, rows);
+      }
     }
   };
-  visit(table);
-  return rows;
+  visit(table, {}, sections.tbody);
+  // Match Chromium's table row order even when the footer precedes the body in the markup.
+  return sections.thead.concat(sections.tbody, sections.tfoot);
 }
 
 const alignOf = (css) => {
@@ -515,32 +861,100 @@ export function excelOverflowOf(cell) {
  * repeats the value (so a sort keeps the group label). Returns the block model used by `tableBlockToSource`.
  */
 export function tableFromNode(tableNode, rules, limits = PASTE_LIMITS, excel = false) {
-  const isVisible = (node) => !/^none$/i.test(styleOf(node, rules).display || "");
-  const sourceRows = rowsOfTable(tableNode);
-  const rowNodes = excel ? sourceRows : sourceRows.filter(isVisible);
-  const visibleRows = rowNodes.flatMap((row, index) => !excel || isVisible(row) ? [index] : []);
+  const isVisible = (node) => isDisplayed(node, styleOf(node, rules));
+  // Clipboard fragments can retain wrappers that supply inherited table styles.
+  const tableAncestors = [];
+  for (let node = tableNode; node; node = node.parent) tableAncestors.push(node);
+  let tableWhiteSpace;
+  let tableDirection;
+  let tableAlignment;
+  let tableCollapsed = false;
+  let tableTextHidden = false;
+  for (const node of tableAncestors.reverse()) {
+    const css = styleOf(node, rules);
+    tableWhiteSpace = whiteSpaceOf(node, css, tableWhiteSpace);
+    if (excel) {
+      tableAlignment = excelAlignmentOf(css, tableAlignment);
+      tableDirection = excelDirectionOf(node, css, tableDirection);
+      tableCollapsed = visibilityIsCollapsed(css.visibility, tableCollapsed);
+      tableTextHidden = visibilityHidesText(css.visibility, tableTextHidden);
+    }
+  }
+  // A collapsed group contributes no visible rows, even if a child row overrides visibility.
+  const sourceRows = rowsOfTable(tableNode, (group) => {
+    const css = styleOf(group, rules);
+    return isDisplayed(group, css) && (!excel || !visibilityIsCollapsed(css.visibility, tableCollapsed));
+  }).filter(({ group }) => !tableCollapsed || group.tag).map(({ node, group }) => {
+    const css = styleOf(node, rules);
+    const collapsed = excel && visibilityIsCollapsed(css.visibility);
+    return { node, group, css, collapsed, visible: !collapsed && isDisplayed(node, css) };
+  });
+  const rows = excel ? sourceRows : sourceRows.filter(({ visible }) => visible);
+  const visibleRows = rows.flatMap(({ visible }, index) => visible ? [index] : []);
   const keptRows = visibleRows.slice(0, limits.rows);
   const lastKeptRow = keptRows.at(-1) ?? -1;
   const grid = [];
   const occupied = []; // occupied[r][c] points to the original cell
+  // Track source geometry beyond the output limit without collecting cell content there.
+  const occupiedUntil = [];
+  const spanWidths = [];
   let totalCols = 0;
   let merged = 0;
   const picturedCells = new Map();
-  rowNodes.forEach((rowNode, r) => {
-    const rowVisible = !excel || isVisible(rowNode);
+  let groupEnd = 0;
+  let groupWhiteSpace = tableWhiteSpace;
+  let groupTextHidden = tableTextHidden;
+  let groupDirection = tableDirection;
+  let groupAlignment = tableAlignment;
+  const tableVerticalAlignment = excel ? excelVerticalAlignmentOf(styleOf(tableNode, rules), undefined, undefined, "baseline") : undefined;
+  let groupVerticalAlignment;
+  rows.forEach(({ node: rowNode, group, css: rowCss, collapsed, visible: rowVisible }, r) => {
+    if (r === groupEnd) {
+      groupEnd = r + 1;
+      while (rows[groupEnd]?.group === group) groupEnd++;
+      const groupCss = group.tag ? styleOf(group, rules) : {};
+      groupWhiteSpace = group.tag ? whiteSpaceOf(group, groupCss, tableWhiteSpace) : tableWhiteSpace;
+      groupTextHidden = visibilityHidesText(groupCss.visibility, tableTextHidden);
+      groupDirection = excel && group.tag ? excelDirectionOf(group, groupCss, tableDirection) : tableDirection;
+      groupAlignment = excel && group.tag ? excelAlignmentOf(groupCss, tableAlignment) : tableAlignment;
+      // Chromium inherits vertical alignment on rows and cells, with row groups defaulting to middle.
+      groupVerticalAlignment = excel
+        ? excelVerticalAlignmentOf(groupCss, group.attrs?.valign, undefined, tableVerticalAlignment ?? "baseline")
+        : undefined;
+    }
+    const rowWhiteSpace = whiteSpaceOf(rowNode, rowCss, groupWhiteSpace);
+    const rowTextHidden = visibilityHidesText(rowCss.visibility, groupTextHidden);
+    const rowDirection = excel ? excelDirectionOf(rowNode, rowCss, groupDirection) : undefined;
+    const rowAlignment = excel ? excelAlignmentOf(rowCss, groupAlignment) : undefined;
+    const rowVerticalAlignment = excel
+      ? excelVerticalAlignmentOf(rowCss, rowNode.attrs.valign, groupVerticalAlignment, "middle")
+      : undefined;
     let c = 0;
     const cells = rowNode.children.filter((node) => CELL.has(node.tag) && isVisible(node));
     for (const cellNode of cells) {
-      while (occupied[r]?.[c]) c++;
+      while (occupiedUntil[c] > r) c++;
       const css = styleOf(cellNode, rules);
-      const layoutColspan = toInt(cellNode.attrs.colspan);
-      // Excel uses layout-only colspans for overflowing text and runs of empty cells.
+      const layoutColspan = columnSpanOf(cellNode.attrs.colspan);
+      // Excel uses layout-only colspans for overflow, Center Across Selection and blank cells.
       const layoutOnly = excel && /(?:^|\s)colspan(?:\s|$)/i.test(css["mso-ignore"] ?? "");
       const colspan = layoutOnly ? 1 : layoutColspan;
-      const rowspan = toInt(cellNode.attrs.rowspan);
+      // Zero spans the rest of the row group. Positive spans also stop at its boundary.
+      const span = parseSpan(cellNode.attrs.rowspan);
+      const rowEnd = span === 0 ? groupEnd : Math.min(r + span, groupEnd);
+      const rowspan = rowEnd - r;
       if (colspan > 1 || rowspan > 1) merged++;
-      if (r <= lastKeptRow && (rowVisible || rowspan > 1)) {
-        const origin = { r, c, colspan, rowspan, node: cellNode };
+      if (rowEnd > r + 1) {
+        for (let col = c; col < c + colspan; col++) {
+          occupiedUntil[col] = Math.max(occupiedUntil[col] ?? 0, rowEnd);
+        }
+        for (let row = r + 1; row < rowEnd; row++) {
+          spanWidths[row] = Math.max(spanWidths[row] ?? 0, c + colspan);
+        }
+      }
+      // Keep the span's source coordinates even when Chromium gives its collapsed anchor zero height.
+      if (!collapsed && r <= lastKeptRow && (rowVisible || rowspan > 1)) {
+        const textHidden = excel && visibilityHidesText(css.visibility, rowTextHidden);
+        const origin = { r, c, colspan, rowspan, node: cellNode, textHidden };
         const ctx = applyStyle(baseStyle(), cellNode, rules);
         if (excel) ctx.excelStyles = excelTextStyles(cellNode, css);
         const excelOverflow = excel ? excelOverflowOf(cellNode) : null;
@@ -552,17 +966,32 @@ export function tableFromNode(tableNode, rules, limits = PASTE_LIMITS, excel = f
           picturedCells.set(origin, pictures);
           return null;
         };
-        const runs = collectRuns(cellNode, ctx, rules, [], { excelOverflow, image: collectPicture });
+        const whiteSpace = whiteSpaceOf(cellNode, css, rowWhiteSpace);
+        // Leave the stored mode unset when the source has no declaration.
+        origin.whiteSpace = storedWhiteSpace(whiteSpace);
+        const runs = collectRuns(cellNode, ctx, rules, [], { excelOverflow, whiteSpace, textHidden, image: collectPicture });
         origin.lines = runsToLines(runs);
         if (excel) origin.rejectedLinks = new Set(runs
-          .filter(run => run.excelRejectedLink && run.text?.trim()).map(run => run.excelRejectedLink)).size;
-        if (layoutOnly && layoutColspan > 1 && cellNode.attrs["x:num"] === undefined) {
+          .filter(run => !run.textHidden && run.excelRejectedLink && run.text?.trim()).map(run => run.excelRejectedLink)).size;
+        const centerAcross = /^center-across$/i.test(css["text-align"] ?? "");
+        if (layoutOnly && layoutColspan > 1 && (centerAcross || cellNode.attrs["x:num"] === undefined)) {
           origin.displaySpan = layoutColspan;
         }
-        if (excel && runs.some((run) => !run.br && (run.script || isExcelTextLink(run.href) || !sameExcelTextStyles(run.excelStyles, ctx.excelStyles)))) {
-          origin.richText = runsToLines(runs, (a, b) => a.script === b.script && a.href === b.href && sameExcelTextStyles(a.excelStyles, b.excelStyles))
-            .map((line) => line.map(({ text, excelStyles, script, href }) => ({ text, styles: excelStyles,
-              ...(script ? { script } : {}), ...(isExcelTextLink(href) ? { href } : {}) })));
+        if (excel) {
+          origin.direction = excelDirectionOf(cellNode, css, rowDirection);
+          origin.alignment = excelAlignmentOf(css, rowAlignment);
+          origin.verticalAlignment = excelVerticalAlignmentOf(css, cellNode.attrs.valign, rowVerticalAlignment, "middle");
+          const hasRichText = runs.some((run) => !run.br && !run.textHidden && !sameExcelRunStyle(run, ctx));
+          if (hasRichText || runs.some((run) => run.text?.includes("\u00a0"))) {
+            // Keep nonbreaking spaces in structured Excel cells, including when a style boundary splits the padding.
+            origin.excelLines = runsToLines(runs, sameExcelRunStyle, true);
+          }
+          if (hasRichText) {
+            origin.richText = origin.excelLines
+              .map((line) => line.map(({ text, excelStyles, script, href }) => ({
+                text, styles: excelStyles, ...(script ? { script } : {}), ...(isExcelTextLink(href) ? { href } : {}),
+              })));
+          }
         }
         origin.align = alignOf(css);
         for (let dr = 0; dr < rowspan && r + dr <= lastKeptRow; dr++) {
@@ -573,11 +1002,11 @@ export function tableFromNode(tableNode, rules, limits = PASTE_LIMITS, excel = f
       }
       c += layoutColspan;
     }
-    if (rowVisible) totalCols = Math.max(totalCols, c, occupied[r]?.length ?? 0);
+    if (rowVisible) totalCols = Math.max(totalCols, c, spanWidths[r] ?? 0);
   });
   // Excel rowspans count hidden rows, and hidden columns still contain ordinary cells.
   // Lay out merges in source coordinates, then project both axes into the note grid.
-  const excelColumns = excel ? excelColumnLayout(tableNode, totalCols, (node) => styleOf(node, rules), toInt) : [];
+  const excelColumns = excel ? excelColumnLayout(tableNode, totalCols, (node) => styleOf(node, rules), columnSpanOf, tableCollapsed) : [];
   const visibleColumns = [];
   let visibleCount = 0;
   for (let sourceCol = 0; sourceCol < totalCols; sourceCol++) {
@@ -627,7 +1056,7 @@ export function tableFromNode(tableNode, rules, limits = PASTE_LIMITS, excel = f
   }
   if (excel) {
     const columnWidths = visibleColumns.map((sourceCol) => excelColumns[sourceCol]?.width ?? null);
-    const rowHeights = excelRowHeights(keptRows.slice(0, block.rows.length).map((r) => rowNodes[r]), (node) => styleOf(node, rules));
+    const rowHeights = excelRowHeights(keptRows.slice(0, block.rows.length).map((r) => rows[r].node), (node) => styleOf(node, rules));
     const cells = [];
     const formulas = [];
     const links = [];
@@ -642,14 +1071,14 @@ export function tableFromNode(tableNode, rules, limits = PASTE_LIMITS, excel = f
         let rowSpan = 1;
         while (r + rowSpan < block.rows.length && keptRows[r + rowSpan] < from.r + from.rowspan) rowSpan++;
         if (rowSpan > 1 || colSpan > 1) block.merged++;
-        const displayText = from.lines.map((line) => line.map((run) => run.text).join("")).join("\n");
+        const displayText = (from.excelLines ?? from.lines).map((line) => line.map((run) => run.text).join("")).join("\n");
         let overflowRight = 0;
         if (displayText.trim() && from.displaySpan && rowSpan === 1 && colSpan === 1) {
           while (visibleColumns[c + overflowRight + 1] < from.c + from.displaySpan) overflowRight++;
         }
         // These observations belong to the clipboard adapter, outside the strict persisted v1 cell shape.
         const source = from.node.attrs["x:fmla"];
-        if (source) formulas.push({ row: r, col: c, source });
+        if (source && !from.textHidden) formulas.push({ row: r, col: c, source });
         const targets = new Set();
         for (const line of from.lines) {
           for (const { href } of line) {
@@ -658,13 +1087,16 @@ export function tableFromNode(tableNode, rules, limits = PASTE_LIMITS, excel = f
         }
         if (targets.size) links.push({ row: r, col: c, targets: [...targets] });
         if (from.rejectedLinks) rejectedLinks.push({ row: r, col: c, count: from.rejectedLinks });
+        const css = {
+          ...styleOf(from.node, rules), "white-space": from.whiteSpace,
+          direction: from.direction, "text-align": from.alignment,
+          "vertical-align": from.verticalAlignment,
+        };
         cells.push({
           row: r, col: c,
           ...(from.richText ? { richText: from.richText } : {}),
           ...(overflowRight ? { overflowRight } : {}),
-          ...excelCellMetadata(
-            from.node.attrs, styleOf(from.node, rules), displayText, rowSpan, colSpan,
-          ),
+          ...excelCellMetadata(from.node.attrs, css, displayText, rowSpan, colSpan, from.textHidden),
         });
       }
     }
@@ -726,42 +1158,61 @@ export function registerBlockParser(name, parse) {
   blockParsers.push({ name, parse });
 }
 
-/** True when something other than tables (text, pictures) is in the clipboard HTML: then it is a document (V-007), not a sheet. */
-export function hasContentOutsideTables(root) {
-  const SKIP = new Set(["style", "script", "head", "xml", "title", "table", "o:p"]);
-  const visit = (node) => {
-    for (const child of node.children || []) {
-      if (child.text !== undefined) { if (/[^\s ​﻿]/.test(child.text)) return true; continue; }
-      if (SKIP.has(child.tag)) continue;
-      if (child.tag === "img" || visit(child)) return true;
+const NON_CLIPBOARD_CONTENT = new Set(["style", "script", "head", "xml", "title", "o:p", "template"]);
+
+function* clipboardContent(node, rules) {
+  for (const child of node.children || []) {
+    if (child.text !== undefined) {
+      if (/[^\s ​﻿]/.test(child.text)) yield child;
+      continue;
     }
-    return false;
-  };
-  return visit(root);
+    if (NON_CLIPBOARD_CONTENT.has(child.tag) || !isDisplayed(child, styleOf(child, rules))) continue;
+    if (child.tag === "table" || child.tag === "img") yield child;
+    else yield* clipboardContent(child, rules);
+  }
 }
 
-export function isExcelHtml({ root, rules }) {
+/** A visible caption or image makes the clipboard fragment a document. */
+export function hasContentOutsideTables(root, rules) {
+  for (const child of clipboardContent(root, rules)) {
+    if (child.tag !== "table") return true;
+  }
+  return false;
+}
+
+export function isExcelHtml({ root, rules }, table) {
   const html = root.children.find((node) => node.tag === "html");
   if (html?.attrs["xmlns:x"]?.toLowerCase() === EXCEL_HTML_NS) return true;
   // Fragment-only clipboards can carry the namespace on the table instead of the document.
-  if ([...walk(root)].some(node => node.tag === "table" && node.attrs["xmlns:x"]?.toLowerCase() === EXCEL_HTML_NS)) return true;
+  if (table?.attrs["xmlns:x"]?.toLowerCase() === EXCEL_HTML_NS) return true;
   const head = (html || root).children.find((node) => node.tag === "head");
-  if (head?.children.some((node) => node.tag === "meta" && (
+  if ((head || html || root).children.some((node) => node.tag === "meta" && (
     (/^progid$/i.test(node.attrs.name || "") && /^excel\.sheet(?:\.\d+)?$/i.test(node.attrs.content || "")) ||
     (/^generator$/i.test(node.attrs.name || "") && /^microsoft excel(?:\s|$)/i.test(node.attrs.content || ""))
   ))) return true;
   // An exported table fragment can keep the worksheet CSS but omit the document header.
-  return rules.some(({ tag, decl }) => tag === "br" && decl["mso-data-placement"] === "same-cell")
-    && rules.some(({ tag, decl }) => tag === "td" && decl["mso-number-format"]);
+  if (rules.some(({ tag, decl }) => tag === "br" && decl["mso-data-placement"] === "same-cell")
+    && rules.some(({ tag, decl }) => tag === "td" && decl["mso-number-format"])) return true;
+  // The selection can omit both the header and the worksheet stylesheet.
+  return !!table && rowsOfTable(table, () => true).some(({ node }) => node.children.some((cell) =>
+    CELL.has(cell.tag) && (Object.hasOwn(cell.attrs, "x:num") || Object.hasOwn(cell.attrs, "x:str"))));
 }
 
 registerBlockParser("table", (doc, { keepSingleExcelCell = false } = {}) => {
-  const table = [...walk(doc.root)].find((node) => node.tag === "table");
-  if (!table || hasContentOutsideTables(doc.root)) return null;
-  const excel = isExcelHtml(doc);
-  // Only note body paste opts in. Document wrappers and other consumers keep their inline path.
-  if (!(excel && keepSingleExcelCell) && [...walk(table)].filter((node) => CELL.has(node.tag)).length < 2) return null;
-  return tableFromNode(table, doc.rules, PASTE_LIMITS, excel);
+  const tables = [];
+  for (const child of clipboardContent(doc.root, doc.rules)) {
+    if (child.tag !== "table") return null;
+    tables.push(child);
+  }
+  for (const table of tables) {
+    const excel = isExcelHtml(doc, table);
+    const block = tableFromNode(table, doc.rules, PASTE_LIMITS, excel);
+    if (!block.rows.length || !block.cols) continue;
+    // Only note body paste opts in. Document wrappers and other consumers keep their inline path.
+    if (!(excel && keepSingleExcelCell) && [...walk(table)].filter((node) => CELL.has(node.tag)).length < 2) return null;
+    return block;
+  }
+  return null;
 });
 
 /** Parse clipboard HTML once, then ask every registered block parser. */
@@ -786,19 +1237,23 @@ export function tsvToBlock(text) {
   const grid = parseClipboardTable(text.replace(/\r\n?/g, "\n"));
   while (grid.length && grid[grid.length - 1].length === 1 && !grid[grid.length - 1][0]) grid.pop();
   if (grid.length < 2) return null;
-  const tabbed = grid.filter((row) => row.length > 1).length;
+  let tabbed = 0;
+  let cols = 0;
+  for (const row of grid) {
+    if (row.length > 1) tabbed++;
+    cols = Math.max(cols, row.length);
+  }
   if (tabbed < grid.length * 0.6) return null; // prose that merely contains a tab
   const cells = grid.slice(0, PASTE_LIMITS.rows).map((row) => row.slice(0, PASTE_LIMITS.cols).map((value) => {
     const plain = escapeInline(value);
     return { md: plain, plain, align: "" };
   }));
-  const cols = Math.max(...grid.map((row) => row.length));
   return finishBlock(cells, { merged: 0, totalRows: grid.length, totalCols: cols });
 }
 
 /** `{ html, text }` from the clipboard -> a table block (or null). HTML wins; plain TSV is the fallback. */
 export function clipboardToTable({ html = "", text = "" }) {
-  if (/<table[\s>]/i.test(html)) {
+  if (/<table[\s/>]/i.test(html)) {
     const block = htmlToBlocks(html);
     if (block?.type === "table" && block.rows.length) return { block, via: "html" };
   }

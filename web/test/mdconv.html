@@ -5,11 +5,13 @@
 <pre id="out">running…</pre>
 <script type="module">
 import { mdToHtml, htmlToMd, loadInto, refreshExcelTableViews } from "/js/mdconv.js";
-import { readExcelTable, serializeExcelTable } from "/js/excel-table-block.js";
+import { planPaste } from "/js/paste-doc.js";
+import { excelTableFromPaste, readExcelTable, serializeExcelTable } from "/js/excel-table-block.js";
 import { openFor } from "/js/contextmenu.js";
 import { runNoteLineAction } from "/js/note-lines.js";
 import { bindNoteTables } from "/js/note-table.js";
 import { mountFormatBar } from "/js/note-format.js";
+import { mountNoteColumns } from "/js/note-columns.js";
 import { mountEditor } from "/js/note.js";
 import { checkNotePhotos } from "./note_photo_cases.js";
 import { editorKeys } from "/js/lineeditor.js";
@@ -25,6 +27,46 @@ const rw = (md) => {
 const res = [];
 const ok = (cond, name, info = "") => res.push(`${cond ? "PASS" : "FAIL"} ${name}${cond ? "" : "\n  " + info}`);
 const show = (v) => JSON.stringify(v);
+
+{
+  const source = serializeExcelTable({ id: "span", version: 1, columns: ["a", "b"],
+    columnWidths: { a: "60px", b: "80px" }, rows: [{ id: "row", cells: [
+      { displayText: "Group", value: null, styles: { "text-align": "center-across" }, overflowRight: 1 }, null,
+    ] }] });
+  const note = mountNoteColumns(mountEditor, { content: source, save: async () => {} });
+  document.body.append(note.el);
+  const cells = () => note.el.querySelectorAll(".note-excel-grid td");
+  const span = () => cells()[0].querySelector("[data-center-across]");
+  const key = (key, ctrlKey = false) => document.activeElement.dispatchEvent(
+    new KeyboardEvent("keydown", { key, ctrlKey, bubbles: true, cancelable: true }));
+  ok(span() && cells()[0].colSpan === 1, "Excel center across: label spans adjacent empty column");
+  cells()[1].focus();
+  key("N");
+  key("Enter");
+  ok(!span() && readExcelTable(note.getMd(), "span").rows[0].cells[1].displayText === "N",
+    "Excel center across: committing rich editor text stops the span");
+  key("z", true);
+  ok(span() && note.getMd() === source, "Excel center across: document Undo restores the span and source");
+  await note.flush();
+  note.destroy(); note.el.remove();
+}
+
+{
+  const html = '<meta name="ProgId" content="Excel.Sheet"><table dir="rtl"><tbody valign="top">'
+    + '<tr style="text-align:-webkit-right"><td x:str style="vertical-align:bottom;vertical-align:justify!important">004</td>'
+    + '<td x:num="0.25">25%</td></tr></tbody></table>';
+  const parsed = planPaste({ html });
+  const table = excelTableFromPaste(parsed.block, { id: "sample", rowIds: ["r"], columnIds: ["a", "b"] });
+  const source = serializeExcelTable(table);
+  const editor = load(source);
+  const cells = [...editor.querySelectorAll(".note-excel-grid td")];
+  ok(cells.length === 2 && cells.every(cell => cell.style.direction === "rtl" && cell.style.textAlign === "right")
+    && cells[0].style.verticalAlign === "bottom" && cells[1].style.verticalAlign === "top",
+    "Excel fragment: inherited RTL and valid row and cell alignment");
+  const restored = readExcelTable(htmlToMd(editor), "sample");
+  ok(restored?.rows[0].cells[0].value.raw === "004" && restored.rows[0].cells[1].value.raw === "0.25"
+    && serializeExcelTable(restored) === source, "Excel fragment: formatted v1 survives editor save and reopen");
+}
 
 {
   const label = 'LOT-TEST-001 <img src="example">';

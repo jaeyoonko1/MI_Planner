@@ -13,7 +13,7 @@
 // margins other than the indent step, line height, borders, alignment outside tables.
 
 import {
-  applyStyle, baseStyle, collectRuns, cssPx, excelOverflowOf, hasContentOutsideTables, htmlToBlocks, isExcelHtml,
+  applyStyle, baseStyle, collectRuns, cssPx, excelOverflowOf, hasContentOutsideTables, htmlToBlocks, isDisplayed, isExcelHtml,
   PASTE_IMAGE_LIMIT, pasteNotes, registerBlockParser, runsToLines, runsToMarkdown, styleOf, tableBlockToSource, tableFromNode, textOf,
   tsvToBlock, walk,
 } from "./paste-html.js";
@@ -34,7 +34,7 @@ const HEADING = /^h([1-6])$/;
 // ---------------------------------------------------------------- small helpers --
 const hiddenNode = (node, rules) => {
   const css = styleOf(node, rules);
-  return /^none$/i.test(css.display || "") || /mso-hide:\s*all/i.test(node.attrs?.style || "") || node.attrs?.hidden !== undefined;
+  return !isDisplayed(node, css) || /mso-hide:\s*all/i.test(node.attrs?.style || "");
 };
 
 /** left margin / padding in px (0 when absent or negative) */
@@ -377,7 +377,7 @@ function walkDocument(body, doc, rules) {
     const cells = [...walk(node)].filter((n) => n.tag === "td" || n.tag === "th");
     if (cells.length === 1) {
       const cell = cells[0];
-      const excelOverflow = isExcelHtml(doc) && !hasContentOutsideTables(doc.root) && excelOverflowOf(cell);
+      const excelOverflow = isExcelHtml(doc, node) && !hasContentOutsideTables(doc.root, rules) && excelOverflowOf(cell);
       if (excelOverflow) {
         if (!hiddenNode(cell, rules) && !hiddenNode(cell.parent, rules)) emitLeaf(cell, ctx, excelOverflow);
       } else { // a layout table (Outlook) or an ordinary single cell
@@ -386,7 +386,7 @@ function walkDocument(body, doc, rules) {
       return;
     }
     const block = tableFromNode(node, rules);
-    if (block.rows.length) {
+    if (block.rows.length && block.cols) {
       for (const picture of block.pictures || []) st.remember(picture);
       st.skippedImages = (st.skippedImages || 0) + (block.skippedPictures || 0);
       tableItems(block).forEach(push);
@@ -422,6 +422,9 @@ export function documentFromParsed(parsed) {
   const { root } = parsed;
   const rules = parsed.rules || [];
   const body = bodyOf(root);
+  for (let node = body; node !== root; node = node.parent) {
+    if (hiddenNode(node, rules)) return null;
+  }
   const bodyCss = body.tag === "body" ? styleOf(body, rules) : {};
   const startPx = cssPx(bodyCss["font-size"], 16) || 16;
   const ref = referenceSize(body, rules, startPx);
@@ -601,7 +604,7 @@ export function planPaste({ html = "", text = "", keepSingleExcelCell = false, n
   let block = null;
   if (html.trim()) {
     try {
-      const input = html.length > DOC_LIMITS.html && !/<table[\s>]/i.test(html.slice(0, 20000)) ? html.slice(0, DOC_LIMITS.html) : html;
+      const input = html.length > DOC_LIMITS.html && !/<table[\s/>]/i.test(html.slice(0, 20000)) ? html.slice(0, DOC_LIMITS.html) : html;
       block = htmlToBlocks(input, { keepSingleExcelCell });
     } catch {
       block = null; // hostile / absurdly nested HTML: the plain text is still pasted

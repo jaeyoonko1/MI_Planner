@@ -26,13 +26,22 @@
 .note-editor [data-excel-visible] { padding: 0; border: 1px solid var(--line); border-radius: 8px; background: transparent; position: relative; }
 .note-editor .note-excel-grid { width: max-content; }
 .note-editor .note-excel-grid td { white-space: pre-wrap; vertical-align: bottom; position: relative; }
+.note-excel-diagonals, .note-excel-double-diagonal { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.note-excel-patterned-edge { position: absolute; pointer-events: none; }
+.note-excel-patterned-edge:is([data-side="top"], [data-side="bottom"]) { left: 0; right: 0; }
+.note-excel-patterned-edge:is([data-side="left"], [data-side="right"]) { top: 0; bottom: 0; }
+.note-excel-patterned-edge[data-side="top"] { top: 0; }
+.note-excel-patterned-edge[data-side="right"] { right: 0; }
+.note-excel-patterned-edge[data-side="bottom"] { bottom: 0; }
+.note-excel-patterned-edge[data-side="left"] { left: 0; }
 .note-editor .note-excel-grid[data-excel-fixed] { table-layout: fixed; }
 .note-editor .note-excel-grid[data-excel-fixed] td { overflow: clip; overflow-wrap: anywhere; }
 .note-editor .note-excel-grid[data-excel-fixed] td:has(> .note-excel-overflow) { overflow: visible; }
 .note-excel-overflow { display: block; position: relative; z-index: 1; white-space: pre; pointer-events: none; }
+.note-excel-overflow[data-center-across] { white-space: inherit; overflow: clip; }
 .note-excel-overflow[data-align] { display: flex; overflow-wrap: normal; }
 .note-excel-overflow[data-align="center"] { justify-content: unsafe center; }
-.note-excel-overflow[data-align="right"] { justify-content: unsafe flex-end; }
+.note-excel-overflow[data-align="right"] { justify-content: unsafe right; }
 .note-excel-overflow[data-align] > span { flex: none; }
 .note-excel-fit { display: block; }
 .note-excel-fit > span { display: inline-block; white-space: pre; overflow-wrap: normal; text-indent: 0; }

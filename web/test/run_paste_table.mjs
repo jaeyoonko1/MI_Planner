@@ -75,7 +75,7 @@ assert.equal(sourceCell(hiddenColumnExcel, 1, 0).styles["border-right"], "1pt so
 assert.equal(sourceCell(hiddenColumnExcel, 2, 1).colSpan, 1);
 assert.deepEqual(sourceCell(hiddenColumnExcel, 3, 1).value, { type: "number", raw: "0.125" });
 assert.doesNotMatch(tableBlockToSource(hiddenColumnExcel), /Entirely hidden merge|Also hidden/);
-assert.equal(clipboardToTable({ html: hiddenColumnTable }).block.cols, 4);
+assert.equal(clipboardToTable({ html: hiddenColumnTable.replace(' x:num="0.125"', "") }).block.cols, 4);
 
 // Excel rowspans include hidden worksheet rows in the HTML geometry.
 const hiddenRowsExcel = clipboardToTable({ html: `
@@ -375,6 +375,27 @@ setTableCell(t, 1, 0, "z"); // edits survive restoring the order
 sortTableRows(t, 1, 1);
 restoreRowOrder(t, order);
 assert.equal(cellText(t.rows[1].cells[0]), "z");
+
+// A fragment may combine worksheet layout with rich links and modern clipboard metadata.
+const mixed = clipboardToTable({ html: `
+  <meta name="ProgId" content="Excel.Sheet"><table dir="rtl">
+  <tbody valign="top"><tr style="text-align:-webkit-right">
+    <td x:str style="vertical-align:bottom;vertical-align:justify!important">004</td>
+    <td x:num="0.25" x:fmla="=1/4">25%</td>
+    <td><a href="https://example.invalid/unit"><span style="vertical-align:super">m</span></a>&nbsp;&micro;m</td>
+    <td style="visibility:hidden" x:str="private" x:fmla="=2">hidden<img src="hidden.png"></td>
+  </tr></tbody></table>` }).block;
+const [literal, measured, unit, hidden] = mixed.excel.cells;
+assert.deepEqual(literal.value, { type: "text", raw: "004" });
+assert.deepEqual(literal.styles, { direction: "rtl", "text-align": "right", "vertical-align": "bottom" });
+assert.equal(measured.styles["vertical-align"], "top");
+assert.deepEqual(mixed.excel.formulas, [{ row: 0, col: 1, source: "=1/4" }]);
+assert.equal(unit.displayText, "m\u00a0\u00b5m");
+assert.equal(unit.richText[0][0].script, "sup");
+assert.equal(unit.richText[0][0].href, "https://example.invalid/unit");
+assert.equal(hidden.displayText, "");
+assert.equal(hidden.value, null);
+assert.equal(mixed.pictures, undefined);
 
 // navigation
 const size = { rows: 3, cols: 2 };
