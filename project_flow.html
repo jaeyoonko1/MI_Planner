@@ -54,9 +54,13 @@ const VERIFY = {
 };
 const FLOW = {
   project: "MI_Planner",
-  updated: "2026-12-06",
+  updated: "2026-12-14",
   phases: [
     { id: "V", name: "VOC (사용자 의견)", goal: "쌓인 의견을 우선순위 1→5 순으로 먼저 처리한다 (docs/VOC.md)", tasks: [
+      { id: "V-071", title: "구조 표 검색과 열 필터", tool: "Codex", size: "M", done: true, desc: "제목·요청자·연결 본문과 표시 필드를 검색한다. 열 머리글을 끌어 순서를 바꾸고 우클릭으로 열 필터를 조합한다. 통합 검증 완료." },
+      { id: "V-072", title: "오늘 일지의 노트 링크", tool: "Codex", size: "M", done: true, desc: "연결된 노트는 본문과 확대 편집기에서 밑줄로 표시한다. Ctrl+클릭으로 이동한다. 통합 검증 완료." },
+      { id: "V-073", title: "검색 팔레트 유형과 편집기 단축키", tool: "Codex", size: "M", done: true, desc: "페이지·할일 페이지·이슈를 구분한다. 노트와 일지에서 Ctrl+/로 검색하고 Esc로 선택 영역에 복귀한다. 통합 검증 완료." },
+      { id: "V-074", title: "노트 본문 목차", tool: "Codex", size: "M", done: true, desc: "현재 위치에 목차를 삽입하고 제목 1~3을 클릭해 해당 문단으로 이동한다. 통합 검증 완료." },
       { id: "V-069", title: "[기능추가·우선2 추정] 업무 구조에서 마지막 확인 이후 변경만 보기", tool: "Codex", size: "M", done: true,
         desc: "기본 꺼짐. 새 이슈·상태·납기 전후와 상위 경로 표시, 명시적 확인과 기존 트리 복귀. DB 폴더 이동·다른 경로에서 열기·파일 교체 시 새 기준이 필요하다. Claude 교차 리뷰 및 합성 검증 통과." },
       { id: "V-068", title: "[버그·우선1 추정] 사진 노트 복붙 계층과 삭제", tool: "Codex", size: "M", done: true,

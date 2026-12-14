@@ -71,9 +71,9 @@ export const api = {
   createExcerptNote: (data) => request("POST", "/api/journal/excerpts", data, AbortSignal.timeout(15000)),
   settings: () => request("GET", "/api/settings").then((d) => d.settings),
   putSetting: (key, value) => request("PUT", `/api/settings/${key}`, { value }).then((d) => d.settings),
-  todos: (params = {}) => {
+  todos: (params = {}, signal) => {
     const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== "" && v != null && v !== false));
-    return request("GET", `/api/todos?${qs}`);
+    return request("GET", `/api/todos?${qs}`, undefined, signal, params.q ? "no-store" : undefined);
   },
   recentLinkPages: () => request("GET", "/api/search/recent-links").then((d) => d.pages),
   todoJournalLines: (id) => request("GET", `/api/todos/${id}/journal-lines`).then((d) => d.lines),

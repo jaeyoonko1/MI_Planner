@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import unicodedata
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -275,21 +276,36 @@ def list_tasks(
         args.append(parent_task_id)
     elif top_level:
         where.append("parent_task_id IS NULL")
+    search_error = None
     if q:
-        def project_note(task_id: int, note: str | None) -> str:
-            text = note or ""
-            return search_body(task_id, text) if search_body else excel_table_search.project(text)
+        needle = unicodedata.normalize("NFC", q).lower()
 
-        conn.create_function("task_search_body", 2, project_note)
-        where.append("(title LIKE ? OR task_search_body(id, note) LIKE ?)")
-        args += [f"%{q}%", f"%{q}%"]
+        def matches(task_id: int, title: str, note: str | None) -> bool:
+            nonlocal search_error
+            if needle in unicodedata.normalize("NFC", title).lower():
+                return True
+            try:
+                text = search_body(task_id, note or "") if search_body else excel_table_search.project(note or "")
+            except TaskError as error:
+                # SQLite wraps callback exceptions. Preserve the retryable search error for the caller.
+                search_error = error
+                raise
+            return needle in unicodedata.normalize("NFC", text).lower()
+
+        conn.create_function("task_search_matches", 3, matches)
+        where.append("task_search_matches(id, title, note)")
     if field_filters:
         _field_filters(conn, field_filters, where, args)
     sql = "SELECT * FROM tasks"
     if where:
         sql += " WHERE " + " AND ".join(where)
     sql += " ORDER BY (due_date IS NULL), due_date, priority, id"
-    return [_row(r) for r in conn.execute(sql, args)]
+    try:
+        return [_row(r) for r in conn.execute(sql, args)]
+    except sqlite3.OperationalError:
+        if search_error is not None:
+            raise search_error
+        raise
 
 
 def _field_filters(

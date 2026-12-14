@@ -132,7 +132,7 @@ def list_todos(
         due_within=due_within, overdue=overdue, planned_date=planned_date,
         eval_id=eval_id, page_path=page_path, parent_task_id=parent_task_id,
         top_level=top_level, q=q, field_filters=ff or None,
-        search_body=search.task_list_body(request.app.state.vault) if q else None,
+        search_body=search.task_list_body(request.app.state.vault, conn) if q else None,
         ids=id_list, planned_from=planned_from, planned_to=planned_to, due_from=due_from,
         due_to=due_to, unplanned=unplanned, marked=marked, open_only=open_only,
     )

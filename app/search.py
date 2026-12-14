@@ -2,15 +2,21 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import sys
 import unicodedata
-from collections import Counter
+from collections import Counter, OrderedDict
 from datetime import date, datetime, timedelta
+from functools import lru_cache
+from hashlib import sha256
 from html.parser import HTMLParser
+from pathlib import Path
+from threading import Lock
 from typing import Callable, Iterator
 
 from app import excel_table_search, issue_pages, journal, search_attachments
 from app.inline_format import strip_inline
 from app.repositories import tasks
+from app.search_file_version import change_token
 from app.vault import Vault, VaultError, content_revision
 
 _TOKEN = re.compile(r"<!--|\\.|(?P<ticks>\x60+)(?!\x60).*?(?<!\x60)(?P=ticks)(?!\x60)|\[\[([^\[\]\r\n]+)\]\]")
@@ -80,20 +86,127 @@ def _plain(text: str, kind: str) -> str:
     return " ".join(parser.parts)
 
 
-def task_list_body(vault: Vault) -> Callable[[int, str], str]:
-    """Read linked pages on demand. Opening the filtered list does not refresh the DB mirror."""
-    linked = {
-        page["task_id"]: (page["path"], page["type"])
-        for page in _pages(vault.tree()) if page["task_id"] is not None
+class _PageTextCache:
+    """Bound retained projections by bytes, including large rich-text pages."""
+
+    max_bytes = 32 * 1024 * 1024
+
+    def __init__(self) -> None:
+        self.entries: OrderedDict[Path, tuple[tuple, str]] = OrderedDict()
+        self.bytes_used = 0
+        self.lock = Lock()
+
+    def _lookup(self, path: Path, version: tuple) -> str | None:
+        with self.lock:
+            cached = self.entries.get(path)
+            if cached and cached[0] == version:
+                self.entries.move_to_end(path)
+                return cached[1]
+        return None
+
+    def read(self, path: Path, kind: str, uid: str) -> str:
+        for _ in range(2):
+            with path.open("rb") as stream:
+                before = change_token(stream.fileno())
+                if before is not None:
+                    version = (uid, kind, before)
+                    cached = self._lookup(path, version)
+                    if cached is not None:
+                        return cached
+                content = stream.read()
+                if before is None:
+                    version = (uid, kind, sha256(content).digest())
+                    cached = self._lookup(path, version)
+                    if cached is not None:
+                        return cached
+                    break
+                if before == change_token(stream.fileno()):
+                    break
+        else:
+            # Never cache bytes read across successive changes under either version.
+            raise tasks.TaskError("검색 중에 페이지가 변경됐어요. 다시 검색해 주세요.", 409)
+        text = _plain(content.decode("utf-8"), kind)
+        size = sys.getsizeof(text)
+        if size > self.max_bytes:
+            return text
+        with self.lock:
+            previous = self.entries.pop(path, None)
+            if previous:
+                self.bytes_used -= sys.getsizeof(previous[1])
+            self.entries[path] = (version, text)
+            self.bytes_used += size
+            while self.bytes_used > self.max_bytes or len(self.entries) > 4096:
+                _, (_, removed) = self.entries.popitem(last=False)
+                self.bytes_used -= sys.getsizeof(removed)
+        return text
+
+
+_task_page_text = _PageTextCache()
+
+
+def _pending_legacy_paths(vault: Vault, conn: sqlite3.Connection) -> dict[int, str]:
+    """Read the frozen migration candidates; completed and reused issue identities are ineligible."""
+    pending = dict(conn.execute(
+        "SELECT t.id,t.page_path FROM issue_page_legacy_backfill b "
+        "JOIN tasks t ON t.id=b.issue_id AND t.issue_uid=b.issue_uid "
+        "WHERE b.state='pending' AND t.default_page_uid IS NULL "
+        "AND NOT EXISTS (SELECT 1 FROM issue_page_links l WHERE l.issue_id=t.id "
+        "AND l.is_default=1 AND l.page_uid!='')"
+    ))
+    if not pending:
+        return {}
+    paths: dict[int, list[str]] = {}
+    for node in _pages(vault.tree()):
+        tid = node["task_id"]
+        if type(tid) is int and tid in pending:
+            meta, _ = vault.body_source(node["path"])
+            if issue_pages.legacy_marker_id(meta) == tid:
+                paths.setdefault(tid, []).append(node["path"])
+    return {
+        tid: matches[0] for tid, matches in paths.items()
+        if len(matches) == 1 and (not pending[tid] or pending[tid] == matches[0] or not vault.exists(pending[tid]))
     }
 
+
+def task_list_body(vault: Vault, conn: sqlite3.Connection) -> Callable[[int, str], str]:
+    """Resolve all registered links without reconciling task notes or modifying the vault."""
+    links: dict[int, list[tuple[str, str, bool]]] = {}
+    for tid, path, uid, primary in conn.execute(
+        "SELECT issue_id,page_path,page_uid,is_default FROM issue_page_links WHERE page_uid != ''"
+    ):
+        links.setdefault(tid, []).append((path, uid, bool(primary)))
+
+    pending_paths = _pending_legacy_paths(vault, conn)
+
+    @lru_cache(maxsize=32)
+    def linked_text(path: str, uid: str, legacy_id: int | None = None) -> str | None:
+        try:
+            meta, source = vault.body_source(path)
+            if legacy_id is not None:
+                if issue_pages.legacy_marker_id(meta) != legacy_id:
+                    return None
+            elif meta.get("page_uid") != uid:
+                return None
+            return _task_page_text.read(source, meta.get("type", "note"), uid)
+        except (VaultError, FileNotFoundError, UnicodeError):
+            return None
+
     def body(task_id: int, note: str) -> str:
-        if task_id in linked:
-            path, kind = linked[task_id]
-            note = _body(vault, path)
-            if kind == "html":
-                return _plain(note, kind)
-        return excel_table_search.project(note)
+        texts = []
+        has_live_default = False
+        for path, uid, primary in links.get(task_id, ()):
+            text = linked_text(path, uid)
+            if text is not None:
+                texts.append(text)
+                has_live_default |= primary
+        if task_id in pending_paths:
+            text = linked_text(pending_paths[task_id], "", task_id)
+            if text is not None:
+                texts.append(text)
+                has_live_default = True
+        if note and not has_live_default:
+            texts.append(_plain(note, "note"))
+        return "\n".join(texts)
 
     return body
 

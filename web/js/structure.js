@@ -19,6 +19,7 @@ import { openAddGroupSheet, openMoveSheet } from "./structmove.js";
 import { checkpoint, readCheckpoint, reviewChanges, reviewKey, reviewProjection } from "./structreview.js";
 import { click as selClick, deleteItems, isTypingTarget, moveTo, neighbourAfterRemoval, prune, selectAll, selectionAfterBranchClear, single, toggleActive } from "./structselect.js";
 import { createUndoStack } from "./structundo.js";
+import { fieldText, searchProjection, worksheetControls } from "./structure-filter.js";
 import { mountSavedViews } from "./structure-saved.js";
 import { toast } from "./toast.js";
 import { registerContext } from "./contextmenu.js";
@@ -124,7 +125,7 @@ async function renderTree(container, initialView, reloadScreen) {
     adopt(prune(cur(), new Set(index.keys())));
   }
   const issueLabel = (t) => issuePathLabel(t, levelsById.get(t.level_id));
-  const canFold = (n) => hasKids(n) && !review && !branch?.context.has(n.id);
+  const canFold = (n) => !controls.active && hasKids(n) && !review && !branch?.context.has(n.id);
   const cur = () => ({ ids: picked, anchor, active: selected });
   const adopt = (sel) => { picked = sel.ids; anchor = sel.anchor; selected = sel.active; };
 
@@ -571,8 +572,14 @@ async function renderTree(container, initialView, reloadScreen) {
     bDelete.disabled = !doomed.items.length;
     bDelete.querySelector("span").textContent = doomed.items.length > 1 ? `삭제 ${doomed.items.length}` : "삭제";
     bDelete.title = !picked.size ? "삭제할 행을 먼저 고르세요" : !doomed.items.length ? "미분류 묶음은 분류 값이 아니라 지울 수 없어요" : "휴지통으로 보내요 · Delete";
+    if (controls.active) {
+      for (const button of [bMove, bCopy, bDelete]) {
+        button.disabled = true;
+        button.title = "구조 검색과 열 필터를 해제한 뒤 실행하세요.";
+      }
+    }
     const last = history.peekUndo();
-    bUndo.disabled = !last || history.busy || patchPending;
+    bUndo.disabled = controls.active || !last || history.busy || patchPending;
     bUndo.title = last ? `${last.label} 되돌리기 · Ctrl+Z` : "되돌릴 변경이 없어요";
     // V-065: with nothing selected only the always-possible actions show; the row actions appear with a selection.
     // Hidden buttons keep their handlers (menu, keys) and their place in the tab order when shown again.
@@ -610,6 +617,7 @@ async function renderTree(container, initialView, reloadScreen) {
     info.textContent = review ? `변경 이슈 ${review.changes.size}개` : branch ? `하위 이슈 ${branch.node.items.length}개`
       : issues_() ? `${tasks.length}개 이슈 · 하위가 있는 이슈 ${groups}개` : `${tasks.length}개 이슈 · ${groups}개 그룹`;
     if (!foot.contains(info)) foot.prepend(info);
+    if (controls.active) info.textContent = `검색 결과 · 상위 경로 포함 ${rowEls.size}행`;
     const foldable = relevant.filter(canFold);
     bExpand.disabled = !foldable.some((n) => folds().has(n.id));
     bCollapse.disabled = foldable.every((n) => folds().has(n.id));
@@ -617,15 +625,117 @@ async function renderTree(container, initialView, reloadScreen) {
 
   // ---- rows ---------------------------------------------------------------------------
   const pk = () => productKey();
+  const controls = worksheetControls(kind => {
+    if (kind === "search") scheduleSearch();
+    else draw(null, true);
+  });
+  const bodyStatus = el("span", "slive");
+  bodyStatus.setAttribute("role", "status");
+  controls.bar.append(bodyStatus);
+  let searchTimer, searchRequest;
+  let appliedQuery = "", remoteMatches = new Set();
+  const valueCache = new WeakMap();
+  let columns = [], defaults = [], projection = null, headSignature = "";
+
   function drawHead() {
     const product = issues_() ? (pk() ? "상위 경로 / 제품 분류" : "상위 경로") : pk() ? "제품" : "";
-    head.replaceChildren(el("span", "", "계층 / 이슈"), el("span", "", "상태 · 완료"), ...(product ? [el("span", "h-prod", product)] : []), el("span", "h-requester", "요청자"), el("span", "", "납기"));
+    const labels = new Map([["title", "계층 / 이슈"], ["status", "상태 · 완료"]]);
+    if (product) labels.set("path", product);
+    labels.set("requester", "요청자");
+    labels.set("due_date", "납기");
+    defaults = [...labels.keys()];
+    labels.set("id", "번호");
+    labels.set("note", "저장 메모");
+    for (const f of Object.values(fields)) {
+      if (!["requester", "due_date"].includes(f.key)) labels.set("field:" + f.key, f.label);
+    }
+    columns = controls.columns(labels, defaults);
+    const signature = JSON.stringify(columns.map(key => [key, labels.get(key)]));
+    if (signature !== headSignature) {
+      headSignature = signature;
+      head.replaceChildren(...columns.map(key => {
+        const button = controls.header(key, labels, columns);
+        if (key === "path") button.classList.add("h-prod");
+        if (key === "requester") button.classList.add("h-requester");
+        return button;
+      }));
+    }
+    panel.classList.toggle("custom-columns", controls.customized);
+    panel.style.setProperty("--sheet-columns", columns.map(k => k === "title" ? "minmax(220px, 1fr)" : "104px").join(" "));
+    panel.style.setProperty("--sheet-min", (230 + 114 * (columns.length - 1)) + "px");
     panel.classList.toggle("noprod", !product);
     panel.classList.toggle("issue-hierarchy", issues_());
   }
 
+  function valuesOf(n) {
+    if (!n.task) return { title: n.label };
+    if (valueCache.has(n)) return valueCache.get(n);
+    const t = n.task;
+    const result = { title: t.title, id: `#${t.id}`, status: STATUS[t.status], requester: t.requester,
+      due_date: t.due_date, note: t.note || "",
+      level: levelsById.get(t.level_id)?.label, path: labelOf(fields[pk()], t.props?.[pk()]) };
+    const parents = [];
+    for (let p = n.parent; p; p = p.parent) parents.unshift(p.label ?? p.task.title);
+    if (issues_() && !parents.length) parents.push("최상위");
+    result.path = [...parents, result.path].filter(Boolean).join(" › ");
+    for (const f of Object.values(fields)) result["field:" + f.key] = fieldText(f, t.props?.[f.key] ?? t[f.key]);
+    valueCache.set(n, result);
+    return result;
+  }
+
+  function cancelSearch() {
+    clearTimeout(searchTimer);
+    searchRequest?.abort();
+  }
+
+  function scheduleSearch() {
+    cancelSearch();
+    const query = controls.search.value.trim();
+    if (!query || container.hidden) {
+      appliedQuery = "";
+      remoteMatches = new Set();
+      rows.inert = false;
+      bodyStatus.textContent = "";
+      if (!container.hidden) draw(null, true, false);
+      return;
+    }
+    // Keep the current selection until the complete result (including page bodies) is known.
+    rows.inert = appliedQuery !== query;
+    syncTools();
+    bodyStatus.textContent = "검색 중…";
+    const request = new AbortController();
+    searchRequest = request;
+    searchTimer = setTimeout(async () => {
+      if (!rows.isConnected || request.signal.aborted) return;
+      let matches = new Set(), message = "";
+      try {
+        const result = await api.todos({q: query}, request.signal);
+        matches = new Set(result.items.map(t => t.id));
+      } catch (error) {
+        if (!request.signal.aborted) message = `본문 검색 실패 · ${error.message}`;
+      }
+      if (request.signal.aborted || !rows.isConnected || container.hidden) return;
+      appliedQuery = query;
+      remoteMatches = matches;
+      rows.inert = false;
+      bodyStatus.textContent = message;
+      draw(null, true, false);
+    }, 150);
+  }
+
+  function refreshSearch() {
+    if (controls.search.value.trim()) scheduleSearch();
+  }
+
+  function arrangeCells(row, n) {
+    if (!controls.customized) return;
+    const cells = new Map([...row.children].map((cell, i) => [defaults[i], cell]));
+    const values = valuesOf(n);
+    row.replaceChildren(...columns.map(key => cells.get(key) ?? el("span", "c-tx", values[key] || "—")));
+  }
+
   function foldBtn(n, label) {
-    const open = !folds().has(n.id);
+    const open = projection?.context.has(n.id) || !folds().has(n.id);
     const fold = el("button", "fold");
     fold.type = "button";
     fold.tabIndex = -1;
@@ -648,12 +758,12 @@ async function renderTree(container, initialView, reloadScreen) {
   }
 
   function groupRow(n, depth) {
-    const open = !folds().has(n.id);
+    const open = projection?.context.has(n.id) || !folds().has(n.id);
     const r = el("div", "srow grp");
     const first = el("div", "c1");
     const name = el("b", "gname" + (n.none ? " none" : ""), n.label);
     name.dataset.act = "gname";
-    first.append(foldBtn(n, n.label), levelIcon(n.level), name, el("small", "lvname", n.level.label));
+    first.append(controls.active ? el("span", "fold sp") : foldBtn(n, n.label), levelIcon(n.level), name, el("small", "lvname", n.level.label));
     if (free_()) first.append(gripCell());
     r.append(first, rollCell(n));
     r.setAttribute("aria-expanded", String(open));
@@ -723,16 +833,21 @@ async function renderTree(container, initialView, reloadScreen) {
     return change;
   }
 
-  function draw(branchFallbackIds = null) {
+  function draw(branchFallbackIds = null, reuseTree = false, redrawControls = true) {
+    const previousSelection = selected;
     const prevFocus = rows.contains(document.activeElement) ? document.activeElement.closest(".srow")?.dataset.id : null;
     const scroll = rows.scrollTop;
-    drawBar();
-    drawFieldHint();
-    drawHead();
-    rebuild();
+    if (redrawControls) {
+      drawBar();
+      drawFieldHint();
+      drawHead();
+    }
+    if (!reuseTree) rebuild();
     rows.replaceChildren();
     rowEls = new Map();
-    const vis = visibleRows(tree, folds(), review ?? branch);
+    projection = searchProjection(index.values(), review ?? branch, appliedQuery, controls.filters, valuesOf, remoteMatches);
+    const vis = visibleRows(tree, folds(), projection);
+    if (controls.active && !vis.length) rows.append(el("p", "chip-note", "일치하는 항목이 없어요."));
     const visibleIds = vis.map(({ node }) => node.id);
     adopt(branchFallbackIds ? selectionAfterBranchClear(cur(), visibleIds, branchFallbackIds)
       : prune(cur(), new Set(visibleIds))); // a hidden row is never "selected"
@@ -745,6 +860,7 @@ async function renderTree(container, initialView, reloadScreen) {
     } else {
       vis.forEach(({ node: n, depth }, i) => {
         const r = n.kind === "group" ? groupRow(n, depth) : issueRow(n);
+        arrangeCells(r, n);
         r.dataset.id = n.id;
         r.setAttribute("role", "row");
         r.setAttribute("aria-level", String(depth + 1));
@@ -776,13 +892,13 @@ async function renderTree(container, initialView, reloadScreen) {
       notice.append(w);
     }
     syncTools();
-    head.hidden = Boolean(review) && !vis.length;
+    head.hidden = !controls.active && Boolean(review) && !vis.length;
     head.style.paddingRight = `calc(var(--px) + ${rows.offsetWidth - rows.clientWidth}px)`;
     if (review) rows.scrollTop = scroll;
     if (prevFocus && rowEls.has(prevFocus)) rowEls.get(prevFocus).focus({ preventScroll: true });
     else if (prevFocus) inspectorContext.focusRow();
     if (detail && (!selected || (branchFallbackIds && !picked.size))) dismissDetail();
-    else if (detail && (branchFallbackIds || (card && !document.activeElement.closest?.(".insp")))) inspectSelection();
+    else if (detail && (previousSelection !== selected || branchFallbackIds || (card && !document.activeElement.closest?.(".insp")))) inspectSelection();
   }
 
   function select(id, opts) { choose(single(id), opts); }
@@ -816,6 +932,7 @@ async function renderTree(container, initialView, reloadScreen) {
   const pathText = (assign) => Object.entries(assign).map(([k, v]) => `${fields[k]?.label ?? k} ${labelOf(fields[k], v) || "미분류"}`).join(" · ");
 
   async function placeNode(node, dest, before) {
+    if (controls.active) return say("이 작업은 구조 검색과 열 필터를 해제한 뒤 실행하세요.");
     // dest: group node or null (top level); before: sibling node or null (end)
     if (issues_()) {
       const t = node.task;
@@ -871,6 +988,7 @@ async function renderTree(container, initialView, reloadScreen) {
   }
 
   async function copySelected() {
+    if (controls.active) return say("이 작업은 구조 검색과 열 필터를 해제한 뒤 실행하세요.");
     const n = index.get(selected);
     if (!n || bCopy.disabled) return;
     try {
@@ -912,6 +1030,7 @@ async function renderTree(container, initialView, reloadScreen) {
         if (levels) view = { ...view, issue_levels: levels };
       }
       await refreshTasks();
+      refreshSearch();
     } catch { /* keep the last picture */ }
   };
 
@@ -964,6 +1083,7 @@ async function renderTree(container, initialView, reloadScreen) {
   // V-011: a group of the classification view is a classification value -> rename the option in place
   const renamable = (n) => n?.kind === "group" && (free_() || (!n.none && fields[n.key]?.type === "choice"));
   function renameGroup(n, rowEl) {
+    if (controls.active) return say("이 작업은 구조 검색과 열 필터를 해제한 뒤 실행하세요.");
     const nameEl = rowEl?.querySelector(".gname");
     if (!nameEl || !renamable(n) || rowEl.querySelector(".sedit")) return;
     const field = fields[n.key];
@@ -1035,6 +1155,7 @@ async function renderTree(container, initialView, reloadScreen) {
   }
 
   async function patchHierarchy(t, after) {
+    if (controls.active) throw new Error("상위 이슈나 수준을 바꾸려면 구조 검색과 열 필터를 해제하세요.");
     if (patchPending || history.busy) throw new Error("이전 변경을 저장하는 중이에요.");
     patchPending = true;
     syncTools();
@@ -1069,6 +1190,7 @@ async function renderTree(container, initialView, reloadScreen) {
   }
 
   async function requestDelete() {
+    if (controls.active) return say("이 작업은 구조 검색과 열 필터를 해제한 뒤 실행하세요.");
     const ids = [...picked].filter((id) => rowEls.has(id));
     if (!ids.length) { say("삭제할 행을 먼저 고르세요."); return; }
     const { items, blockedGroups } = deleteItems(ids, index, { free: free_() });
@@ -1112,6 +1234,7 @@ async function renderTree(container, initialView, reloadScreen) {
   }
 
   async function undoLast() {
+    if (controls.active) return say("이 작업은 구조 검색과 열 필터를 해제한 뒤 실행하세요.");
     if (patchPending) return;
     const e = history.takeUndo();
     if (!e) { say("되돌릴 변경이 없어요."); return; }
@@ -1132,6 +1255,7 @@ async function renderTree(container, initialView, reloadScreen) {
   }
 
   async function redoLast() {
+    if (controls.active) return say("이 작업은 구조 검색과 열 필터를 해제한 뒤 실행하세요.");
     if (patchPending) return;
     const e = history.takeRedo();
     if (!e) { say("다시 적용할 변경이 없어요."); return; }
@@ -1185,7 +1309,10 @@ async function renderTree(container, initialView, reloadScreen) {
   }
   document.addEventListener("keydown", onDocKey);
   window.addEventListener("storage", onReviewStorage);
+  window.addEventListener("focus", refreshSearch);
   detachKeys = () => {
+    cancelSearch();
+    window.removeEventListener("focus", refreshSearch);
     document.removeEventListener("keydown", onDocKey);
     window.removeEventListener("storage", onReviewStorage);
     detachKeys = null;
@@ -1193,7 +1320,7 @@ async function renderTree(container, initialView, reloadScreen) {
 
   // ---- events (delegated) --------------------------------------------------------------
   const rowOf = (e) => e.target.closest?.(".srow");
-  const toggleFold = (id) => { folds().has(id) ? folds().delete(id) : folds().add(id); draw(); };
+  const toggleFold = (id) => { if (controls.active) return; folds().has(id) ? folds().delete(id) : folds().add(id); draw(); };
 
   rows.addEventListener("mousedown", (e) => { if (e.shiftKey && rowOf(e)) e.preventDefault(); }); // no text selection while ranging
   rows.addEventListener("click", (e) => {
@@ -1397,9 +1524,12 @@ async function renderTree(container, initialView, reloadScreen) {
   });
 
   await fetchAll();
-  panel.replaceChildren(toolbar, branchBar, reviewBar, head, rows, foot);
+  const sheet = el("div", "worksheet-scroll");
+  sheet.append(head, rows);
+  panel.replaceChildren(toolbar, controls.bar, branchBar, reviewBar, sheet, foot);
   container.replaceChildren(bar, fieldHint, notice, panel);
   draw();
+  return refreshSearch;
 }
 
 export async function renderStructure(container, tab = "tree", onViewed) {
@@ -1416,7 +1546,7 @@ export async function renderStructure(container, tab = "tree", onViewed) {
   const host = el("div", "shost");
   const savedHost = el("div", "shost");
   savedHost.hidden = true;
-  let refreshSaved = null;
+  let refreshSaved = null, refreshWorksheetSearch = null;
   let shown = tab;
   let switching = false;
   const tabButtons = new Map();
@@ -1472,6 +1602,7 @@ export async function renderStructure(container, tab = "tree", onViewed) {
       shown = next;
       host.hidden = shown === "saved";
       savedHost.hidden = !host.hidden;
+      refreshWorksheetSearch?.();
       if (add) add.hidden = host.hidden;
       for (const [key, control] of tabButtons) control.setAttribute("aria-pressed", String(key === shown));
       if (shown === "saved") {
@@ -1488,7 +1619,7 @@ export async function renderStructure(container, tab = "tree", onViewed) {
       else if (tab === "rules") await renderRules(host, { reload: load });
       else {
         const view = await api.structureView();
-        await renderTree(host, view, load);
+        refreshWorksheetSearch = await renderTree(host, view, load);
         add.disabled = false;
       }
       if (container.isConnected) onViewed?.();

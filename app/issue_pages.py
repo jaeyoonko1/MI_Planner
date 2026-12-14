@@ -51,6 +51,11 @@ def legacy_conflict(conn: sqlite3.Connection, task_id: int) -> bool:
                              "AND t.issue_uid=b.issue_uid WHERE b.issue_id=? AND b.state='conflict'", (task_id,)).fetchone())
 
 
+def legacy_marker_id(meta: dict[str, Any]) -> int | None:
+    tid = meta.get("task_id")
+    return tid if type(tid) is int and not meta.get("task_uid") else None
+
+
 def _backfill_legacy(conn: sqlite3.Connection, vault: Vault) -> None:
     pending = list(conn.execute("SELECT * FROM issue_page_legacy_backfill WHERE state='pending'"))
     if not pending:
@@ -61,8 +66,8 @@ def _backfill_legacy(conn: sqlite3.Connection, vault: Vault) -> None:
         node = stack.pop()
         stack.extend(node['children'])
         meta = vault.read(node['path'])['meta']
-        tid = meta.get('task_id')
-        if type(tid) is int and not meta.get('task_uid'):
+        tid = legacy_marker_id(meta)
+        if tid is not None:
             by_task.setdefault(tid, []).append(node['path'])
     for row in pending:
         task = tasks.get(conn, row['issue_id'])

@@ -270,12 +270,15 @@ class Vault:
             n += 1
         return candidate
 
-    def read(self, rel: str) -> dict[str, Any]:
+    def body_source(self, rel: str) -> tuple[dict[str, Any], Path]:
         page = self._dir(rel)
         meta = self._read_meta(page)
-        content_file = page / _content_file(meta.get("type", "note"))
+        return meta, page / _content_file(meta.get("type", "note"))
+
+    def read(self, rel: str) -> dict[str, Any]:
+        meta, content_file = self.body_source(rel)
         content = content_file.read_bytes().decode("utf-8") if content_file.is_file() else ""
-        return {"path": self._rel(page), "meta": meta, "content": content}
+        return {"path": self._rel(content_file.parent), "meta": meta, "content": content}
 
     def content_mtime(self, rel: str) -> float | None:
         """Modification time (epoch seconds) of a page's body file, None when it has none."""
