@@ -17,11 +17,12 @@ def find(
     include_journal: bool = False,
     include_attachments: bool = False,
     include_page_identity: bool = False,
+    include_task_identity: bool = False,
     conn=Depends(get_conn),
 ) -> dict:
     return search.search(request.app.state.vault, conn, q, limit,
                          include_journal=include_journal, include_attachments=include_attachments,
-                         include_page_identity=include_page_identity)
+                         include_page_identity=include_page_identity, include_task_identity=include_task_identity)
 
 
 @router.get("/backlinks")

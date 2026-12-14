@@ -95,9 +95,8 @@ def read_page(request: Request, path: str) -> dict:
             page['linked_issues'] = issue_pages.linked_issues(conn, page['meta']['page_uid'])
             tid = page['meta'].get('task_id')
             if tid is not None:
-                row = conn.execute('SELECT issue_uid,default_page_uid FROM tasks WHERE id=?', (tid,)).fetchone()
-                if (not row or page['meta'].get('task_uid') != row['issue_uid']
-                        or page['meta']['page_uid'] != row['default_page_uid']):
+                row = conn.execute('SELECT id,issue_uid,default_page_uid FROM tasks WHERE id=?', (tid,)).fetchone()
+                if issue_pages.default_task_id(page['meta'], row) is None:
                     page['meta'] = {**page['meta'], 'task_id': None}
         finally:
             conn.close()

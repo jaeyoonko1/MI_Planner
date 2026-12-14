@@ -146,7 +146,7 @@ def _journal_matches(page: dict, query: str) -> Iterator[tuple[tuple[int, int], 
 def search(
     vault: Vault, conn: sqlite3.Connection, query: str, limit: int, *,
     include_journal: bool = False, include_attachments: bool = False,
-    include_page_identity: bool = False,
+    include_page_identity: bool = False, include_task_identity: bool = False,
 ) -> dict:
     results: dict[str, list[dict]] = {"pages": [], "tasks": []}
     if include_journal:
@@ -157,6 +157,8 @@ def search(
     if not query:
         return results
 
+    all_tasks = tasks.list_tasks(conn)
+    owners = {task["id"]: task for task in all_tasks} if include_task_identity else {}
     page_hits: list[tuple[int, dict]] = []
     journal_hits: list[tuple[tuple[int, int], dict]] = []
     attachment_hits: list[tuple[tuple[int, str, str], dict]] = []
@@ -173,18 +175,24 @@ def search(
                 match = _match(name, "", "", query)
                 if match:
                     attachment_hits.append(((match[0], _key(name), path), {"name": name, "path": path, "status": status}))
-        if page["task_id"] is not None:
-            linked[page["task_id"]] = (path, body)
+        owner = page["task_id"]
+        if include_task_identity:
+            meta = record["meta"] if record else {}
+            owner = issue_pages.default_task_id(meta, owners.get(meta.get("task_id")))
+        if owner is not None:
+            linked[owner] = (path, body)
         match = _match(title, path, body, query)
         if match:
             score, snippet = match
             hit = {"title": title, "path": path, "type": kind, "snippet": snippet}
             if include_page_identity:
                 hit.update(page_uid=page["page_uid"], created=page["created"])
+            if include_task_identity:
+                hit["task_id"] = owner
             page_hits.append((score, hit))
 
     task_hits: list[tuple[int, dict]] = []
-    for task in tasks.list_tasks(conn):
+    for task in all_tasks:
         tid, title = task["id"], task["title"]
         if tid in linked:
             path, body = linked[tid]

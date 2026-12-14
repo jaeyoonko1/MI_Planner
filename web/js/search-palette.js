@@ -17,6 +17,38 @@ function journalHash(entry) {
   return `${pageHash(entry.path)}?${params}`;
 }
 
+// A journal save can repaint a line while the search field has focus.
+function selectionPoint(editor, node, offset) {
+  let line, column;
+  if (editor.matches(".le-view")) {
+    const element = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    const body = element.closest(".le-text");
+    if (body) {
+      line = body.closest(".le-line").dataset.idx;
+      const prefix = document.createRange();
+      prefix.selectNodeContents(body);
+      prefix.setEnd(node, offset);
+      column = prefix.toString().length;
+    }
+  }
+  return () => {
+    if (editor.contains(node)) {
+      const limit = node.nodeType === Node.TEXT_NODE ? node.length : node.childNodes.length;
+      return [node, Math.min(limit, offset)];
+    }
+    if (line === undefined) return null;
+    const body = editor.querySelector(`.le-line[data-idx="${line}"] .le-text`);
+    if (!body) return null;
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    let remaining = column;
+    for (let leaf = walker.nextNode(); leaf; leaf = walker.nextNode()) {
+      if (remaining <= leaf.length) return [leaf, remaining];
+      remaining -= leaf.length;
+    }
+    return [body, body.childNodes.length];
+  };
+}
+
 export function mountSearchPalette({ commands, openIssue, openJournal, openBeside, captureOpener }) {
   const trigger = document.getElementById("search-trigger");
   const modal = text("dialog", "search-palette");
@@ -28,7 +60,7 @@ export function mountSearchPalette({ commands, openIssue, openJournal, openBesid
   input.type = "search";
   input.maxLength = 250;
   input.autocomplete = "off";
-  input.placeholder = "페이지 · 할일 · 일지 · 첨부 · 명령 검색";
+  input.placeholder = "페이지 · 할일 · 이슈 · 일지 · 첨부 · 명령 검색";
   input.setAttribute("aria-label", input.placeholder);
   input.setAttribute("role", "combobox");
   input.setAttribute("aria-haspopup", "listbox");
@@ -99,6 +131,12 @@ export function mountSearchPalette({ commands, openIssue, openJournal, openBesid
         const main = text("span", "search-result-main");
         main.append(text("b", "", item.title));
         if (item.snippet) main.append(text("small", "", item.snippet));
+        if (item.kind) {
+          const badge = text("span", "search-kind");
+          badge.dataset.kind = item.kind;
+          badge.append(icon(item.kind), item.kindLabel);
+          row.append(badge);
+        }
         row.append(main, text("small", "search-detail", item.detail));
         row.addEventListener("pointermove", () => { if (selected !== i) select(i); });
         row.addEventListener("click", () => run(i));
@@ -124,19 +162,24 @@ export function mountSearchPalette({ commands, openIssue, openJournal, openBesid
       try {
         const { pages, tasks, journal = [], attachments = [] } = await api.search(query, {
           include_journal: true, include_attachments: true, include_page_identity: Boolean(openBeside),
+          include_task_identity: true,
         });
         if (generation !== stamp || !modal.open) return;
         render([
           ["일지", journal.map(entry => ({
             title: entry.date, snippet: entry.snippet, detail: "월간 일지", run: () => openJournal(journalHash(entry)),
           }))],
-          ["페이지", pages.map(page => ({
-            ...page, detail: page.path,
-            besidePage: openBeside && page.type === "note" && (page.page_uid || page.created) ? page : null,
-            run: () => { location.hash = pageHash(page.path); },
-          }))],
-          ["할일", tasks.map(task => ({
-            ...task, detail: "#" + task.id, run: () => openIssue(task.id),
+          ["페이지", pages.map(page => {
+            const taskPage = page.task_id != null;
+            return {
+              ...page, detail: page.path, kind: taskPage ? "todo" : "doc",
+              kindLabel: taskPage ? "할일 페이지" : "페이지",
+              besidePage: openBeside && page.type === "note" && (page.page_uid || page.created) ? page : null,
+              run: () => { location.hash = pageHash(page.path); },
+            };
+          })],
+          ["할일 · 이슈", tasks.map(task => ({
+            ...task, kind: "lv-issue", kindLabel: "이슈 상세", detail: "#" + task.id, run: () => openIssue(task.id),
           }))],
           ["첨부", attachments.map(entry => ({
             title: entry.name, detail: entry.path,
@@ -151,10 +194,22 @@ export function mountSearchPalette({ commands, openIssue, openJournal, openBesid
     }, 140);
   }
 
-  function open() {
-    if (document.querySelector("dialog[open]")) return false;
+  let restoreSelection;
+  function open(fromEditor = false) {
+    const activeDialog = document.activeElement?.closest("dialog[open]");
+    if (document.querySelector("dialog[open]") && !(fromEditor && activeDialog?.matches(".le-sheet"))) return false;
     previousFocus = document.activeElement;
     handoffFocus = captureOpener?.(previousFocus);
+    const range = handoffFocus?.range;
+    restoreSelection = null;
+    if (range) {
+      const anchor = selectionPoint(previousFocus, range[0], range[1]);
+      const focus = selectionPoint(previousFocus, range[2], range[3]);
+      restoreSelection = () => {
+        const a = anchor(), b = focus();
+        if (a && b) getSelection().setBaseAndExtent(...a, ...b);
+      };
+    }
     modal.showModal();
     input.value = "";
     update();
@@ -162,9 +217,14 @@ export function mountSearchPalette({ commands, openIssue, openJournal, openBesid
     return true;
   }
 
-  trigger.addEventListener("click", open);
-  close.addEventListener("click", () => modal.close());
-  modal.addEventListener("click", event => { if (event.target === modal) modal.close(); });
+  trigger.addEventListener("click", () => open());
+  function dismiss() {
+    modal.close();
+    if (document.activeElement === previousFocus) restoreSelection?.();
+  }
+  modal.addEventListener("cancel", event => { event.preventDefault(); dismiss(); });
+  close.addEventListener("click", dismiss);
+  modal.addEventListener("click", event => { if (event.target === modal) dismiss(); });
   modal.addEventListener("close", () => {
     clearTimeout(timer);
     generation++;
@@ -190,6 +250,8 @@ export function mountSearchPalette({ commands, openIssue, openJournal, openBesid
     const command = (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey
       && event.key.toLowerCase() === "k";
     const slash = !typing && !event.ctrlKey && !event.metaKey && !event.altKey && event.key === "/";
-    if ((command || slash) && open()) event.preventDefault();
+    const editorSlash = event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
+      && event.key === "/" && target.isContentEditable && !!target.closest(".note-editor,.le-view");
+    if ((command || slash || editorSlash) && open(editorSlash)) event.preventDefault();
   });
 }

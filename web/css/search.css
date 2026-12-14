@@ -30,6 +30,14 @@
 .search-result[aria-selected="true"], .wiki-suggest button[aria-selected="true"] {
   border-color: var(--sel-bd); background: var(--sel-bg); color: var(--sel-fg);
 }
+.search-kind {
+  display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto;
+  padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--panel); color: var(--muted); font-size: var(--fs-min);
+}
+.search-kind .i { width: 15px; height: 15px; }
+.search-kind[data-kind="todo"] { color: var(--green, var(--text)); }
+.search-kind[data-kind="lv-issue"] { color: var(--accent, var(--text)); }
 .search-result-main { display: grid; flex: 1; min-width: 0; }
 .search-result b { font-weight: 560; }
 .search-result b, .search-result small, .wiki-suggest small {

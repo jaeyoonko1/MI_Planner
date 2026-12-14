@@ -20,6 +20,15 @@ def identity(vault: Vault, path: str) -> dict[str, Any]:
     return page
 
 
+def default_task_id(meta: dict[str, Any], task: sqlite3.Row | dict[str, Any] | None) -> int | None:
+    """Return the current owner only when the page and issue identify one another."""
+    if (task is not None and task["id"] == meta.get("task_id")
+            and meta.get("task_uid") and meta["task_uid"] == task["issue_uid"]
+            and meta.get("page_uid") and meta["page_uid"] == task["default_page_uid"]):
+        return task["id"]
+    return None
+
+
 def default_link(conn: sqlite3.Connection, vault: Vault, task_id: int, path: str) -> None:
     task = tasks.get(conn, task_id)
     page = identity(vault, path)
