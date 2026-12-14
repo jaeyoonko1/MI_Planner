@@ -1,5 +1,11 @@
 # WORKLOG
 
+## 2026-12-14 · V-024 접힌 노트 범위 서식 지우기
+
+- `web/js/note-format.js`의 공통 서식 지우기가 `web/js/note.js`의 접힘 검사와 펼치기를 사용한다.
+- `web/test/mdconv.html`의 합성 Edge 검사에서 기준판의 접힌 선택 보호 실패를 재현했고, 후보는 309/309건 통과했다. 혼합 목록 숨김, 보이는 커서의 접힘 유지, 선택 시작점 복귀와 Markdown 보존, 다시 선택한 글의 Ctrl+Space 서식 해제를 확인했다.
+- 서식 pytest 5건과 Node 서식·접힘 검사 통과. 전체 pytest와 독립 리뷰는 통합 담당 범위이며 물리 키보드·한글 IME는 미실행이다.
+
 ## 2026-12-14 · V-012 · Excel 붙여넣기 호환성 통합
 
 - 붙여넣기 HTML·문서·Excel 메타데이터 파서, HTML 문자 참조 목록, 노트 표 렌더러·CSS를 통합했다. 회귀 검사는 `web/test/run_paste_table.mjs`와 `web/test/mdconv.html`에 추가했다. [기존 동작과 생략 사유](V012-EXCEL.md)

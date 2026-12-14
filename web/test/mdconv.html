@@ -1058,6 +1058,37 @@ ok(!hostile.querySelector("script,img,b") && ![...hostile.querySelectorAll("*")]
     'Excel character editor: cancelling direct entry preserves the original table source');
   binding.destroy(); editor.remove();
 }
+{
+  const seed = "- Parent\n  - **Child**\n  1. Numbered child\n- Next\n";
+  const note = mountEditor({ content: seed, save: async () => {} });
+  document.body.append(note.el);
+  const ed = note.el.querySelector(".note-editor");
+  const parent = ed.querySelector("li");
+  const next = parent.nextElementSibling;
+  parent.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  const lists = [...parent.querySelectorAll(":scope > .li-fold-c")];
+  ok(lists.length === 2 && lists.every(list => getComputedStyle(list).display === "none" && !list.hasAttribute("data-n")),
+    "note fold: mixed nested lists are hidden without count indicators");
+  note.focus();
+  const sel = getSelection();
+  sel.collapse(parent.firstChild, 1);
+  const clear = note.toolbar.querySelector('button[aria-label="서식 지우기"]');
+  clear.click();
+  ok(parent.dataset.lf === "1" && sel.isCollapsed && note.getMd() === seed,
+    "note fold: clear at a visible caret keeps the child lists folded");
+  sel.setBaseAndExtent(parent.firstChild, 0, next.firstChild, 2);
+  clear.click();
+  ok(parent.dataset.lf === "0" && sel.isCollapsed && sel.anchorNode === parent.firstChild
+    && sel.anchorOffset === 0 && note.getMd() === seed, "note fold: clear reveals hidden children and preserves Markdown");
+  const child = parent.querySelector("strong,b")?.firstChild;
+  if (child) {
+    sel.setBaseAndExtent(child, 0, child, child.length);
+    ed.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", ctrlKey: true, bubbles: true, cancelable: true }));
+  }
+  ok(note.getMd() === seed.replace("**Child**", "Child"), "note fold: Ctrl+Space clears reselected visible text");
+  note.destroy();
+  note.el.remove();
+}
 await checkNotePhotos(ok);
 const n = res.length, f = res.filter((l) => l.startsWith("FAIL")).length;
 document.getElementById("out").textContent = `${f ? "FAIL" : "PASS"} summary: ${n - f}/${n}\n` + res.join("\n");

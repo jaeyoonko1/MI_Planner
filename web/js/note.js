@@ -480,6 +480,13 @@ export function mountEditor(cfg) {
     lineAction,
     insertTable: noteTables.insert,
     fold: foldAtCaret,
+    protectClearFormat: () => {
+      const range = selectionRange();
+      const owners = foldedOwners(range);
+      if (!owners.size) return false;
+      getSelection().collapse(range.startContainer, range.startOffset);
+      return revealFolded(owners);
+    },
     cleanups,
   });
   cleanups.push(registerNoteMenu(ed, { fmt, noteTables, schedule })); // V-010 right-click menu

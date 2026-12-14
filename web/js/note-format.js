@@ -186,6 +186,7 @@ export function mountFormatBar(ed, bar, o) {
   };
   const toggleHighlight = () => setHighlight(0);
   const clearFormat = () => {
+    if (o.protectClearFormat?.()) return;
     run("removeFormat");
     run("hiliteColor", "transparent");
   };
