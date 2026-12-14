@@ -72,35 +72,71 @@ export function wikiPages() {
   return pages.filter(page => !page.auto && page.type !== "journal" && page.path !== "일지" && !page.path.startsWith("일지/") && !/[\[\]\r\n]/.test(reference(page)));
 }
 
-/** Highlights resolvable [[links]] in a view and opens them with Ctrl+click, without touching its DOM. */
-export function bindWikiLinkView(view) {
-  const ranges = [];
+// Keep Markdown escaping and title spelling when formatting splits a link across DOM nodes.
+export function journalWikiCandidates(source, chars) {
+  const links = [];
+  let offset = 0;
+  for (const match of source.matchAll(MATCH)) {
+    if (source.slice(0, match.index).match(/\\+$/)?.[0].length % 2) continue;
+    while (offset < chars.length && chars[offset].a < match.index) offset++;
+    const start = offset;
+    while (offset < chars.length && chars[offset].a < match.index + match[0].length) offset++;
+    links.push({ start, end: offset, title: match[1] });
+  }
+  return links;
+}
+
+export function bindWikiLinkView(view, candidates) {
+  const ranges = new Map();
+  const name = "mi-journal-link";
   let frame = 0;
   const paint = () => {
     frame = 0;
-    if (!globalThis.CSS?.highlights || !globalThis.Highlight) return;
-    if (!CSS.highlights.has(HIGHLIGHT)) CSS.highlights.set(HIGHLIGHT, new Highlight());
-    const group = CSS.highlights.get(HIGHLIGHT);
-    for (const range of ranges.splice(0)) group.delete(range);
-    const walker = document.createTreeWalker(view, NodeFilter.SHOW_TEXT);
-    for (let node; (node = walker.nextNode());) {
-      for (const match of linkSpans(node)) {
-        const range = textRange(node, match.start, match.end);
-        ranges.push(range);
-        group.add(range);
+    const registry = globalThis.CSS?.highlights;
+    if (registry && !registry.has(name)) registry.set(name, new Highlight());
+    const group = registry?.get(name);
+    for (const range of ranges.keys()) group?.delete(range);
+    ranges.clear();
+    for (const body of view.querySelectorAll(".le-text")) {
+      const links = candidates.get(body);
+      if (!links?.length) continue;
+      const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+      let node = walker.nextNode(), base = 0;
+      for (const { start, end, title } of links) {
+        const page = resolve(title);
+        if (!page) continue;
+        while (node && base + node.length <= start) {
+          base += node.length;
+          node = walker.nextNode();
+        }
+        if (!node) break;
+        const range = document.createRange();
+        range.setStart(node, start - base);
+        while (node && base + node.length < end) {
+          base += node.length;
+          node = walker.nextNode();
+        }
+        if (!node) break;
+        range.setEnd(node, end - base);
+        ranges.set(range, page);
+        group?.add(range);
       }
     }
   };
   const enqueue = () => { if (!frame) frame = requestAnimationFrame(paint); };
   const onClick = (event) => {
     if (!(event.ctrlKey || event.metaKey)) return;
-    const caret = document.caretRangeFromPoint?.(event.clientX, event.clientY);
-    const hit = caret && linkSpans(caret.startContainer)
-      .find(({ start, end }) => caret.startOffset >= start && caret.startOffset <= end);
-    if (!hit || !view.contains(caret.startContainer)) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    location.hash = pageHash(hit.page.path);
+    if (frame) { cancelAnimationFrame(frame); paint(); }
+    for (const [range, page] of ranges) {
+      const hit = Array.from(range.getClientRects()).some(rect =>
+        event.clientX >= rect.left && event.clientX < rect.right &&
+        event.clientY >= rect.top && event.clientY < rect.bottom);
+      if (!hit) continue;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      location.hash = pageHash(page.path);
+      return;
+    }
   };
   view.addEventListener("click", onClick, true);
   document.addEventListener("wiki-catalog", enqueue);
@@ -109,7 +145,7 @@ export function bindWikiLinkView(view) {
   enqueue();
   return () => {
     cancelAnimationFrame(frame);
-    for (const range of ranges) globalThis.CSS?.highlights?.get(HIGHLIGHT)?.delete(range);
+    for (const range of ranges.keys()) globalThis.CSS?.highlights?.get(name)?.delete(range);
     view.removeEventListener("click", onClick, true);
     document.removeEventListener("wiki-catalog", enqueue);
     observer.disconnect();

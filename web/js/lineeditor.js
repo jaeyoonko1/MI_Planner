@@ -13,7 +13,7 @@ import { readJournalSelection, placeJournalSelection } from "./lineeditor-select
 import { isMenuOpen, registerContext, textGroup } from "./contextmenu.js";
 import { toast } from "./toast.js";
 import { bindJournalSuggest } from "./journal-suggest.js";
-import { bindWikiLinkView } from "./wikilinks.js";
+import { bindWikiLinkView, journalWikiCandidates } from "./wikilinks.js";
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -147,6 +147,7 @@ export function mountLineEditor(host, opts) {
   let closeSheet = null;
   let expanded = null;
   const cleanups = [];
+  const wikiCandidates = new WeakMap();
   let composition = null;
   let afterComposition = null;
   let suggest = null; // `[[` page / issue suggestions (V-023)
@@ -307,7 +308,11 @@ export function mountLineEditor(host, opts) {
       mk.contentEditable = "false";
       if (p.mark || p.bullet) row.append(mk);
       const t = el("span", "le-text");
-      t.innerHTML = textToHtml(link ? p.text.slice(0, link.index) : p.text) || "<br>";
+      const bodyText = link ? p.text.slice(0, link.index) : p.text;
+      t.innerHTML = textToHtml(bodyText) || "<br>";
+      if (bodyText.includes("[[")) {
+        wikiCandidates.set(t, journalWikiCandidates(bodyText, styledChars(bodyText)));
+      }
       if (p.mark === "x") t.classList.add("done");
       row.append(t);
       if (link) {
@@ -883,7 +888,7 @@ export function mountLineEditor(host, opts) {
     commit: (next, before) => commit(next, before),
     notify: (message) => (opts.sheet ? emit("error", message) : toast(message, { ms: 4500 })),
   });
-  cleanups.push(() => suggest.destroy(), bindWikiLinkView(view));
+  cleanups.push(() => suggest.destroy(), bindWikiLinkView(view, wikiCandidates));
 
   // -- expand side sheet (double click)
   function openSheet(caret, source) {

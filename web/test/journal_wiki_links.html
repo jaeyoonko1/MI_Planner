@@ -1,0 +1,56 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Journal wiki links</title>
+<link rel="stylesheet" href="../css/theme.css">
+<link rel="stylesheet" href="../css/lineeditor.css">
+<div id="journal"></div>
+<output>running</output>
+<script type="module">
+import { mountLineEditor } from "../js/lineeditor.js";
+import { pageHash, setWikiPages } from "../js/wikilinks.js";
+
+const result = document.querySelector("output");
+const assert = (ok, msg) => { if (!ok) throw new Error(msg); };
+const frame = () => new Promise(requestAnimationFrame);
+try {
+  const page = (title, path) => ({ title, path, children: [] });
+  setWikiPages([page("노트", "A/노트"), page("중복", "A/중복"), page("중복", "B/중복")]);
+  const source = String.raw`앞 [[ 노트 ]] \[[노트]] [[중복]] [[A/중복]] [[없음]] 끝`;
+  let saved;
+  const editor = mountLineEditor(document.querySelector("#journal"), {
+    value: source, save: async text => { saved = text; }, expand: { title: "확대" },
+  });
+  async function check(view) {
+    await frame();
+    await frame();
+    const ranges = [...CSS.highlights.get("mi-journal-link")].filter(r => view.contains(r.startContainer));
+    assert(JSON.stringify(ranges.map(String)) === '["[[ 노트 ]]","[[A/중복]]"]', "resolved ranges");
+    const text = view.querySelector(".le-text");
+    const style = getComputedStyle(text, "::highlight(mi-journal-link)");
+    assert(style.textDecorationLine.includes("underline"), "link underline");
+    const rect = ranges[0].getBoundingClientRect();
+    const click = ctrlKey => text.dispatchEvent(new MouseEvent("click", {
+      bubbles: true, ctrlKey, clientX: rect.left + 3, clientY: rect.top + rect.height / 2,
+    }));
+    view.focus();
+    click(false);
+    assert(!location.hash && document.activeElement === view, "ordinary editing");
+    click(true);
+    assert(location.hash === pageHash("A/노트"), "Ctrl+click");
+    history.replaceState(null, "", location.pathname);
+  }
+  await check(document.querySelector("#journal .le-view"));
+  editor.expand();
+  await check(document.querySelector(".le-sheet[open] .le-view"));
+  document.querySelector(".le-close").click();
+  await frame();
+  editor.edit(source.length);
+  const view = document.querySelector("#journal .le-view");
+  view.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  view.querySelector(".le-text").lastChild.appendData("한");
+  view.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "한" }));
+  await editor.flush();
+  assert(saved === source + "한", "composition preserves Markdown on save");
+  result.textContent = "PASS";
+} catch (error) { result.textContent = "FAIL " + error.stack; }
+</script>

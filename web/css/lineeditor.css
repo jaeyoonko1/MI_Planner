@@ -172,3 +172,5 @@
 .insp-journal-list li { display: flex; gap: 10px; min-width: 0; }
 .insp-journal-list a { flex: none; color: var(--blue); font-variant-numeric: tabular-nums; }
 .insp-journal-list span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+
+.le-text::highlight(mi-journal-link) { color: var(--blue); text-decoration: underline; }
