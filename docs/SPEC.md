@@ -906,3 +906,9 @@ mi-excel-table v1/v2의 기존 구조를 유지하고 richText run은 text/style
 
 ## V-054 셀 작업과 숨김 기록
 표 v1/v2와 HTTP API/DB에는 필드를 추가하지 않는다. 별도 v1 visibility 주석은 stable 표/행/열 ID에 결합하며 유효한 유일 기록만 검색에서 제외한다. 셀 이동은 빈 주소까지 동시 매핑하고 수식/차트/조건 규칙을 한 문서 expected·Undo 단위로 준비한다. 표현 불가 참조는 원문 보존·전체 거부다. 상세 계약은 [V054-TABLE-OPERATIONS](V054-TABLE-OPERATIONS.md)를 따른다.
+
+### 페이지 트리 아이콘 (V-076)
+
+페이지 행의 우클릭 메뉴에서 모양과 색을 각각 선택한다. 기본값은 해당 속성만 제거하여 기존 페이지 종류·최상위 트리의 표현을 복원한다. 선택값은 페이지 폴더의 `_page.json`에 저장되며 트리 응답은 유효한 선택값만 포함한다.
+
+`PATCH /api/pages/icon?path=…` 요청은 `page_uid`, `field`, `previous`, `value` 네 필드를 받는다. `icon_shape`는 doc/book/flag/cube/cal/sparkle, `icon_color`는 blue/cyan/violet/green/yellow/red를 허용한다. 이전 값과 새 값에서 null은 기본값이다. 성공 응답은 수정한 속성과 값이다. 서버는 저장 잠금 안에서 UID와 해당 속성의 이전 값을 비교해 불일치하면 409, 없는 페이지는 404, 잘못된 선택은 422를 반환한다.

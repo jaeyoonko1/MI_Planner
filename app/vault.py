@@ -24,11 +24,20 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_VAULT_PATH = ROOT / "vault"
 PAGE_TYPES = {"note", "html", "journal", "board", "table"}
 META = "_page.json"
+PAGE_ICON_OPTIONS = {
+    "icon_shape": ("doc", "book", "flag", "cube", "cal", "sparkle"),
+    "icon_color": ("blue", "cyan", "violet", "green", "yellow", "red"),
+}
 ISSUE_FILES = ".issue-files"  # images of issues that have no page yet: <vault>/.issue-files/<task id>/
 RESERVED_DIRS = {"files"}  # attachments live here, never pages
 IMAGE_EXTS = {".png", ".jpg", ".gif", ".webp", ".bmp"}  # no svg: it can carry script
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 _BAD_CHARS = re.compile(r'[\/:*?"<>|\x00-\x1f]')
+
+
+def page_icon_value(meta: dict, field: str) -> str | None:
+    value = meta.get(field)
+    return value if value in PAGE_ICON_OPTIONS[field] else None
 
 
 class VaultError(Exception):
@@ -168,6 +177,9 @@ class Vault:
                 "auto": bool(meta.get("auto")),
                 "children": self.tree(d, include_page_identity=include_page_identity),
             }
+            for field in PAGE_ICON_OPTIONS:
+                if (value := page_icon_value(meta, field)) is not None:
+                    node[field] = value
             if include_page_identity:
                 node["page_uid"] = meta.get("page_uid")
             out.append(node)
@@ -409,6 +421,26 @@ class Vault:
                 if f.is_file() and f.suffix.lower() in IMAGE_EXTS and not (dest / f.name).exists():
                     dest.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(f, dest / f.name)
+
+    def set_page_icon(self, rel: str, uid: str, field: str, previous: str | None, value: str | None) -> None:
+        with self.content_lock():
+            if field not in PAGE_ICON_OPTIONS or any(
+                item is not None and item not in PAGE_ICON_OPTIONS[field] for item in (previous, value)
+            ):
+                raise VaultError("지원하지 않는 아이콘 설정이에요.", 422)
+            page = self._dir(rel, must_exist=False).resolve()
+            if page == self.root.resolve() or not page.is_relative_to(self.root.resolve()):
+                raise VaultError("잘못된 페이지 경로예요.")
+            if not (page / META).is_file():
+                raise VaultError("페이지가 이동했거나 삭제됐어요.", 404)
+            meta = self._read_meta(page)
+            if meta.get("page_uid") != uid or page_icon_value(meta, field) != previous:
+                raise VaultError("페이지 또는 아이콘 설정이 변경됐어요. 다시 선택해 주세요.", 409)
+            if value is None:
+                meta.pop(field, None)
+            else:
+                meta[field] = value
+            self._write_meta(page, meta)
 
     def set_note_layout(self, rel: str, layout: dict[str, Any]) -> None:
         with self.content_lock():

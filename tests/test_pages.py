@@ -1,5 +1,7 @@
 from base64 import b64decode
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 
 import pytest
 from fastapi.testclient import TestClient
@@ -223,3 +225,53 @@ def test_path_traversal_rejected(client, bad) -> None:
 def test_bad_title_and_type(client) -> None:
     assert client.post("/api/pages", json={"title": "///"}).status_code == 400
     assert client.post("/api/pages", json={"title": "x", "type": "zzz"}).status_code == 400
+
+
+def test_icon_edits_merge_and_guard_identity(client):
+    path = "Icon sample"
+    params = {"path": path}
+    client.post("/api/pages", json={"title": path}).raise_for_status()
+    uid = client.get("/api/pages", params=params).json()["meta"]["page_uid"]
+
+    def edit(field, previous, value):
+        return client.patch("/api/pages/icon", params=params, json={
+            "field": field, "previous": previous, "value": value, "page_uid": uid,
+        })
+
+    vault = client.app.state.vault
+    vault.set_meta(path, custom={"keep": True})
+    edit("icon_color", None, "blue").raise_for_status()
+    edit("icon_shape", None, "flag").raise_for_status()
+    assert edit("icon_shape", None, "doc").status_code == 409
+    for field, value in [("icon_color", "url(x)"), ("icon_shape", "<svg>"), ("title", "doc")]:
+        assert edit(field, None, value).status_code == 422
+    edit("icon_color", "blue", None).raise_for_status()
+    meta = vault.read(path)["meta"]
+    assert meta["custom"] == {"keep": True} and meta["icon_shape"] == "flag"
+    assert "icon_color" not in meta
+    client.patch("/api/pages", params=params, json={"title": "Renamed"}).raise_for_status()
+    client.post("/api/pages", json={"title": path}).raise_for_status()
+    assert edit("icon_shape", None, "flag").status_code == 409
+    assert "icon_shape" not in vault.read(path)["meta"]
+
+
+def test_concurrent_icon_edits_from_independent_vaults(client):
+    from app.vault import Vault
+
+    path = "Concurrent sample"
+    client.post("/api/pages", json={"title": path}).raise_for_status()
+    uid = client.get("/api/pages", params={"path": path}).json()["meta"]["page_uid"]
+    start = Barrier(2)
+
+    def edit(field, value):
+        vault = Vault(client.vault_dir)
+        start.wait(timeout=5)
+        vault.set_page_icon(path, uid, field, None, value)
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        shape = workers.submit(edit, "icon_shape", "book")
+        color = workers.submit(edit, "icon_color", "red")
+        shape.result(timeout=10)
+        color.result(timeout=10)
+    meta = client.app.state.vault.read(path)["meta"]
+    assert (meta["icon_shape"], meta["icon_color"]) == ("book", "red")

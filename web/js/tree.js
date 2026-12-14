@@ -1,6 +1,7 @@
 // Sidebar page tree (D-24, changed by V-025): every top-level tree is listed in its saved order; keyboard navigation, drag to move/reorder.
 // `일지` and `MI 공정업무` are system trees (fixed folder, only a display name); the others can be added, renamed, reordered, trashed.
 // Titles are inserted with textContent (never innerHTML).
+import { api } from "./api.js";
 import { icon } from "./icons.js";
 import { registerContext } from "./contextmenu.js";
 import { ghostRoots, visibleRoots } from "./tree-visibility.js";
@@ -19,6 +20,9 @@ const DEFAULT_STYLE = { icon: "doc", color: "var(--muted)" };
 const isRoot = (path) => !path.includes("/");
 const SYSTEM_REASON = "시스템 트리라 지울 수 없어요 (일지 자동 생성과 할일 자동 배치가 이 폴더를 써요)";
 const TYPE_ICON = { note: "note", html: "code", journal: "cal", board: "board", table: "board" };
+
+const SHAPES = { doc: "문서", book: "책", flag: "깃발", cube: "큐브", cal: "달력", sparkle: "별" };
+const COLORS = { blue: "파랑", cyan: "청록", violet: "보라", green: "초록", yellow: "노랑", red: "빨강" };
 
 function readTreeFoldState() {
   try {
@@ -133,8 +137,9 @@ function buildNode(n, level, opts, spec) {
 
   const tw = span("tw" + (isOpen ? " open" : ""), hasKids ? icon("chev") : null);
   tw.addEventListener("click", (e) => { e.stopPropagation(); toggle(n.path, hasKids); });
-  const ty = span("ty", icon(spec ? spec.icon : n.task_id ? "todo" : TYPE_ICON[n.type] ?? "note"));
-  ty.style.color = spec ? spec.color : "var(--dim)";
+  const shape = Object.hasOwn(SHAPES, n.icon_shape) ? n.icon_shape : spec?.icon ?? (n.task_id ? "todo" : TYPE_ICON[n.type] ?? "note");
+  const ty = span("ty", icon(shape));
+  ty.style.color = Object.hasOwn(COLORS, n.icon_color) ? `var(--${n.icon_color})` : spec?.color ?? "var(--dim)";
   const tags = [];
   if (n.task_id) tags.push(span("tag", "#" + n.task_id));
   if (n.type === "html") tags.push(span("tag html", "HTML"));
@@ -162,6 +167,27 @@ function familyOf(nodes) {
   const walk = (list, parent) => { for (const n of list) { map.set(n.path, { parent, list }); walk(n.children, n); } };
   walk(nodes, null);
   return map;
+}
+
+function iconOptions(node, field, choices) {
+  const previous = node[field] ?? null;
+  const select = async (value) => {
+    try {
+      let uid = node.page_uid;
+      if (!uid) {
+        const { meta } = await api.page(node.path);
+        if (!node.created || meta.created !== node.created) throw new Error("페이지가 변경됐어요. 다시 선택해 주세요.");
+        uid = meta.page_uid;
+      }
+      await api.setPageIcon(node.path, { page_uid: uid, field, previous, value });
+    } finally {
+      document.dispatchEvent(new CustomEvent("tree-reload"));
+    }
+  };
+  return [[null, "기본값"], ...Object.entries(choices)].map(([value, label]) => ({
+    label, radio: true, checked: previous === value, run: () => select(value),
+    swatch: field === "icon_color" ? (value ? `var(--${value})` : "auto") : undefined,
+  }));
 }
 
 function pageMenu(n, level, spec, row, opts) {
@@ -196,6 +222,10 @@ function pageMenu(n, level, spec, row, opts) {
     [
       { label: system ? "표시 이름 바꾸기" : "이름 변경", icon: "edit", disabled: kind ? `${kind}는 이름을 바꿀 수 없어요` : false, run: () => startRename(row, n, opts, spec) },
       { label: "이동", icon: "move-to", items: moveItems },
+    ],
+    [
+      { label: "아이콘 모양", icon: "doc", items: iconOptions(n, "icon_shape", SHAPES) },
+      { label: "아이콘 색", icon: "sparkle", items: iconOptions(n, "icon_color", COLORS) },
     ],
     [
       { label: "경로 복사", icon: "copy", run: () => navigator.clipboard?.writeText(n.path) },

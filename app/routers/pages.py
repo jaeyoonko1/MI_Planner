@@ -32,6 +32,13 @@ class PageUpdate(BaseModel):
     order: Optional[int] = None
 
 
+class PageIconUpdate(BaseModel, extra="forbid"):
+    page_uid: str = Field(min_length=1)
+    field: Literal["icon_shape", "icon_color"]
+    previous: str | None
+    value: str | None
+
+
 class PageRestore(BaseModel):
     trashed: str
     original: str
@@ -127,6 +134,12 @@ def write_page(request: Request, path: str, body: PageContent) -> dict:
             conn.close()
         record_saved(request, page)
     return {**page, "content_revision": content_revision(page["content"])}
+
+
+@router.patch("/icon")
+def update_icon(request: Request, path: str, body: PageIconUpdate) -> dict:
+    _vault(request).set_page_icon(path, body.page_uid, body.field, body.previous, body.value)
+    return {body.field: body.value}
 
 
 @router.put("/layout")

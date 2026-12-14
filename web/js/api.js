@@ -39,6 +39,7 @@ export const api = {
   tree: ({ includePageIdentity = false } = {}) => request("GET",
     "/api/pages/tree" + (includePageIdentity ? "?include_page_identity=true" : "")).then((d) => d.tree),
   page: (path) => request("GET", `/api/pages${q(path)}`),
+  setPageIcon: (path, body) => request("PATCH", "/api/pages/icon" + q(path), body),
   writePage: (path, content, revision, expectedPageUid) => request("PUT", `/api/pages${q(path)}`, {
     content, content_revision: revision, expected_page_uid: expectedPageUid,
   }),
