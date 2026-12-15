@@ -138,14 +138,15 @@ export function segment(md) {
 export const joinBlocks = (seg) => seg.pre + seg.blocks.map((b) => b.src + b.gap).join("") + seg.rest;
 
 /** Nested items of a list block: [{type, mark, text, kids: [...]}] (children are the deeper-indented lines). */
-export function listTree(src) {
+export function listTree(src, mixed = false) {
   const root = { kids: [] };
   const stack = [{ ind: -1, node: root }];
   for (const line of src.split(/\r\n?|\n/)) {
-    const p = parseListLine(line);
+    let p = parseListLine(line);
+    if (!p && mixed) p = { ind: line.match(/^ */)[0].length, type: "ul", text: line.trim(), mark: null, plain: true };
     if (!p) continue;
     while (stack.length > 1 && stack[stack.length - 1].ind >= p.ind) stack.pop();
-    const node = { type: p.type, mark: p.mark, text: p.text, kids: [] };
+    const node = { plain: !!p.plain, depth: Math.floor(p.ind / 2), type: p.type, mark: p.mark, text: p.text, kids: [] };
     stack[stack.length - 1].node.kids.push(node);
     stack.push({ ind: p.ind, node });
   }

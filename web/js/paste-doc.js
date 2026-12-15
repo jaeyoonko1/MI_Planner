@@ -235,7 +235,7 @@ function tableItems(table) {
   }))];
 }
 
-function walkDocument(body, doc, rules) {
+function walkDocument(body, doc, rules, keepListGaps) {
   const st = {
     rules,
     items: [],
@@ -289,7 +289,7 @@ function walkDocument(body, doc, rules) {
     const lines = runsToLines(collectRuns(content, style, rules, [], { image: st.image }));
     const mark = takeMark(li, lines);
     const line = mergeLines(lines);
-    if (line.length) push({ k: "li", depth: structural + ctx.baseDepth, ordered: ordered && mark === null, mark, lines: [line] });
+    if (line.length || keepListGaps && !content.children.some(c => c.tag && c.tag !== "br")) push({ k: "li", empty: !line.length, depth: structural + ctx.baseDepth, ordered: ordered && mark === null, mark, lines: [line] });
     for (const nested of li.children) {
       if (nested.tag === "ul" || nested.tag === "ol") emitList(nested, { ...ctx, listDepth: structural, style });
     }
@@ -343,6 +343,11 @@ function walkDocument(body, doc, rules) {
     flushLoose(loose, ctx);
     if (child.attrs["data-raw"] !== undefined && child.attrs["data-src"]) { // a block copied from a note: its text is the truth
       push({ k: "raw", src: child.attrs["data-src"] });
+      return;
+    }
+    if (keepListGaps && (tag === "div" || tag === "p")
+        && child.children.every(n => n.tag === "br" || (n.text !== undefined && !n.text.trim()))) {
+      push({ k: "gap" });
       return;
     }
     if (tag === "ul" || tag === "ol") { emitList(child, { ...ctx, listDepth: ctx.listDepth ?? -1 }); return; }
@@ -418,7 +423,7 @@ const bodyOf = (root) => {
 };
 
 /** Parser registered with paste-html.js: any clipboard HTML that is more than a table becomes a document block. */
-export function documentFromParsed(parsed) {
+export function documentFromParsed(parsed, { keepListGaps = false } = {}) {
   const { root } = parsed;
   const rules = parsed.rules || [];
   const body = bodyOf(root);
@@ -428,10 +433,14 @@ export function documentFromParsed(parsed) {
   const bodyCss = body.tag === "body" ? styleOf(body, rules) : {};
   const startPx = cssPx(bodyCss["font-size"], 16) || 16;
   const ref = referenceSize(body, rules, startPx);
-  const { st, walkChildren } = walkDocument(body, parsed, rules);
+  const { st, walkChildren } = walkDocument(body, parsed, rules, keepListGaps);
   const style = { ...baseStyle(), px: startPx, size: 0, ref };
   walkChildren(body, { style, indentPx: 0, listDepth: -1, baseDepth: 0 });
-  const items = st.items;
+  const asBullets = keepListGaps && st.items.length > 1 && !st.images.size
+    && st.items.every(item => item.k === "gap" || item.k === "p" || (item.k === "li" && !item.ordered));
+  const items = asBullets ? st.items.map(item => item.k === "li" ? item : {
+    k: "li", depth: item.level || 0, ordered: false, mark: null, empty: item.k === "gap", lines: item.lines || [[]],
+  }) : st.items.filter(item => item.k !== "gap");
   const block = {
     type: "doc",
     items,
@@ -481,7 +490,7 @@ function listBlocks(group, format, refs, eol) {
   let rootOrdered = null;
   for (const item of group) {
     const text = lineText(item, format, refs);
-    if (!text && item.mark === null && !item.lines.some(line => line.some(run => run.image))) continue;
+    if (!text && !item.empty && item.mark === null && !item.lines.some(line => line.some(run => run.image))) continue;
     const depth = Math.max(0, Math.min(item.depth - shift, prev + 1, DOC_LIMITS.level));
     const ordered = item.ordered;
     if (depth === 0 && rootOrdered !== null && rootOrdered !== ordered) { // a different list type starts a new block
@@ -600,12 +609,12 @@ export function docNotes(block, failed = {}, refs = new Map(), richTables = new 
  * Clipboard -> what to paste: `{ kind: "table", block, via }`, `{ kind: "doc", block }` or null (plain text paste).
  * Order: a sheet (only a table) > a document (anything richer than one plain line) > tab separated text.
  */
-export function planPaste({ html = "", text = "", keepSingleExcelCell = false, notePictures = false }) {
+export function planPaste({ html = "", text = "", keepSingleExcelCell = false, notePictures = false, keepListGaps = false }) {
   let block = null;
   if (html.trim()) {
     try {
       const input = html.length > DOC_LIMITS.html && !/<table[\s/>]/i.test(html.slice(0, 20000)) ? html.slice(0, DOC_LIMITS.html) : html;
-      block = htmlToBlocks(input, { keepSingleExcelCell });
+      block = htmlToBlocks(input, { keepSingleExcelCell, keepListGaps });
     } catch {
       block = null; // hostile / absurdly nested HTML: the plain text is still pasted
     }

@@ -16,6 +16,7 @@ assert.equal(excerptFileUrl("files/.journal-2026-12/../../private.png"), null);
 assert.equal(excerptFileUrl("files/photo.png"), null);
 
 const numbered = "  8. **선택한 하위 문단**";
-assert.match(mdToHtml(numbered, undefined, true), /<ol[^>]*margin-inline-start:22px[^>]*start="8"/);
-assert.doesNotMatch(mdToHtml(numbered), /margin-inline-start|start="8"/);
+assert.match(mdToHtml(numbered, undefined, true), /<ol[^>]*--note-depth:1[^>]*--note-list-step, 22px[^>]*start="8"/);
+assert.match(mdToHtml(numbered), /data-base-depth="1"/);
+assert.doesNotMatch(mdToHtml(numbered), /start="8"/);
 console.log("Journal excerpt renderer checks passed");

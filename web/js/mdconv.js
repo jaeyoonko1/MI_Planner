@@ -120,7 +120,7 @@ export function inlineToHtml(text, fileUrl) {
 
 const HEAD_RE = /^(#{1,3})[ \t]+(.*)$/;
 
-function listHtml(nodes, inl, forceType) {
+function listHtml(nodes, inl, forceType, base = 0) {
   let out = "";
   let i = 0;
   while (i < nodes.length) {
@@ -129,8 +129,10 @@ function listHtml(nodes, inl, forceType) {
     while (i < nodes.length && (forceType || nodes[i].type === t)) {
       const n = nodes[i++];
       const body = inl(n.text);
-      const kids = n.kids.length ? listHtml(n.kids, inl) : "";
-      items += `<li${n.mark !== null && t === "ul" ? ` data-m="${n.mark}"` : ""}>${body || "<br>"}${kids}</li>`;
+      const kids = n.kids.length ? listHtml(n.kids, inl, undefined, n.depth + 1) : "";
+      const extra = Math.max(0, n.depth - base);
+      const indent = extra ? ` data-indent="${extra}" style="--note-depth:${Math.min(extra, 10)}"` : "";
+      items += `<li${n.plain ? " data-plain" : ""}${indent}${n.mark !== null && t === "ul" ? ` data-m="${n.mark}"` : ""}>${body || "<br>"}${kids}</li>`;
     }
     out += `<${t}>${items}</${t}>`;
   }
@@ -467,10 +469,24 @@ function rawHtml(b, at, numberMarkdown) {
 export function mdToHtml(md, fileUrl = (f) => f, journalExcerpt = false, numberMarkdown = md) {
   const seg = segment(md);
   const inl = (t) => inlineToHtml(t, fileUrl);
-  const out = seg.blocks.map((b, k) => {
+  // Adjacent paragraphs and bullets can belong to one outline. Keep raw blocks and blank separators intact.
+  const blocks = [];
+  for (const block of seg.blocks) {
+    const last = blocks.at(-1);
+    if (!journalExcerpt && last && /^(?:\r\n|\r|\n)$/.test(last.gap)
+        && ["list", "p", "mixed"].includes(last.kind) && ["list", "p"].includes(block.kind)
+        && (last.kind === "mixed" || last.kind !== block.kind)
+        && !/(?:^|\n)\s*\d+[.)](?:\s|$)/.test(last.src) && !/^\s*\d+[.)](?:\s|$)/.test(block.src)
+        && (last.kind === "mixed" || /(?:^|\n) {2}/.test(last.src) || /^ {2}/.test(block.src))) {
+      last.src += last.gap + block.src;
+      last.gap = block.gap;
+      last.kind = "mixed";
+    } else blocks.push({ ...block });
+  }
+  const out = blocks.map((b, k) => {
     const at = ` data-src="${escAttr(b.src)}" data-gap="${escAttr(b.gap)}" data-i="${k}"`
       + (k === 0 && seg.pre ? ` data-pre="${escAttr(seg.pre)}"` : "")
-      + (k === seg.blocks.length - 1 ? ' data-end="1"' : "");
+      + (k === blocks.length - 1 ? ' data-end="1"' : "");
     if (b.kind === "h") {
       const m = HEAD_RE.exec(b.src.replace(/\s+$/, ""));
       return `<h${m[1].length}${at}>${inl(m[2])}</h${m[1].length}>`;
@@ -481,13 +497,16 @@ export function mdToHtml(md, fileUrl = (f) => f, journalExcerpt = false, numberM
       const indent = depth ? ` data-indent="${depth}" style="--note-depth:${Math.min(depth, 10)}"` : "";
       return `<div${at}${indent}>${inl(b.src.trim())}</div>`;
     }
-    if (b.kind === "list") {
-      const tree = listTree(b.src);
+    if (b.kind === "list" || b.kind === "mixed") {
+      const tree = listTree(b.src, b.kind === "mixed");
       const marker = journalExcerpt && /^([ \t]*)(?:(\d+)[.)]|[-*+])/.exec(b.src);
-      const depth = marker ? Math.floor(marker[1].replace(/\t/g, "  ").length / STEP) : 0;
-      const indent = depth ? ` style="margin-inline-start:${22 * Math.min(depth, 10)}px"` : "";
+      const depth = !journalExcerpt ? tree.reduce((min, n) => Math.min(min, n.depth), tree[0].depth) : marker ? Math.floor(marker[1].replace(/\t/g, "  ").length / STEP) : 0;
+      const visibleDepth = Math.min(depth, 10);
+      // The read-only journal preview also renders this markup, outside the note editor stylesheet.
+      const previewMargin = journalExcerpt ? ";margin-inline-start:calc(var(--note-depth) * var(--note-list-step, 22px))" : "";
+      const indent = depth ? ` data-base-depth="${depth}" style="--note-depth:${visibleDepth}${previewMargin}"` : "";
       const number = marker && marker[2] && /^\d{1,9}$/.test(marker[2]) ? ` start="${marker[2]}"` : "";
-      return listHtml(tree, inl, tree[0].type).replace(/^<(ul|ol)>/, `<$1${at}${indent}${number}>`);
+      return listHtml(tree, inl, tree[0].type, depth).replace(/^<(ul|ol)>/, `<$1${at}${indent}${number}>`);
     }
     return rawHtml(b, at, numberMarkdown);
   });
@@ -650,10 +669,12 @@ function itemText(li) {
     else body.append(c.cloneNode(true));
   }
   const text = inl(body).replace(/\s*\n\s*/g, " ").trim();
+  if (li.hasAttribute("data-plain")) return { text: paragraphText(text), subs };
   return { text: /^\[[ xX*!]\](\s|$)/.test(text) ? "\\" + text : text, subs };
 }
 
 function listLines(list, depth, out) {
+  depth += Number(list.dataset.baseDepth) || 0;
   const ordered = list.tagName === "OL";
   let i = 0;
   for (const li of list.children) {
@@ -666,8 +687,10 @@ function listLines(list, depth, out) {
     const { text, subs } = itemText(li);
     const m = li.getAttribute("data-m");
     const mark = !ordered && MARK_VALUES.includes(m) ? `[${m}] ` : "";
-    out.push((" ".repeat(depth * 2) + (ordered ? `${i}. ` : "- ") + mark + text).replace(/\s+$/, ""));
-    subs.forEach((s) => listLines(s, depth + 1, out));
+    const level = depth + (Number(li.dataset.indent) || 0);
+    const marker = li.hasAttribute("data-plain") ? "" : (ordered ? `${i}. ` : "- ");
+    out.push((" ".repeat(level * STEP) + marker + mark + text).replace(/\s+$/, ""));
+    subs.forEach((s) => listLines(s, level + 1, out));
   }
 }
 

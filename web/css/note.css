@@ -1,6 +1,8 @@
 /* note editor (P3-02). Loaded by note.js on first use. */
 .note-host { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
-.note-editor { padding: 14px 18px; min-height: 360px; outline: none; line-height: 1.7; }
+.note-editor { --note-list-step: 24px; padding: 14px 18px; min-height: 360px; outline: none; line-height: 1.7; }
+.note-editor.note-journal-excerpt { --note-list-step: 22px; }
+.note-editor.note-journal-excerpt > :is(ul, ol) { padding-left: 24px; }
 .note-editor h1 { font-size: 24px; margin: 14px 0 6px; }
 .note-editor h2 { font-size: 20px; margin: 12px 0 6px; }
 .note-editor h3 { font-size: 17px; margin: 10px 0 4px; }
@@ -8,8 +10,11 @@
 .note-editor a[data-md] { color: var(--accent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: text; border-radius: 2px; }
 .note-editor a[data-md]:hover { text-decoration-thickness: 2px; }
 .note-editor code { background: var(--bg); border-radius: 4px; padding: 0 4px; font-family: Consolas, monospace; }
-.note-editor ul, .note-editor ol { margin: 4px 0; padding-left: 24px; }
+.note-editor ul, .note-editor ol { margin: 4px 0; padding-left: var(--note-list-step); }
 .note-editor > [data-indent] { padding-inline-start: calc(var(--note-depth) * 22px); }
+.note-editor :is(ul, ol)[data-base-depth],
+.note-editor li[data-indent] { margin-inline-start: calc(var(--note-depth) * var(--note-list-step)); }
+.note-editor li[data-plain] { list-style: none; }
 .note-editor li[data-m] { list-style: none; position: relative; }
 .note-editor li[data-m]::before { content: "☐"; position: absolute; left: -20px; cursor: pointer; color: var(--muted); }
 .note-editor li[data-m="x"]::before { content: "☑"; color: var(--accent); }

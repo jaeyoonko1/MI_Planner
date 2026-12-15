@@ -10,7 +10,7 @@ import { getFolds, setFolds } from "./foldstore.js";
 import { keyAction } from "./lineeditor-core.js";
 import { bindNoteTables } from "./note-table.js";
 import { isInlineDoc, planPaste } from "./paste-doc.js";
-import { createNotePaste, isPhotoPosition } from "./note-paste.js";
+import { createNotePaste, isPhotoPosition, listPasteHtml } from "./note-paste.js";
 import { editorKeys } from "./lineeditor.js";
 import { paragraphDepth, plainLine, runNoteLineAction } from "./note-lines.js";
 import { mountNoteColumns } from "./note-columns.js";
@@ -97,6 +97,7 @@ export function mountEditor(cfg) {
   const status = el("span", cfg.compact ? "memo-stat" : "jstatus", "");
   status.setAttribute("role", "status");
   const ed = el("div", "note-editor");
+  if (cfg.journalExcerpt) ed.classList.add("note-journal-excerpt");
   const excelRibbonHost = el('div', 'excel-ribbon-host');
   ed.contentEditable = "true";
   ed.spellcheck = false;
@@ -165,9 +166,27 @@ export function mountEditor(cfg) {
     return hit && ed.contains(hit) ? hit : null;
   };
   const run = (cmd, val) => document.execCommand(cmd, false, val);
+  // Marker changes are DOM edits. Undo them on their original nodes so Chromium can still undo prior typing.
+  const bulletUndo = [], bulletRedo = [];
+  function restoreBullet(reverse) {
+    const from = reverse ? bulletUndo : bulletRedo;
+    const entry = from.at(-1);
+    if (!entry || htmlToMd(ed) !== (reverse ? entry.after : entry.before)) return false;
+    if (!entry.apply(!reverse)) return false;
+    from.pop();
+    (reverse ? bulletRedo : bulletUndo).push(entry);
+    applyFolds();
+    schedule();
+    return true;
+  }
   const lineAction = (action) => {
-    if (revealFolded(foldedOwners(selectionRange()))) return;
-    if (!runNoteLineAction(ed, action)) return;
+    if (revealFolded(foldedOwners(selectionRange(), ["bullet", "indent", "outdent"].includes(action)))) return;
+    const before = action === "bullet" ? htmlToMd(ed) : null;
+    if (!runNoteLineAction(ed, action, apply => {
+      bulletRedo.length = 0;
+      bulletUndo.push({ before, after: htmlToMd(ed), apply });
+      if (bulletUndo.length > 32) bulletUndo.shift();
+    })) return;
     applyFolds();
     schedule();
   };
@@ -579,7 +598,8 @@ export function mountEditor(cfg) {
     const bitmaps = text.trim() || composing ? [] : imagesOf(clip); // read now: the clipboard is gone after the first await
     // Priority: sheet table (V-001) > document (V-007) > plain text > picture. Office and Excel also put a picture of what
     // was copied on the clipboard; text always wins over it, the picture is only the fallback when nothing else is there.
-    const plan = composing ? null : planPaste({ html, text, keepSingleExcelCell: true, notePictures: true });
+    const plan = composing ? null : planPaste({ html, text, keepSingleExcelCell: true, notePictures: true,
+      keepListGaps: closest("li")?.parentElement.tagName === "UL" });
     const range = selectionRange();
     const parent = paragraphAt(range?.startContainer);
     const blockPaste = plan?.kind === "table" || (plan?.kind === "doc" ? !isInlineDoc(plan.block) : /[\r\n]/.test(text));
@@ -595,6 +615,18 @@ export function mountEditor(cfg) {
     if (bitmaps.length) {
       await notePaste.pasteFiles(bitmaps, () => guardFolded(e, selectionRange(), true));
       return;
+    }
+    if (!composing && !plan && /[\r\n]/.test(text) && closest("li")?.parentElement.tagName === "UL"
+        && !closest('ol,pre,code,[data-raw],[contenteditable="false"]')) {
+      if (guardFolded(e, range, true)) return;
+      const list = document.createElement("ul");
+      for (const value of text.split(/\r\n?|\n/)) {
+        const item = document.createElement("li");
+        if (value) item.textContent = value;
+        else item.append(document.createElement("br"));
+        list.append(item);
+      }
+      if (run("insertHTML", listPasteHtml([list], closest("li")))) { schedule(); return; }
     }
     if (text) {
       run("insertText", text);
@@ -892,6 +924,10 @@ export function mountEditor(cfg) {
   }
   ed.addEventListener("beforeinput", (e) => {
     const t = e.inputType;
+    if (e.target === ed && !composing && !e.isComposing && (t === "historyUndo" || t === "historyRedo") && restoreBullet(t === "historyUndo")) {
+      e.preventDefault();
+      return;
+    }
     if (e.isComposing || t === "insertCompositionText" || !/^(delete|insertFromPaste|insertFromDrop|insertReplacementText|insertText|insertLineBreak|insertParagraph|insertFromYank)/.test(t)) return;
     const target = e.getTargetRanges?.()[0];
     let range = selectionRange();
@@ -939,6 +975,13 @@ export function mountEditor(cfg) {
   ed.addEventListener("keydown", (e) => {
     enterFromItem = null;
     if (e.isComposing || e.keyCode === 229) return;
+    if (!composing && (e.ctrlKey || e.metaKey) && !e.altKey && e.target === ed) {
+      const key = e.key.toLowerCase();
+      if ((key === "z" || key === "y") && restoreBullet(key === "z" && !e.shiftKey)) {
+        e.preventDefault();
+        return;
+      }
+    }
     const sourceHref = e.target.closest?.("a[data-md]")?.getAttribute("href") || "";
     if (e.key === "Enter" && journalSourceLink.test(sourceHref)) {
       e.preventDefault();
@@ -987,6 +1030,7 @@ export function mountEditor(cfg) {
     fmt.handleKey(e);
   });
   ed.addEventListener("input", (e) => {
+    if (e.inputType !== "historyUndo" && e.inputType !== "historyRedo") bulletRedo.length = 0;
     if (e.inputType === "insertParagraph" && enterFromItem) {
       const item = closest("li");
       if (item && item !== enterFromItem) delete item.dataset.m;
@@ -1023,6 +1067,7 @@ export function mountEditor(cfg) {
     setMd(md) {
       notePaste.invalidate();
       noteTables.clearHistory();
+      bulletUndo.length = bulletRedo.length = 0;
       loadInto(ed, md || "", cfg.fileUrl, cfg.journalExcerpt);
       noteTables.refresh();
       last = htmlToMd(ed);

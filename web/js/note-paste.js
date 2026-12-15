@@ -59,6 +59,23 @@ export async function storeImages(images, { upload, fileUrl, origin = globalThis
   return { refs, failed };
 }
 
+// Native list insertion inherits the list container's base depth, but not an orphan item's extra indent.
+export function listPasteHtml(lists, target) {
+  const destination = target?.closest("li");
+  const extra = Number(destination?.dataset.indent) || 0;
+  const plain = destination?.hasAttribute("data-plain");
+  if (extra || plain) {
+    lists = lists.map(list => list.cloneNode(true));
+    for (const list of lists) for (const item of list.children) {
+      if (plain && !item.hasAttribute("data-m")) item.setAttribute("data-plain", "");
+      const depth = extra + (Number(item.dataset.indent) || 0);
+      item.dataset.indent = depth;
+      item.style.setProperty("--note-depth", Math.min(depth, 10));
+    }
+  }
+  return lists.map(list => list.outerHTML).join("");
+}
+
 /**
  * ctx: { ed, fileUrl, upload(file, name) -> rel, noteTables, setStatus, schedule, applyFolds }
  * returns { pasteDoc(block, guardBulletPaste) -> Promise<{ done, notes }> }  (done false: nothing could be written, the caller falls back)
@@ -272,10 +289,10 @@ export function createNotePaste(ctx) {
     }
     // The converter already rebases a copied list to its shallowest item. Let the native edit splice it at
     // the caret's depth and keep the split and insertion together in one undo/redo transaction.
-    if (bullets && (range?.collapsed || block.images.length) && target && ed.contains(target)
+    if (bullets && (range?.collapsed || block.images.length || target?.closest("ul")) && target && ed.contains(target)
         && !target.closest('ol, pre, code, [data-raw], [contenteditable="false"]')) {
       if (guardBulletPaste()) return { done: true, notes };
-      const listHtml = list => list.map(node => node.outerHTML).join("");
+      const listHtml = list => listPasteHtml(list, target);
       if (block.images.length) {
         nativePhotoPaste(block, refs, notes, value => listHtml(value ? nodes : render(false)));
         return { done: true, notes };

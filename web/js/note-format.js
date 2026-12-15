@@ -313,7 +313,7 @@ export function mountFormatBar(ed, bar, o) {
     add(g, { text: "H" + tag[1], label, keys: KEYS[tag], fn: () => setBlock(tag), state: blockIs(tag) }));
   sep();
   g = group("목록");
-  add(g, { icon: "bullet", label: "글머리 목록", keys: KEYS.bullet, fn: () => o.lineAction("bullet"), state: (c) => !!c.el?.closest("ul") && !c.el.closest("li[data-m]") });
+  add(g, { icon: "bullet", label: "글머리 목록", keys: KEYS.bullet, fn: () => o.lineAction("bullet"), state: (c) => !!c.el?.closest("ul") && !c.el.closest("li[data-m],li[data-plain]") });
   add(g, { icon: "number", label: "번호 목록", fn: exec("insertOrderedList"), state: (c) => !!c.el?.closest("ol") });
   add(g, { icon: "check", label: "체크 목록", fn: () => o.lineAction("check"), state: (c) => !!c.el?.closest("li[data-m]") });
   add(g, { icon: "table", label: "표 추가", fn: () => o.insertTable(), always: true });
@@ -465,7 +465,7 @@ export function mountFormatBar(ed, bar, o) {
         { label: "문단 모양", icon: "body", items: [
           block(null, "본문", KEYS.body), block("h1", "제목 1", KEYS.h1), block("h2", "제목 2", KEYS.h2), block("h3", "제목 3", KEYS.h3),
           { separator: true },
-          { label: "글머리 목록", keys: keys(KEYS.bullet), checked: !!c.el?.closest("ul") && !c.el.closest("li[data-m]"), disabled: off, run: go(() => o.lineAction("bullet")) },
+          { label: "글머리 목록", keys: keys(KEYS.bullet), checked: !!c.el?.closest("ul") && !c.el.closest("li[data-m],li[data-plain]"), disabled: off, run: go(() => o.lineAction("bullet")) },
           { label: "번호 목록", checked: !!c.el?.closest("ol"), disabled: off, run: go(exec("insertOrderedList")) },
           { label: "체크 목록", checked: !!c.el?.closest("li[data-m]"), disabled: off, run: go(() => o.lineAction("check")) },
         ] },
