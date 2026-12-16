@@ -10,7 +10,8 @@ import { levelChips, levelGlyph, openParentSheet } from "./structissue.js";
 import { issueAncestorPath, issuePathLabel, missingIssueParentLabel, rankOf } from "./structmodel.js";
 import { toast } from "./toast.js";
 import { editableOf, registerContext } from "./contextmenu.js";
-import { deleteTaskUndoable, taskGroups } from "./taskactions.js";
+import { deleteTaskUndoable, STATUS_CHOICES, taskGroups } from "./taskactions.js";
+import { floatingItem } from "./floating.js";
 import { chipRow, dateChoices, el, fmtMD, svg } from "./ui.js";
 
 const STATUS = [["todo", "할일"], ["doing", "진행"], ["hold", "보류"], ["done", "완료"]];
@@ -90,6 +91,15 @@ export function inspectorOpenId() { return openId; }
 
 export async function flushInspectorMemo() {
   return memo ? memo.ctl.flush() : true;
+}
+
+export function taskPreview(task) {
+  const status = STATUS_CHOICES.find(([key]) => key === task.status)?.[1] || "";
+  const content = [status, task.due_date && "납기 " + task.due_date, task.note].filter(Boolean).join("\n\n");
+  return floatingItem(task.title, () => content, async active => {
+    if (!await flushInspectorMemo()) throw new Error("이슈 메모를 저장하지 못했어요.");
+    if (active()) await openInspector(task.id, { expectedUid: task.issue_uid });
+  });
 }
 
 export function inspectorMemoIsBusy() {

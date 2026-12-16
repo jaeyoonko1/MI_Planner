@@ -35,6 +35,7 @@ import { createPulseBridge, pulseDestination, pulseTicket } from "./pulse-bridge
 import { mountAiRequest } from "./ai-request.js";
 import { mountConnectorHub } from "./connector-hub.js";
 import { installContextMenu } from "./contextmenu.js";
+import { floatingItem } from "./floating.js";
 import { toast } from "./toast.js";
 import { pageHash as toHash, setWikiPages } from "./wikilinks.js";
 import { mountReferences, revealPageQuote, sameSource, verifyReference } from "./page-references.js";
@@ -83,7 +84,24 @@ try { hideSystem = localStorage.getItem(HIDE_SYSTEM_KEY) === "1"; } catch { /* s
 
 function paintTree({ revealActive = false } = {}) {
   const shown = treeData;
-  renderTree(treeEl, shown, { hideSystem, activePath: currentPath(settledHash), revealActive, rootTitles, blocked, onAdd: showAddForm, onCreateRoot: createRoot, onMove: movePage, onRename: (path, title) => renamePage(path, title, findNode(shown, path)), onRenameDisplay: renameDisplay, onTrash: trashPage });
+  renderTree(treeEl, shown, { hideSystem, activePath: currentPath(settledHash), revealActive, rootTitles, blocked, pagePreview, onAdd: showAddForm, onCreateRoot: createRoot, onMove: movePage, onRename: (path, title) => renamePage(path, title, findNode(shown, path)), onRenameDisplay: renameDisplay, onTrash: trashPage });
+}
+
+function pagePreview(node, title) {
+  const read = async () => {
+    const page = await api.page(node.path);
+    if (!sameSource(node, page.meta)) throw new Error("페이지가 바뀌었어요. 트리에서 다시 선택하세요.");
+    return page;
+  };
+  return floatingItem(title, async () => (await read()).content, async active => {
+    let page;
+    await transition(toHash(node.path), () => renderRoute(undefined, page), async current => {
+      if (!await flushInspectorMemo()) throw new Error("이슈 메모를 저장하지 못했어요.");
+      page = await read();
+      if (noteIsBusy() || hub.hasBusyDays() || inspectorMemoIsBusy()) throw new Error("편집을 마친 뒤 다시 열어 주세요.");
+      return active() && current();
+    });
+  });
 }
 
 async function createRoot(title) {
@@ -620,7 +638,8 @@ async function renderRoute(source, suppliedPage) {
   if (!path) return showHome();
   try {
     const query = new URLSearchParams(hash.split("?")[1]);
-    const day = query.get("day");
+    const calendarDay = query.get("calendar_day");
+    const day = calendarDay ?? query.get("day");
     let page;
     if (month && day !== null) {
       const page_uid = query.get("page_uid");
@@ -632,7 +651,9 @@ async function renderRoute(source, suppliedPage) {
       source ??= { date: day, page_uid, created };
       const data = source.journal ?? await loadJournal(month, source);
       page = data[0];
-      if (!(day in page.days)) throw new Error("원문 날짜가 이동했거나 바뀌었어요.");
+      // A calendar cell exists before its first write; a text reference needs a stored day.
+      const dates = calendarDay === null ? page.days : page.revisions;
+      if (!Object.hasOwn(dates, day)) throw new Error("원문 날짜가 이동했거나 바뀌었어요.");
       source = { ...source, journal: data };
     } else {
       page = suppliedPage ?? await api.page(path);

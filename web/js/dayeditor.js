@@ -5,9 +5,11 @@ import { toast } from "./toast.js";
 import { flash } from "./shell.js";
 import { el, WD, parseISO } from "./ui.js";
 import { mountLineEditor } from "./lineeditor.js";
-import { openInspector } from "./inspector.js";
+import { flushInspectorMemo, openInspector } from "./inspector.js";
 import { button, openSheet } from "./sheet.js";
 import { journalFileUrl } from "./journal-excerpt-links.js";
+import { floatingItem } from "./floating.js";
+import { pageHash } from "./wikilinks.js";
 
 const PROMOTABLE = /^\s*[-*]\s+\[[ xX*!]\]\s?(.*)$/;
 const IMAGE_LINE = /^!\[([^\]]*)\]\((files\/[^/\\\s)]+)\)$/;
@@ -199,6 +201,17 @@ export function mountDay(host, date, content, opts = {}) {
     },
   });
   ctl.getRevision = () => revision;
+  const editorView = host.querySelector(".le-view");
+  ctl.preview = () => floatingItem(date + " 일지", ctl.getValue, async active => {
+    if (editorView?.isConnected) return ctl.expand();
+    const identity = opts.identity;
+    if (!identity?.path) throw new Error("일지 화면에서 이 날짜를 다시 선택해 주세요.");
+    if (!await flushInspectorMemo()) throw new Error("이슈 메모를 저장하지 못했어요.");
+    if (!active()) return;
+    const query = new URLSearchParams(identity.page_uid
+      ? { calendar_day: date, page_uid: identity.page_uid } : { calendar_day: date, created: identity.created });
+    location.hash = pageHash(identity.path) + "?" + query;
+  });
   ctl.syncDay = (text, token, dataSource) => {
     if (dataSource !== source || conflict) return;
     revision = token;

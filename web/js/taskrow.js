@@ -2,7 +2,7 @@
 // double-click opens the inspector. Everything writes through the hub.
 import { hub } from "./hub.js";
 import { toast } from "./toast.js";
-import { openInspector } from "./inspector.js";
+import { openInspector, taskPreview } from "./inspector.js";
 import { dueInfo, el, fmtMD, svg } from "./ui.js";
 import { registerContext } from "./contextmenu.js";
 import { taskGroups, writeTask as write } from "./taskactions.js";
@@ -93,7 +93,10 @@ export function taskRow(t, opts = {}) {
   main.append(title, meta);
   row.append(check, main);
   // V-010: right click / Shift+F10 on the row; the menu reads the freshest copy of the task from the hub
-  registerContext(row, () => taskGroups(hub.task(t.id) || t, { open: () => openInspector(t.id), rename }));
+  registerContext(row, () => [
+    [taskPreview(t)],
+    ...taskGroups(hub.task(t.id) || t, { open: () => openInspector(t.id), rename }),
+  ]);
 
   if (opts.drag) {
     row.draggable = true;

@@ -4,6 +4,7 @@ import { api } from "./api.js";
 import { formatWait, formatThreshold } from "./eval-wait-model.js";
 import { hub } from "./hub.js";
 import { dayTitle, mountDay } from "./dayeditor.js";
+import { registerContext } from "./contextmenu.js";
 import { excerptButton } from "./journal-excerpts.js";
 import { mountCarry } from "./carry.js";
 import { navTargets, nextLabel, prevLabel, timeLimited, validDate } from "./day-nav.js";
@@ -163,7 +164,7 @@ export async function renderToday(container, onViewed, onDocument) {
       placeholder: "오늘 할 일을 불렛으로 쭉 쓰세요 — Tab으로 구조화, Ctrl+1로 ☐ ☑ ★ !",
       onState: (k, msg) => { status.dataset.k = k; status.textContent = msg; },
     };
-    editor = mountDay(body, viewDate, data.journal, { ...dayOptions, revision: data.revision, draftSource: data.draft_source });
+    editor = mountDay(body, viewDate, data.journal, { ...dayOptions, revision: data.revision, draftSource: data.draft_source, identity: data.journal_identity });
     const head = panelHead("cal", "오늘 일지");
     const headTitle = head.querySelector("h2");
     const nav = el("div", "day-nav");
@@ -216,7 +217,7 @@ export async function renderToday(container, onViewed, onDocument) {
         body.replaceChildren();
         viewDate = date;
         editor = mountDay(body, viewDate, month.days[date] || "", {
-          ...dayOptions, revision: month.revisions[date], draftSource: month.draft_source,
+          ...dayOptions, revision: month.revisions[date], draftSource: month.draft_source, identity: month.identity,
         });
         paintNav();
         carry.refresh();
@@ -239,6 +240,8 @@ export async function renderToday(container, onViewed, onDocument) {
     const carryHost = el("div");
     const carry = mountCarry(carryHost, { today: data.date, shown: () => viewDate === data.date });
     left.append(head, carryHost, body, foot);
+    registerContext(head, () => [editor.preview()]);
+    registerContext(body, () => [editor.preview()]);
     paintNav();
     carry.refresh();
 

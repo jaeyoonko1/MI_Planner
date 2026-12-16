@@ -8,7 +8,7 @@ import { api } from "./api.js";
 import { renderClasses } from "./classes.js";
 import { renderRules } from "./rules.js";
 import { hub } from "./hub.js";
-import { closeInspector, flushInspectorMemo, inspectorOpenId, openInspector, openStructureCard } from "./inspector.js";
+import { closeInspector, flushInspectorMemo, inspectorOpenId, openInspector, openStructureCard, taskPreview } from "./inspector.js";
 import { openLevelEditor } from "./leveldialog.js";
 import { editorKeys } from "./lineeditor.js";
 import { issueIcon, levelIcon } from "./levels.js";
@@ -1436,6 +1436,7 @@ async function renderTree(container, initialView, reloadScreen) {
     return [
       [
         !many ? { label: "상세 열기", icon: "open", keys: "Enter", run: () => inspectSelection(true) } : null,
+        n.kind === "issue" ? taskPreview(n.task) : null,
         !many && canFold(n) ? { label: folds().has(n.id) ? "펼치기" : "접기", icon: "chev", keys: folds().has(n.id) ? "→" : "←", run: () => toggleFold(n.id) } : null,
         !many && issues_() && !review ? { label: branchId === n.task.id ? "하위 이슈 필터 해제" : "하위 이슈만 보기", icon: "search", run: () => showBranch(branchId === n.task.id ? null : n) } : null,
         !many && !group ? { label: "이름 변경", icon: "edit", keys: "F2", run: () => renameIssue(n, rowEls.get(n.id)) } : null,

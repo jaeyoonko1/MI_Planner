@@ -1,0 +1,26 @@
+.floating-preview {
+  position: fixed; z-index: 24; box-sizing: border-box; display: flex; flex-direction: column;
+  width: min(480px, 100vw); height: min(320px, 100vh); overflow: hidden;
+  color: var(--text); background: var(--panel); border: 1px solid var(--line-2);
+  border-radius: 12px; box-shadow: var(--shadow-pop); font: 14px/1.5 system-ui, sans-serif;
+}
+.floating-preview.pinned { z-index: 95; }
+.floating-preview.maximized, .floating-preview.detached {
+  inset: 0 !important; width: 100vw; height: 100vh; border-radius: 0;
+}
+.floating-preview header, .floating-preview footer {
+  display: flex; align-items: center; gap: 6px; padding: 8px; background: var(--panel-2);
+}
+.floating-preview header { border-bottom: 1px solid var(--line); touch-action: none; user-select: none; cursor: move; }
+.floating-preview strong { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.floating-preview pre { flex: 1; margin: 0; padding: 14px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.floating-preview footer { justify-content: space-between; color: var(--muted); font-size: var(--fs-min); }
+.floating-preview button { border: 1px solid var(--line-2); border-radius: 6px; background: var(--raise); color: var(--text); font: inherit; cursor: pointer; padding: 3px 8px; }
+.floating-preview button[aria-pressed="true"] { background: var(--sel-bg); color: var(--sel-fg); }
+.floating-preview button:disabled { opacity: .5; }
+@media (max-width: 360px) {
+  .floating-preview header { flex-wrap: wrap; justify-content: flex-end; }
+  .floating-preview strong { flex: 0 0 100%; }
+  .floating-preview header button { white-space: nowrap; }
+}
+.floating-preview :focus-visible, .floating-preview:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }

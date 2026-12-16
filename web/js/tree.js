@@ -217,6 +217,7 @@ function pageMenu(n, level, spec, row, opts) {
   return [
     [
       { label: "열기", icon: "open", keys: "Enter", run: () => { location.hash = toHash(n.path); } },
+      opts.pagePreview?.(n, shownTitle(n, spec, opts)),
       { label: "새 하위 페이지", icon: "page-plus", run: () => opts.onAdd(n.path) },
       n.children.length ? { label: collapsed.has(n.path) ? "펼치기" : "접기", icon: "chev", keys: collapsed.has(n.path) ? "→" : "←", run: () => toggle(n.path, true) } : null,
     ],

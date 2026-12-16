@@ -3,6 +3,7 @@
 import { api } from "./api.js";
 import { hub } from "./hub.js";
 import { enableDayDrops, mountDay } from "./dayeditor.js";
+import { registerContext } from "./contextmenu.js";
 import { excerptButton } from "./journal-excerpts.js";
 import { taskRow } from "./taskrow.js";
 import { firstFilledTab } from "./tabpick.js";
@@ -26,7 +27,7 @@ export async function renderWeek(container, start, onNavigate, onViewed) {
 
   async function fetchAll() {
     const [journals, plan, due, inbox, all] = await Promise.all([
-      Promise.all(months.map((m) => api.journal(m))),
+      Promise.all(months.map((m) => api.journal(m, undefined, true))),
       api.todos({ planned_from: monday, planned_to: sunday }),
       api.todos({ due_from: monday, due_to: sunday, open_only: true }),
       api.todos({ unplanned: true, open_only: true }),
@@ -121,7 +122,7 @@ export async function renderWeek(container, start, onNavigate, onViewed) {
       blk.append(head, host);
       const snapshot = snapshots[d.slice(0, 7)];
       const ctl = mountDay(host, d, snapshot.days[d] || "", {
-        placeholder: "눌러서 쓰기", revision: snapshot.revisions[d], draftSource: snapshot.draft_source,
+        placeholder: "눌러서 쓰기", revision: snapshot.revisions[d], draftSource: snapshot.draft_source, identity: snapshot.identity,
         onSnapshot: (body, revision) => {
           const current = snapshots[d.slice(0, 7)];
           current.days[d] = body;
@@ -129,6 +130,7 @@ export async function renderWeek(container, start, onNavigate, onViewed) {
         },
       });
       ex.addEventListener("click", () => ctl.expand());
+      registerContext(blk, () => [ctl.preview()]);
       return blk;
     }));
   }

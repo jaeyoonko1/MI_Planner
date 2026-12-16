@@ -3,6 +3,7 @@
 import { api } from "./api.js";
 import { hub } from "./hub.js";
 import { enableDayDrops, mountDay } from "./dayeditor.js";
+import { registerContext } from "./contextmenu.js";
 import { excerptButton } from "./journal-excerpts.js";
 import { editorKeys } from "./lineeditor.js";
 import { monthPreview } from "./month-preview.js";
@@ -48,7 +49,7 @@ export async function loadJournal(month, source = null) {
     const [auto, unplanned, all] = await Promise.all(extras);
     return [await api.existingJournal(month, source), auto, unplanned, all];
   }
-  return Promise.all([api.journal(month), ...extras]);
+  return Promise.all([api.journal(month, undefined, true), ...extras]);
 }
 
 // onNavigate(month) opens another month page (the app creates it first).
@@ -178,10 +179,11 @@ export async function renderJournal(container, month, onNavigate, onViewed, sour
           const host = el("div", "jcell-view");
           cell.append(host);
           const controller = mountDay(host, key, data.days[key] || "", {
-            revision: data.revisions[key], draftSource: data.draft_source,
+            revision: data.revisions[key], draftSource: data.draft_source, identity: data.identity ?? { ...data.meta, path: data.path },
             onSnapshot: (body, revision) => { data.days[key] = body; data.revisions[key] = revision; },
           });
           const preview = monthPreview(host, controller, key);
+          registerContext(cell, () => [controller.preview()]);
           previews.push(preview);
           cell.append(preview.button);
           const a = autoBox(key);
