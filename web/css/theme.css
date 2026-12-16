@@ -79,7 +79,16 @@ kbd { font: var(--fs-min)/1 var(--mono); border: 1px solid var(--line-2); border
 .app { display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); height: 100vh; transition: grid-template-columns .3s var(--ease); }
 [data-rail="off"] .app { grid-template-columns: 0 minmax(0, 1fr); }
 .rail { background: var(--rail-bg); border-right: 1px solid var(--line); display: flex; flex-direction: column; overflow: hidden; min-width: 0; }
-[data-rail="off"] .rail { border-right-color: transparent; visibility: hidden; transition: visibility 0s .3s; }
+[data-rail="off"] .main { grid-column: 2; }
+[data-rail="off"] .rail {
+  position: fixed; inset: 0 auto 0 0; z-index: 22; width: min(var(--rail), 96vw);
+  transform: translateX(-100%); visibility: hidden;
+  transition: transform .2s var(--ease), visibility 0s .2s;
+}
+[data-rail="off"][data-rail-peek] .rail {
+  transform: translateX(0); visibility: visible; transition-delay: 0s;
+  box-shadow: var(--shadow-pop);
+}
 .brand { display: flex; align-items: center; gap: 11px; padding: 22px 18px 16px; color: var(--text); text-decoration: none; }
 .brand-mark { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: linear-gradient(150deg, var(--sel-bg), transparent); border: 1px solid var(--line-2); color: var(--blue); }
 .brand-mark svg { width: 20px; height: 20px; stroke-width: 1.6; }

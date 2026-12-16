@@ -60,13 +60,46 @@ async function choose(key, value) {
   }
 }
 
+let railTimer;
+function cancelRailTimer() {
+  clearTimeout(railTimer);
+  railTimer = undefined;
+}
+
+function peekRail(open) {
+  cancelRailTimer();
+  root.toggleAttribute("data-rail-peek", open);
+  document.getElementById("btn-rail").setAttribute("aria-expanded", String(open || root.dataset.rail !== "off"));
+}
+
 function setRail(off) {
   if (off) root.dataset.rail = "off"; else delete root.dataset.rail;
-  const b = document.getElementById("btn-rail");
-  b.setAttribute("aria-expanded", String(!off));
+  peekRail(false);
   cache("rail", off ? "off" : "on");
 }
 const toggleRail = () => setRail(root.dataset.rail !== "off");
+
+function initRailPeek() {
+  const rail = document.getElementById("sidebar");
+  const closeLater = () => {
+    cancelRailTimer();
+    if (!root.hasAttribute("data-rail-peek")) return;
+    railTimer = setTimeout(() => {
+      if (!rail.matches(":hover") && !rail.querySelector(":focus-visible")) peekRail(false);
+    }, 180);
+  };
+  document.addEventListener("pointermove", e => {
+    if (root.dataset.rail !== "off" || e.pointerType === "touch") return;
+    if (root.hasAttribute("data-rail-peek")) return;
+    if (e.clientX > 5 || e.buttons || document.querySelector("dialog[open]")) return cancelRailTimer();
+    railTimer ??= setTimeout(() => peekRail(true), 100);
+  });
+  rail.addEventListener("pointerenter", cancelRailTimer);
+  rail.addEventListener("pointerleave", closeLater);
+  rail.addEventListener("focusout", closeLater);
+  root.addEventListener("pointerleave", closeLater);
+  window.addEventListener("blur", () => peekRail(false));
+}
 
 export async function initShell() {
   initPulseSettings();
@@ -76,6 +109,7 @@ export async function initShell() {
   try { state.theme = localStorage.getItem("mi.theme") || state.theme; state.density = localStorage.getItem("mi.density") || state.density; } catch { /* defaults */ }
   paintSegments();
   setRail(root.dataset.rail === "off");
+  initRailPeek();
   dark.addEventListener("change", paintTheme);
   document.getElementById("btn-rail").addEventListener("click", toggleRail);
   document.addEventListener("keydown", (e) => {

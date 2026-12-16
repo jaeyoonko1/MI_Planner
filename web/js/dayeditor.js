@@ -55,7 +55,7 @@ export function mountDay(host, date, content, opts = {}) {
   }
 
   function recovery(editor) {
-    const b = button("충돌 확인", "sm", async () => {
+    const b = button("충돌 확인", "sm journal-recovery", async () => {
       if (!draft) return;
       b.disabled = true;
       try {
@@ -112,6 +112,8 @@ export function mountDay(host, date, content, opts = {}) {
         text.select();
       } finally { b.disabled = false; }
     });
+    // Blurring the editor collapses its toolbar and moves the button before mouseup.
+    b.addEventListener("mousedown", e => e.preventDefault());
     b.hidden = !conflict;
     recoveryButtons.add(b);
     return b;

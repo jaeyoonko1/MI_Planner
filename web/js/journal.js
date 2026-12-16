@@ -1,4 +1,4 @@
-// Monthly journal (P2B-05): columns = weeks, rows = weekdays, cells are shared line editors.
+// Monthly journal (P2B-05): shared day editors with weeks or weekdays as columns.
 // The tray on the right lists tasks without a date; drop one on a cell to plan it (undo in the toast).
 import { api } from "./api.js";
 import { hub } from "./hub.js";
@@ -57,6 +57,8 @@ export async function renderJournal(container, month, onNavigate, onViewed, sour
   const today = todayISO();
   const [y, m] = month.split("-").map(Number);
   let showWeekend = store.get("mi.month.weekends", false);
+  let weekdayColumns = store.get("mi.month.weekdayColumns", false);
+  const weeks = weeksOf(month);
   const sourceWeekday = source ? new Date(source.date + "T12:00:00").getDay() : -1;
   if (sourceWeekday === 0 || sourceWeekday === 6) showWeekend = true;
   let showTray = store.get("mi.month.tray", true);
@@ -88,6 +90,16 @@ export async function renderJournal(container, month, onNavigate, onViewed, sour
   let previews = [];
   let openSource;
 
+  // Reflow the existing cells so switching axes never discards an editor or draft.
+  function positionGrid() {
+    const dayCount = showWeekend ? 7 : 5;
+    grid.classList.toggle("weekday-columns", weekdayColumns);
+    grid.style.gridTemplateColumns = weekdayColumns
+      ? `72px repeat(${dayCount}, minmax(0, 1fr))`
+      : `32px repeat(${weeks.length}, minmax(0, 1fr))`;
+    grid.style.gridTemplateRows = weekdayColumns ? `auto repeat(${weeks.length}, auto)` : "";
+  }
+
   function paintHero() {
     const grow = el("div", "grow");
     const lead = el("p", "lead");
@@ -106,7 +118,20 @@ export async function renderJournal(container, month, onNavigate, onViewed, sour
       excerptButton(() => today.startsWith(month) ? today : `${month}-01`),
     );
     const opts = el("div", "chips hero-chips");
+    const axes = el("div", "month-axes");
+    axes.setAttribute("role", "group");
+    axes.setAttribute("aria-label", "월간 일지 열 배치");
+    for (const [value, label] of [[false, "주차 열"], [true, "요일 열"]]) {
+      axes.append(switchBtn(label, weekdayColumns === value, (event) => {
+        if (weekdayColumns === value) return;
+        weekdayColumns = value;
+        store.set("mi.month.weekdayColumns", value);
+        for (const b of axes.children) b.setAttribute("aria-pressed", String(b === event.currentTarget));
+        positionGrid();
+      }));
+    }
     opts.append(
+      axes,
       switchBtn("주말", showWeekend, async () => {
         if (!await hub.flushDays() || !grid.isConnected) return;
         showWeekend = !showWeekend;
@@ -156,9 +181,8 @@ export async function renderJournal(container, month, onNavigate, onViewed, sour
     previews.forEach((preview) => preview.destroy());
     previews = [];
     hub.clearDays();
-    const weeks = weeksOf(month);
     const rows = showWeekend ? 7 : 5;
-    grid.style.gridTemplateColumns = `32px repeat(${weeks.length}, minmax(0, 1fr))`;
+    positionGrid();
     const cells = [el("div", "jh")];
     weeks.forEach((w, i) => {
       const h = el("div", "jh" + (w[0] <= today && today <= w[6] ? " cur" : ""));
