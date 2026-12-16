@@ -63,8 +63,9 @@ export function renderTree(container, nodes, opts) {
   ul.setAttribute("role", "tree");
   for (const title of ghostRoots(nodes, SYSTEM_ROOTS, opts.hideSystem)) ul.append(ghostRow({ title, ...ROOT_STYLE[title] }, opts));
   for (const n of visibleRoots(nodes, SYSTEM_ROOTS, opts.hideSystem)) ul.append(buildNode(n, 1, opts, { ...(ROOT_STYLE[n.path] || DEFAULT_STYLE), system: SYSTEM_ROOTS.includes(n.path) }));
+  const restoreFocus = container.contains(document.activeElement) && document.activeElement.matches(".tree-row");
   container.replaceChildren(ul);
-  initRoving(ul, opts.activePath, opts.revealActive);
+  initRoving(ul, opts.activePath, opts.revealActive, restoreFocus);
   const active = opts.revealActive ? ul.querySelector(".tree-row.active") : null;
   if (active?.getClientRects().length) active.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
@@ -277,42 +278,38 @@ function toggle(path, hasKids) {
 // ---- keyboard: roving tabindex + arrow keys -------------------------------
 let focusPath = null;
 
-function initRoving(ul, activePath, preferActive) {
+function initRoving(ul, activePath, preferActive, restoreFocus) {
   const rows = () => [...ul.querySelectorAll(".tree-row")];
   const all = rows();
   const selected = all.find((r) => r.dataset.path === activePath);
   const start = (preferActive && selected) || all.find((r) => r.dataset.path === focusPath) || selected || all[0];
   if (start) start.tabIndex = 0;
-  const go = (row) => {
-    if (!row) return;
-    rows().forEach((r) => (r.tabIndex = -1));
-    row.tabIndex = 0;
-    row.focus();
-    focusPath = row.dataset.path ?? null;
-  };
   ul.addEventListener("focusin", (e) => {
     const row = e.target.closest?.(".tree-row");
-    if (row && e.target === row) focusPath = row.dataset.path ?? null;
+    if (!row || e.target !== row) return;
+    const previous = ul.querySelector('.tree-row[tabindex="0"]');
+    if (previous) previous.tabIndex = -1;
+    row.tabIndex = 0;
+    focusPath = row.dataset.path ?? null;
   });
+  if (restoreFocus) start?.focus();
   ul.addEventListener("keydown", (e) => {
     const row = e.target.closest?.(".tree-row");
-    if (!row || e.target !== row) return;
+    if (!row || e.target !== row || e.defaultPrevented || e.isComposing || drag
+        || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
     const rs = rows();
     const i = rs.indexOf(row);
     const exp = row.getAttribute("aria-expanded");
-    if (e.key === "ArrowDown") go(rs[i + 1]);
-    else if (e.key === "ArrowUp") go(rs[i - 1]);
-    else if (e.key === "Home") go(rs[0]);
-    else if (e.key === "End") go(rs.at(-1));
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const next = rs[i + (e.key === "ArrowDown" ? 1 : -1)];
+      next?.focus();
+      if (next?.dataset.path) next.click();
+    } else if (e.key === "Home") rs[0]?.focus();
+    else if (e.key === "End") rs.at(-1)?.focus();
     else if (e.key === "ArrowRight") {
       if (exp === "false") row.querySelector(".tw").click();
-      else if (exp === "true") go(rs[i + 1]);
     } else if (e.key === "ArrowLeft") {
       if (exp === "true") row.querySelector(".tw").click();
-      else {
-        const lvl = +row.getAttribute("aria-level");
-        for (let j = i - 1; j >= 0; j--) if (+rs[j].getAttribute("aria-level") < lvl) { go(rs[j]); break; }
-      }
     } else if (e.key === "Enter" || e.key === " ") row.click();
     else return;
     e.preventDefault();

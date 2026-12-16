@@ -54,9 +54,10 @@ const VERIFY = {
 };
 const FLOW = {
   project: "MI_Planner",
-  updated: "2026-12-14",
+  updated: "2026-12-16",
   phases: [
     { id: "V", name: "VOC (사용자 의견)", goal: "쌓인 의견을 우선순위 1→5 순으로 먼저 처리한다 (docs/VOC.md)", tasks: [
+      { id: "V-079", title: "페이지 트리 방향키 탐색", tool: "Codex", size: "S", done: true, desc: "위·아래 키로 보이는 페이지를 열고 왼쪽·오른쪽 키로 가지를 접거나 펼친다. 연속 이동과 저장 실패 시 초안 보존을 Edge에서 확인했다." },
       { id: "V-078", title: "노트 불릿과 독립 들여쓰기", tool: "Codex", size: "M", done: true, desc: "첫 줄부터 자유롭게 들여쓰고 깊이를 유지하며 불릿을 전환한다. 목록에 붙인 여러 줄은 중간 빈 항목을 유지한다." },
       { id: "V-077", title: "대괄호 페이지 링크", tool: "Codex", size: "M", done: true, desc: "노트·오늘 일지에서 대괄호가 있는 페이지를 검색해 링크하고 다시 연다." },
       { id: "V-075", title: "페이지 제목 직접 편집", tool: "Codex", size: "M", done: true, desc: "제목 클릭과 키보드 편집, 초안 보존 및 경로 교체 충돌 처리를 검증했다." },

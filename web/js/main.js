@@ -316,6 +316,12 @@ async function openMonth(month, isCurrent = () => true) {
 
 let settledHash = pulseTicket.test(location.hash) ? "#/" : location.hash;
 let transitionAttempt = 0;
+let editorInputVersion = 0;
+function recordEditorInput(event) {
+  if (viewEl.contains(event.target) || event.target.closest?.("#insp")) editorInputVersion++;
+}
+document.addEventListener("input", recordEditorInput, true);
+document.addEventListener("compositionstart", recordEditorInput, true);
 let leaveConfirmation = null;
 let dismissTransitionToast = null;
 let primaryScroll = null;
@@ -350,34 +356,33 @@ async function transition(targetHash, render, prepare, canNavigate = () => true)
     if (!leave) { replaceHash(settledHash); return; }
   }
 
+  const inputVersion = editorInputVersion;
+  const stayForSave = (message) => {
+    replaceHash(settledHash);
+    dismissTransitionToast = toast(message, {
+      error: true,
+      action: { label: "저장하고 이동", run: () => {
+        if (attempt === transitionAttempt && location.hash === settledHash && canNavigate()) {
+          return transition(targetHash, render, prepare, canNavigate);
+        }
+      } },
+    });
+  };
   const saved = await hub.flushDays();
   if (!isCurrent()) return;
-  if (!saved) {
-    replaceHash(settledHash);
-    dismissTransitionToast = toast("일지를 저장하지 못했어요. 편집 내용은 이 화면에 남아 있어요.", {
-      error: true,
-      action: { label: "저장하고 이동", run: () => {
-        if (attempt === transitionAttempt && location.hash === settledHash) return transition(targetHash, render, prepare);
-      } },
-    });
-    return;
-  }
+  if (!saved) return stayForSave("일지를 저장하지 못했어요. 편집 내용은 이 화면에 남아 있어요.");
   const noteSaved = await flushNote().catch(() => false);
   if (!isCurrent()) return;
-  if (!noteSaved) {
-    replaceHash(settledHash);
-    dismissTransitionToast = toast("노트를 저장하지 못했어요. 편집 내용은 이 화면에 남아 있어요.", {
-      error: true,
-      action: { label: "저장하고 이동", run: () => {
-        if (attempt === transitionAttempt && location.hash === settledHash) return transition(targetHash, render, prepare);
-      } },
-    });
-    return;
-  }
+  if (!noteSaved) return stayForSave("노트를 저장하지 못했어요. 편집 내용은 이 화면에 남아 있어요.");
+  const memoSaved = await flushInspectorMemo().catch(() => false);
+  if (!isCurrent()) return;
+  if (!memoSaved) return stayForSave("이슈 메모를 저장하지 못했어요. 편집 내용은 이 화면에 남아 있어요.");
   if (prepare) {
     if (!await prepare(isCurrent) || !isCurrent()) return;
-    if (targetHash !== location.hash) history.pushState(history.state, "", targetHash);
   }
+  if (editorInputVersion !== inputVersion) return stayForSave("이동 중 편집 내용이 바뀌었어요. 계속 편집하거나 저장하고 이동할 수 있어요.");
+  if (inspectorMemoIsBusy()) return stayForSave("이슈 메모를 편집 중이에요. 편집을 마친 뒤 이동해 주세요.");
+  if (prepare && targetHash !== location.hash) history.pushState(history.state, "", targetHash);
   return mountRoute(targetHash, render);
 }
 
@@ -397,10 +402,18 @@ function mountRoute(targetHash, render) {
   return render();
 }
 
-function route() {
+async function route() {
   const ticket = pulseTicket.exec(location.hash);
   if (ticket) return openPulseTarget(ticket[1]);
-  return transition(location.hash, renderRoute);
+  const requestedHash = location.hash;
+  const navigation = transition(requestedHash, renderRoute);
+  const attempt = transitionAttempt;
+  const shown = await navigation;
+  if (attempt === transitionAttempt && location.hash === settledHash && requestedHash !== settledHash
+      && treeEl.contains(document.activeElement) && document.activeElement.matches(".tree-row")) {
+    treeEl.querySelector(".tree-row.active")?.focus();
+  }
+  return shown;
 }
 
 function pulseCanNavigate() {
